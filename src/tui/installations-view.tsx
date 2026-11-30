@@ -56,7 +56,12 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
   const env = environment ?? NO_ENVIRONMENT;
   const apps = useMemo(() => createAppOperations({ homeDirectory: env.homeDirectory, ...env.appEnvironment }), [env]);
   const packages = useMemo(() => packageOperationsOf(env), [env]);
-  const [state, setState] = useState<LoadState>(() => retention?.installations ? { status: "ready", data: retention.installations } : { status: "loading" });
+  // Kept data is current unless a Source refresh moved a commit since it was read.
+  const keptInstallations = () => retention?.installationsSourceVersion === retention?.sourceVersion ? retention?.installations : undefined;
+  const [state, setState] = useState<LoadState>(() => {
+    const kept = keptInstallations();
+    return kept ? { status: "ready", data: kept } : { status: "loading" };
+  });
   const [mode, setModeState] = useState<InstallationsMode>(BROWSE);
   // Mirrors the mode synchronously so later keystrokes and the shell never see stale state.
   const modeRef = useRef<InstallationsMode>(BROWSE);
@@ -84,11 +89,15 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
   const reload = useCallback(async (kinds?: ReadonlySet<DataKind>) => {
     const generation = ++loadGeneration.current;
     const retained = retention?.generation;
+    const version = retention?.sourceVersion;
     if (reloads.current++ === 0 && mounted.current) setRefreshingSince(Date.now());
     try {
       const data = await loadInstallations(operations, env, apps, packages, kinds && { kinds, previous: () => shown.current });
       // A result that began before an invalidation may predate the change, so it is not kept.
-      if (retention && retention.generation === retained) retention.installations = data;
+      if (retention && retention.generation === retained) {
+        retention.installations = data;
+        retention.installationsSourceVersion = version;
+      }
       if (mounted.current && generation === loadGeneration.current) {
         setState({ status: "ready", data });
       }
@@ -103,7 +112,7 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
 
   // What an earlier visit kept is current, since every change since then dropped it.
   useEffect(() => {
-    if (retention?.installations === undefined) void reload();
+    if (keptInstallations() === undefined) void reload();
   }, [reload]);
 
   const data = state.status === "ready" ? state.data : undefined;

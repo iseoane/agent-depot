@@ -12,6 +12,8 @@ import { ALL_DATA_KINDS, type DataKind } from "./reload-scope.js";
  */
 export interface ViewRetention {
   installations?: InstallationsData;
+  /** The `sourceVersion` the Installations list was read at: its Package rows derive from Source commits. */
+  installationsSourceVersion?: number;
   /** Skills of one Catalog scope; `catalogKey` says which. */
   catalogKey?: string;
   /** What discovering the Source content found, as of `catalogSourceVersion`. */
