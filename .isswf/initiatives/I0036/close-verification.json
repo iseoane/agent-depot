@@ -1,0 +1,24 @@
+{
+  "schema": "isswf.close-verification",
+  "schemaVersion": 1,
+  "initiative": "I0036",
+  "head": "80342a02dcec499ea86d5dedba78043c208f4445",
+  "source": "ci",
+  "runUrl": "https://github.com/iseoane/agent-depot/actions/runs/46503834895",
+  "recordedAt": "2026-11-30",
+  "note": "Publish to npm workflow on main 80342a0 ran the full verification (typecheck, lint, unit, Linux E2E, doctor suites, dead-code audit, release-artifact tests, pack) before publishing 0.6.17; CI ci.yml run 46503811437 on the same head also succeeded.",
+  "checks": [
+    {
+      "id": "verify",
+      "status": "passed"
+    },
+    {
+      "id": "publish",
+      "status": "passed"
+    },
+    {
+      "id": "tag",
+      "status": "passed"
+    }
+  ]
+}
