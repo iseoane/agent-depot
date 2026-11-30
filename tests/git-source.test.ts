@@ -90,8 +90,17 @@ class FakeSelectedSnapshotRunner implements GitSnapshotCommandRunner {
     throw new Error(`unexpected git snapshot command: ${args.join(" ")}`);
   }
 
-  async runBinary(command: string, args: readonly string[]): Promise<Uint8Array> {
+  async runBinary(command: string, args: readonly string[], options?: { readonly stdin?: Uint8Array }): Promise<Uint8Array> {
     this.calls.push({ command, args: [...args] });
+    if (args.includes("--batch")) {
+      const frames = Buffer.from(options?.stdin ?? []).toString("utf8").split("\n").filter(Boolean).map((objectId) => {
+        const blob = this.blobs.get(objectId);
+        if (blob === undefined) return Buffer.from(`${objectId} missing\n`);
+        const bytes = Buffer.from(blob);
+        return Buffer.concat([Buffer.from(`${objectId} blob ${bytes.length}\n`), bytes, Buffer.from("\n")]);
+      });
+      return Buffer.concat(frames);
+    }
     const content = this.blobs.get(args[args.length - 1]);
     if (content === undefined) {
       throw new Error(`unexpected blob ${args[args.length - 1]}`);
@@ -421,6 +430,33 @@ test("reads a selected Git Skill tree with supporting files using blob object ID
       assetObject,
     ]);
     assert.equal(catFileCalls.some((call) => call.args.some((argument) => argument.includes("selected/"))), false);
+  });
+});
+
+test("reads every blob of a selected Skill tree with one batch process", async () => {
+  await withCache(async (cachePath) => {
+    const source = {
+      id: sourceIdForUrl("https://github.com/example/skills.git"),
+      kind: "git" as const,
+      url: "https://github.com/example/skills.git",
+    };
+    await mkdir(path.join(cachePath, source.id.slice(4)), { recursive: true });
+    const ids = ["a", "b", "c", "d", "e"].map((letter) => letter.repeat(40));
+    const bytes = [Buffer.from("manifest"), Buffer.from([0, 255, 10, 13]), Buffer.from("x\ny"), Buffer.alloc(0), Buffer.from("last")];
+    const tree = ids.map((id, index) => `${index === 2 ? "100755" : "100644"} blob ${id}\tselected/${index === 0 ? "SKILL.md" : `file-${index}.bin`}\0`).join("");
+    const runner = new FakeSelectedSnapshotRunner(tree, new Map(ids.map((id, index) => [id, bytes[index]!])));
+
+    const files = await new GitSourceSnapshotAccess({ cachePath, runner }).readSkillTree(source, "selected");
+
+    assert.deepEqual(files.map((file) => [file.path, Buffer.from(file.content).toString("hex"), file.executable]), [
+      ["selected/SKILL.md", Buffer.from("manifest").toString("hex"), false],
+      ["selected/file-1.bin", "00ff0a0d", false],
+      ["selected/file-2.bin", Buffer.from("x\ny").toString("hex"), true],
+      ["selected/file-3.bin", "", false],
+      ["selected/file-4.bin", Buffer.from("last").toString("hex"), false],
+    ]);
+    assert.equal(runner.calls.filter((call) => call.args.includes("cat-file")).length, 1);
+    assert.equal(runner.calls.filter((call) => call.args.includes("cat-file") && call.args.includes("--batch")).length, 1);
   });
 });
 
