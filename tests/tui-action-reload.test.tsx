@@ -16,6 +16,7 @@ import { skillTreeBaseline, type SkillTreeFile } from "../src/skill-discovery.js
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceOperations } from "../src/sources.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
 import { InstallationsView } from "../src/tui/installations-view.js";
+import { createViewRetention, type ViewRetention } from "../src/tui/view-retention.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
 import { readToEnd } from "./package-panel.js";
 import { readPreview } from "./preview-footer.js";
@@ -179,7 +180,7 @@ test("an Installations Skill action reloads only the Skill sections", async t =>
   assert.match(done, /Packages \(user-global\) \(1\)/, "the Package section keeps its data");
 });
 
-test("an Installations App action reloads only the Apps", async t => {
+test("an Installations App action reloads the Apps and the Skill sections, whose unmanaged inventory reads App locations, not the Packages", async t => {
   const f = await installationsFixture(t);
   await reveal(f.view, /Apps \(user-global\)/, /demo {2}1\.0\.0/);
   const before = f.reads();
@@ -188,9 +189,9 @@ test("an Installations App action reloads only the Apps", async t => {
   f.view.stdin.write("y");
   const done = await waitForFrame(f.view.lastFrame, /demo: /);
   const after = f.reads();
-  assert.equal(after.skills, before.skills, "no Skill listing after an App action");
+  assert.ok(after.skills > before.skills, "the Skill listing is read again");
   assert.equal(after.packages, before.packages, "no Package listing after an App action");
-  assert.match(done, /Managed \(user-global\) \(1\)/, "the Skill section keeps its data");
+  assert.match(done, /Managed \(user-global\) \(1\)/, "the Skill section is still listed");
 });
 
 test("an Installations Package action reloads the Packages and the Skill sections, not the Apps", async t => {
@@ -212,6 +213,8 @@ interface CatalogFixture {
   readonly view: Awaited<ReturnType<typeof renderExpanded>>;
   /** Version checks of the App recipe made so far; every read of the Apps makes one. */
   readonly versionChecks: () => number;
+  /** Discoveries of the Source content made so far. */
+  readonly discoveries: () => number;
   /** While held, the next installed-Skill listings wait; `held()` says one is waiting and `checksAtHold()` is the App version checks made when it began. */
   readonly installedGate: { hold(): void; release(): void; held(): boolean; checksAtHold(): number };
 }
@@ -222,7 +225,7 @@ const catalogTree: readonly SkillTreeFile[] = [
 const demoSkill = { sourceId: BUILT_IN_SOURCE.id, path: "portable/demo", name: "demo", description: "Demo skill" };
 
 /** A Catalog with one installable Skill and one approved, not installed App. */
-async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
+async function catalogFixture(t: TestContext, retention?: ViewRetention): Promise<CatalogFixture> {
   const home = await mkdtemp(path.join(tmpdir(), "agent-depot-catalog-reload-home-"));
   const project = await mkdtemp(path.join(tmpdir(), "agent-depot-catalog-reload-project-"));
   const state = await mkdtemp(path.join(tmpdir(), "agent-depot-catalog-reload-state-"));
@@ -238,6 +241,7 @@ async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
   }));
   let appInstalled = false;
   let versionChecks = 0;
+  let discoveries = 0;
   const appEnvironment = {
     homeDirectory: home,
     recipesDirectory,
@@ -263,7 +267,10 @@ async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
   let opened = Promise.resolve();
   const operations: SourceOperations = {
     ...real,
-    discoverSkills: async () => [demoSkill],
+    discoverSkills: async () => {
+      discoveries += 1;
+      return [demoSkill];
+    },
     listUserGlobalInstallations: async () => {
       if (holding) {
         waiting = true;
@@ -285,6 +292,7 @@ async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
     <CatalogView
       operations={operations}
       sourceId={BUILT_IN_SOURCE.id}
+      retention={retention}
       environment={{ homeDirectory: home, projectRoot: project, appEnvironment, sourceAccess, projectManifestStore: new ProjectManifestStore(defaultProjectManifestPath(project)) }}
     />,
   );
@@ -300,6 +308,7 @@ async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
   return {
     view,
     versionChecks: () => versionChecks,
+    discoveries: () => discoveries,
     installedGate: {
       hold: () => {
         holding = true;
@@ -353,4 +362,30 @@ test("a Catalog Skill action does not read the Apps again", async t => {
   f.view.stdin.write("y");
   await waitForFrame(f.view.lastFrame, /Installed Skill "demo"/);
   assert.equal(f.versionChecks(), before, "installing a Skill cannot change an App");
+});
+
+/** Installs the Catalog's App; `beforeConfirm` runs while the preview is open, as a Source refresh by it would. */
+async function installApp(f: CatalogFixture, beforeConfirm: () => void): Promise<void> {
+  await reveal(f.view, /Apps \(user-global\)/, /App gentle-shell/);
+  f.view.stdin.write("i");
+  await readPreview(f.view, /install gentle-shell\? y\/n/);
+  beforeConfirm();
+  f.view.stdin.write("y");
+  await waitForFrame(f.view.lastFrame, /gentle-shell: installed 1\.2\.3/);
+}
+
+test("a Catalog action discovers the Source content again when a Source refresh moved a commit while it ran", async t => {
+  const retention = createViewRetention();
+  const f = await catalogFixture(t, retention);
+  assert.equal(f.discoveries(), 1);
+  await installApp(f, () => { retention.sourceVersion += 1; });
+  await waitUntil(() => f.discoveries() === 2, "the Source content was not discovered again after the refresh moved a commit");
+});
+
+test("a Catalog action does not discover the Source content again when no Source refresh moved a commit", async t => {
+  const retention = createViewRetention();
+  const f = await catalogFixture(t, retention);
+  await installApp(f, () => {});
+  await waitForSettled(f.view.lastFrame);
+  assert.equal(f.discoveries(), 1);
 });
