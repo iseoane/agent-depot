@@ -1691,3 +1691,51 @@ test("a failing Package check leaves the Skill and App results intact", async t 
   assert.deepEqual(data.rows.map(row => [row.kind, row.status]), [["skill", "update available"]]);
   assert.equal(data.appError, undefined);
 });
+
+async function demoAppEnvironment(home: string, events: string[]) {
+  const recipesDirectory = path.join(home, "apps");
+  await mkdir(recipesDirectory);
+  await writeFile(path.join(recipesDirectory, "demo.json"), JSON.stringify({
+    name: "demo", install: { manual: "install" }, uninstall: { manual: "remove" }, update: { argv: ["demo", "update"] },
+    version: { argv: ["demo", "version"], pattern: "(\\S+)" }, latest: { npm: "demo" },
+  }));
+  const appEnvironment = { recipesDirectory, homeDirectory: home, platform: "linux" as const, isWsl: false,
+    resolveExecutable: async (name: string) => `/usr/bin/${name}`,
+    fetch: async () => { events.push("app-check"); return new Response(JSON.stringify({ "dist-tags": { latest: "2.0.0" } })); },
+    runner: async () => ({ code: 0, signal: null, stdout: Buffer.from("1.0.0"), stderr: "", outputTooLarge: false }),
+  };
+  const apps = createAppOperations(appEnvironment);
+  for (const entry of await apps.load()) await apps.approve(entry);
+  return appEnvironment;
+}
+
+test("the App check runs beside the held Skill assessment", async t => {
+  const f = await fixture(t);
+  await seedProject(f, [{ name: "one", state: "outdated", url: GIT_URL }]);
+  const appEnvironment = await demoAppEnvironment(f.home, f.events);
+  let releaseReads!: () => void;
+  f.readGate.promise = new Promise<void>(resolve => { releaseReads = resolve; });
+  const loading = loadUpdateRows(f.operations, { ...f.environment, appEnvironment }, { refresh: true });
+  let overlapped = false;
+  for (const deadline = Date.now() + 2000; Date.now() < deadline && !overlapped;) {
+    overlapped = f.events.includes("app-check") && f.events.includes("read:portable/one");
+    if (!overlapped) await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  releaseReads();
+  const data = await loading;
+  assert.equal(overlapped, true, "the App check and the held Skill read were not both under way");
+  assert.deepEqual(data.rows.map(row => row.kind).sort(), ["app", "skill"]);
+  assert.equal(data.appError, undefined);
+});
+
+test("a failing App inventory leaves the Skill and Package rows intact", async t => {
+  const f = await fixture(t);
+  await seedProject(f, [{ name: "one", state: "outdated", url: GIT_URL }]);
+  const recipesDirectory = path.join(f.home, "not-a-directory");
+  await writeFile(recipesDirectory, "invalid directory");
+  const packages = fakePackageOperations({ checkUpdates: async () => [PACKAGE_UPDATE_CHECK] });
+  const data = await loadUpdateRows(f.operations, { ...f.environment, appEnvironment: { recipesDirectory }, packages }, { refresh: true });
+  assert.ok(data.appError !== undefined, "the App inventory failure was not reported");
+  assert.deepEqual(data.rows.map(row => row.kind), ["skill", "package"]);
+  assert.equal(data.packageError, undefined);
+});
