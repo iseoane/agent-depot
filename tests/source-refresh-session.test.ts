@@ -134,7 +134,7 @@ test("a failed refresh reports its error, is never reused and the next call refr
   assert.equal(calls.length, 2);
   calls[1]!.resolve();
   await retry;
-  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 5, finishedAt: 5 });
+  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 5, finishedAt: 5, changed: true });
 });
 
 test("subscribers see each Source move from not refreshed to refreshing to refreshed", { timeout: 5_000 }, async () => {
@@ -152,7 +152,7 @@ test("subscribers see each Source move from not refreshed to refreshing to refre
   calls[0]!.resolve();
   await pending;
   assert.deepEqual(seen, ["not-refreshed", "refreshing", "refreshed"]);
-  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 10, finishedAt: 25 });
+  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 10, finishedAt: 25, changed: true });
 });
 
 test("background refreshes run two at a time without prompts, never reject, and a user refresh does not wait for the queue", { timeout: 5_000 }, async () => {
@@ -348,4 +348,30 @@ test("a user refresh through the wrapper is not held back by the queue's hold", 
   assert.deepEqual(calls.map((call) => [call.sourceId, call.background]), [[skills.id, false]]);
   calls[0]!.resolve();
   await refreshed;
+});
+
+test("a finished refresh says whether the Source's resolved commit moved, and counts an unreadable one as moved", { timeout: 5_000 }, async () => {
+  const skills = gitSource("skills");
+  const commits: (string | Error)[] = [];
+  const base = deferredOperations([skills]);
+  const operations: SourceOperations = {
+    ...base.operations,
+    async resolveSourceVersion() {
+      const next = commits.shift();
+      if (next instanceof Error) throw next;
+      return next === undefined ? undefined : { kind: "git-commit", commit: next };
+    },
+  };
+  const changedAfter = async (before: string | Error, after: string | Error): Promise<boolean | undefined> => {
+    commits.push(before, after);
+    const session = createSourceRefreshSession(operations);
+    const refreshed = session.refresh(skills);
+    await settle();
+    base.calls.at(-1)!.resolve();
+    await refreshed;
+    return session.snapshot().get(skills.id)?.changed;
+  };
+  assert.equal(await changedAfter("a".repeat(40), "a".repeat(40)), false);
+  assert.equal(await changedAfter("a".repeat(40), "b".repeat(40)), true);
+  assert.equal(await changedAfter(new Error("no mirror yet"), "b".repeat(40)), true);
 });
