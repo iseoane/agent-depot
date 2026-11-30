@@ -305,3 +305,47 @@ test("settled also waits for user refreshes still waiting on a background refres
   await Promise.all([user, settled]);
   assert.equal(done, true);
 });
+
+test("background refreshes wait for the source reads of the views, then for a quiet moment, so they never share the first load", { timeout: 5_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [one, two] = [gitSource("one"), gitSource("two")];
+  const { operations, calls } = deferredOperations([one, two]);
+  const session = createSourceRefreshSession(operations);
+  const reads: (() => void)[] = [];
+  const read = () => new Promise<readonly never[]>((resolve) => reads.push(() => resolve([])));
+  const wrapped = withRefreshSession({ ...operations, discoverSkills: read }, session);
+
+  const discovering = wrapped.discoverSkills!([one.id]);
+  session.refreshInBackground([one, two]);
+  await settle();
+  assert.equal(calls.length, 0, "a view is reading Source content");
+
+  reads[0]!();
+  await discovering;
+  await settle();
+  assert.equal(calls.length, 0, "the next read of the same load may follow at once");
+
+  const next = wrapped.discoverSkills!([two.id]);
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.equal(calls.length, 0, "a read that starts during the quiet moment holds the queue again");
+  reads[1]!();
+  await next;
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.deepEqual(calls.map((call) => [call.sourceId, call.background]), [[one.id, true], [two.id, true]]);
+});
+
+test("a user refresh through the wrapper is not held back by the queue's hold", { timeout: 5_000 }, async () => {
+  const skills = gitSource("skills");
+  const { operations, calls } = deferredOperations([skills]);
+  const session = createSourceRefreshSession(operations);
+  const wrapped = withRefreshSession({ ...operations, discoverSkills: () => new Promise<readonly never[]>(() => undefined) }, session);
+
+  void wrapped.discoverSkills!([skills.id]);
+  const refreshed = wrapped.refreshSource(skills.id);
+  await settle();
+  assert.deepEqual(calls.map((call) => [call.sourceId, call.background]), [[skills.id, false]]);
+  calls[0]!.resolve();
+  await refreshed;
+});
