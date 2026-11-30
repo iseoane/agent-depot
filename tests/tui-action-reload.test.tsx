@@ -54,7 +54,7 @@ interface Fixture {
 }
 
 /** One user-global Skill, one tracked App and one recorded Package, each counting how often it is read. */
-async function installationsFixture(t: TestContext): Promise<Fixture> {
+async function installationsFixture(t: TestContext, retention?: ViewRetention): Promise<Fixture> {
   const home = await mkdtemp(path.join(tmpdir(), "agent-depot-action-reload-home-"));
   const project = await mkdtemp(path.join(tmpdir(), "agent-depot-action-reload-project-"));
   const state = await mkdtemp(path.join(tmpdir(), "agent-depot-action-reload-state-"));
@@ -130,6 +130,7 @@ async function installationsFixture(t: TestContext): Promise<Fixture> {
   const view = await renderExpanded(
     <InstallationsView
       operations={operations}
+      retention={retention}
       environment={{ homeDirectory: home, projectRoot: project, appEnvironment, packages, projectManifestStore: new ProjectManifestStore(defaultProjectManifestPath(project)) }}
     />,
   );
@@ -409,4 +410,28 @@ test("a refresh made through the session while a Catalog action previews makes t
   t.after(unwatch);
   await installApp(f, () => session.refresh(source, { force: true }));
   await waitUntil(() => f.discoveries() === 2, "the Source content was not discovered again after the refresh");
+});
+
+test("a Skill action after a Source commit moved reads the Packages again, since the kept Package rows predate the move", async t => {
+  const retention = createViewRetention();
+  const f = await installationsFixture(t, retention);
+  const url = "https://github.com/example/skills.git";
+  const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+  let head = "a".repeat(40);
+  const session = createSourceRefreshSession({
+    async addGitSource() { throw new Error("unused"); },
+    async listSources() { return []; },
+    async refreshSource() { head = "b".repeat(40); return source; },
+    async selectSources() { return []; },
+    async resolveSourceVersion() { return { kind: "git-commit", commit: head }; },
+  });
+  t.after(watchSourceRefreshes(retention, session));
+  await session.refresh(source, { force: true });
+  await reveal(f.view, /builtin:agent-depot/, /portable\/demo/);
+  const before = f.reads();
+  f.view.stdin.write("u");
+  await readPreview(f.view, /Uninstall demo\? y\/n/);
+  f.view.stdin.write("y");
+  await waitForFrame(f.view.lastFrame, /Removed demo/);
+  assert.ok(f.reads().packages > before.packages, "the Package listing is read again");
 });

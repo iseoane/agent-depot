@@ -262,6 +262,53 @@ test("revisiting Installations after a Source refresh moved a commit reads the l
   assert.ok(listings > afterFirstLoad, "the list was read again");
 });
 
+test("a commit that moves while Installations loads makes the revisit read the list again", async t => {
+  const { home, state, environment } = await directories(t);
+  let head = "a".repeat(40);
+  const { source, operations: refreshing } = refreshableSource(createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home }), () => head);
+  const listing = gate();
+  let listings = 0;
+  const operations: SourceOperations = {
+    ...refreshing,
+    listUserGlobalInstallations: async () => {
+      listings += 1;
+      await listing.wait();
+      return refreshing.listUserGlobalInstallations!();
+    },
+  };
+  const session = createSourceRefreshSession({
+    ...operations,
+    refreshProjectSource: async () => {
+      head = "b".repeat(40);
+      return source;
+    },
+  });
+  const view = render(<App operations={operations} environment={environment} refreshSession={session} />);
+  deferCleanup(t, async () => {
+    try {
+      await waitForSettled(view.lastFrame);
+    } finally {
+      view.unmount();
+    }
+  });
+  listing.hold();
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /Loading installations/);
+  await session.refresh(source, { force: true });
+  listing.release();
+  await waitForFrame(view.lastFrame, frame => /Managed/.test(frame));
+  await waitForSettled(view.lastFrame);
+  view.stdin.write("2");
+  await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
+  await waitForSettled(view.lastFrame);
+  const afterFirstLoad = listings;
+
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
+  assert.ok(listings > afterFirstLoad, "the list was read again");
+});
+
 interface AppsFixture {
   readonly view: ReturnType<typeof render>;
   readonly runs: string[];
