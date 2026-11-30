@@ -218,16 +218,16 @@ export function withRefreshSession(operations: SourceOperations, session: Source
       release();
     }
   };
-  const { listSources, selectSources, resolveProjectSource: resolveProject, discoverSkills, resolveSourceVersion, readSkillTreeSnapshot, listUserGlobalInstallations } = operations;
+  // Called through `operations`: the real operations are class instances whose methods need their receiver.
   return {
     ...operations,
-    listSources: reading(() => listSources()),
-    selectSources: reading((sourceIds) => selectSources(sourceIds)),
-    ...(resolveProject === undefined ? {} : { resolveProjectSource: reading((source) => resolveProject(source)) }),
-    ...(discoverSkills === undefined ? {} : { discoverSkills: reading((sourceIds) => discoverSkills(sourceIds)) }),
-    ...(resolveSourceVersion === undefined ? {} : { resolveSourceVersion: reading((source) => resolveSourceVersion(source)) }),
-    ...(readSkillTreeSnapshot === undefined ? {} : { readSkillTreeSnapshot: reading((source, skillPath) => readSkillTreeSnapshot(source, skillPath)) }),
-    ...(listUserGlobalInstallations === undefined ? {} : { listUserGlobalInstallations: reading(() => listUserGlobalInstallations()) }),
+    listSources: reading(() => operations.listSources()),
+    selectSources: reading((sourceIds) => operations.selectSources(sourceIds)),
+    ...(operations.resolveProjectSource === undefined ? {} : { resolveProjectSource: reading((source) => operations.resolveProjectSource!(source)) }),
+    ...(operations.discoverSkills === undefined ? {} : { discoverSkills: reading((sourceIds) => operations.discoverSkills!(sourceIds)) }),
+    ...(operations.resolveSourceVersion === undefined ? {} : { resolveSourceVersion: reading((source) => operations.resolveSourceVersion!(source)) }),
+    ...(operations.readSkillTreeSnapshot === undefined ? {} : { readSkillTreeSnapshot: reading((source, skillPath) => operations.readSkillTreeSnapshot!(source, skillPath)) }),
+    ...(operations.listUserGlobalInstallations === undefined ? {} : { listUserGlobalInstallations: reading(() => operations.listUserGlobalInstallations!()) }),
     async refreshSource(sourceId, options) {
       const source = (await operations.listSources()).find((candidate): candidate is GitSource => candidate.kind === "git" && candidate.id === sourceId);
       if (!source) return operations.refreshSource(sourceId, options);
