@@ -405,6 +405,40 @@ test("an App uninstall in Installations replaces the retained rows with the relo
   listing.release();
 });
 
+test("an App uninstall whose reload fails leaves nothing retained, so the revisit loads from scratch", async t => {
+  const listing = gate();
+  let failReload = false;
+  const fixture = await appsFixture(t, [], real => ({
+    ...real,
+    listUserGlobalInstallations: async () => {
+      if (failReload) throw new Error("reload failed");
+      await listing.wait();
+      return real.listUserGlobalInstallations!();
+    },
+  }));
+  await markBothApps(fixture.view);
+  fixture.view.stdin.write("u");
+  await readPreview(fixture.view, /uninstall alpha\? y\/n/);
+  fixture.view.stdin.write("y");
+  await readPreview(fixture.view, /uninstall beta\? y\/n/);
+  // The reload that follows the action fails, so nothing fresh replaces what the action invalidated.
+  failReload = true;
+  fixture.view.stdin.write("y");
+  await waitForFrame(fixture.view.lastFrame, /Result · |Error:/);
+  failReload = false;
+  fixture.view.stdin.write("2");
+  await waitForFrame(fixture.view.lastFrame, /▶ \[2\] Catalog/);
+  await waitForSettled(fixture.view.lastFrame);
+
+  listing.hold();
+  fixture.view.stdin.write("3");
+  const revisit = await waitForFrame(fixture.view.lastFrame, /▶ \[3\] Installations/);
+  assert.match(revisit, /Loading installations/);
+  assert.doesNotMatch(revisit, /alpha|Apps \(user-global\)/);
+  listing.release();
+  await waitForFrame(fixture.view.lastFrame, frame => !/Loading installations/.test(frame) && /▶ \[3\] Installations/.test(frame));
+});
+
 test("an App install in Catalog replaces the retained Apps but keeps the Source content, so the revisit lists no installed App", async t => {
   const { home, state, environment } = await directories(t);
   const discovery = gate();
