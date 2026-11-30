@@ -14,7 +14,7 @@ import { animatedClock } from "./animated-clock.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
 import { renderExpanded } from "./render-expanded.js";
 import { pageToEnd } from "./package-panel.js";
-import { squash, waitForFrame } from "./wait-for-frame.js";
+import { squash, waitForFrame, waitForSettled } from "./wait-for-frame.js";
 import { readPreview } from "./preview-footer.js";
 
 const ENTER = "\r";
@@ -312,4 +312,50 @@ test("the Catalog lists only installable Packages and a not installable twin nev
     await waitForFrame(f.view.lastFrame, (frame) => !frame.includes("Package pstack (pi)"));
   }
   assert.doesNotMatch(f.view.lastFrame() ?? "", /Packages \(2\)/);
+});
+
+test("a Package action reloads the installed Skills and the ownership without discovering the Sources again", async (t) => {
+  let skillDiscoveries = 0;
+  let packageDiscoveries = 0;
+  let ownershipReads = 0;
+  let installedReads = 0;
+  const packages: PackageOperations = fakePackageOperations({
+    discover: async () => {
+      packageDiscoveries += 1;
+      return [pi];
+    },
+    activeBundles: async () => {
+      ownershipReads += 1;
+      return [];
+    },
+    planLifecycle: async (selection, action) => planOf(selection, action),
+    approvalStatus: async () => "approved",
+    executeLifecycle: async () => installed,
+  });
+  const operations: SourceOperations = {
+    ...operationsFor(async () => {
+      skillDiscoveries += 1;
+      return [...skills];
+    }),
+    listUserGlobalInstallations: async () => {
+      installedReads += 1;
+      return [];
+    },
+  };
+  const environment: TuiEnvironment = { projectManifestStore: new EmptyManifestStore(), packages };
+  const view = await renderExpanded(<CatalogView operations={operations} sourceId={source.id} environment={environment} />);
+  t.after(() => view.unmount());
+  await revealBundle(view);
+  view.stdin.write("i");
+  await readPreview(view, /install pstack\? y\/n/);
+  const before = { skillDiscoveries, packageDiscoveries, ownershipReads, installedReads };
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /pstack: installed \(installed 1\.2\.0\)/);
+  // A rediscovery would start right after the result frame; give it time to show before settling.
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await waitForSettled(view.lastFrame);
+  assert.equal(skillDiscoveries, before.skillDiscoveries, "a Package action cannot change the Source content");
+  assert.equal(packageDiscoveries, before.packageDiscoveries, "the Package declarations are not discovered again");
+  assert.ok(installedReads > before.installedReads, "the installed Skills are reloaded");
+  assert.ok(ownershipReads > before.ownershipReads, "which Packages own Skills is read again");
 });
