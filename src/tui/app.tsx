@@ -14,7 +14,7 @@ import { ProfileView } from "./profile-view.js";
 import { SourcesView, sourceRowHints } from "./sources-view.js";
 import { theme } from "./theme.js";
 import { UpdatesView } from "./updates-view.js";
-import { createViewRetention, invalidateRetention } from "./view-retention.js";
+import { createViewRetention, invalidateRetention, watchSourceRefreshes } from "./view-retention.js";
 
 export interface AppProps {
   /** Source operations the views call directly; injectable for tests. */
@@ -99,6 +99,8 @@ export function App({ operations: plainOperations, environment: plainEnvironment
   const [view, setView] = useState<ViewName>("sources");
   // Catalog and Installations unmount on a tab change; this keeps what they loaded, for display only.
   const [retention] = useState(createViewRetention);
+  // A refresh that moved a Source commit makes the Source content kept for the Catalog out of date.
+  useEffect(() => refreshSession === undefined ? undefined : watchSourceRefreshes(retention, refreshSession), [retention, refreshSession]);
   // Sources, Updates and Profile may change what the retained data describes. Any mode they capture
   // keys for (add, refresh, approve, confirm, import) can, so leaving after one drops the retention.
   const viewRef = useRef<ViewName>(view);
