@@ -5,7 +5,8 @@ Type: enhancement
 ## J001
 - Status: completed
 - Objective: Show one row per App with the platform that applies on this machine first and other platforms as secondary info; give Catalog Sources a collapsible "Skills (N)" group.
-- Depends on: I0020 (merged 7c69a0a)
+- Depends on: None
+- Note: builds on I0020 (merged 7c69a0a).
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None
 - Next step: None. Follow-ups tracked in I0023.
