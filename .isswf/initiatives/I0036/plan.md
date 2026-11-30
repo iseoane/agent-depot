@@ -3,12 +3,12 @@
 Type: research
 
 ## J001
-- Status: in-progress
+- Status: completed
 - Objective: Measure first load and revisit of every main TUI page and the refresh after actions, attribute the time, and list reloads or recomputations that are not needed.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None
-- Next step: Worker measures and reports; coordinator proposes ranked optimizations to the operator.
+- Next step: None; optimizations planned as J002-J004.
 
 ### Acceptance
 - Per-page cold and revisit timings (N>=3, median and spread) on current main against real user state, with no installs, updates, approvals or user-state writes.
@@ -19,3 +19,53 @@ Type: research
 ### Evidence
 - Operator (2026-11-30): «quiero que revises a nivel de velocidad… la app es lenta»; «sobre todo noto lentitud al cargar la de installations, y el de update… al cargar la pagina por primera vez»; «haz mediciones en cada una de las paginas de carga principales, y tras las acciones… dime donde va el tiempo porque igual hay cosas… que no es necesario volver a recargar».
 - Budget: one read-only worker, no review (no code change).
+- Worker report (main 4cdd527, code = 98a4939, Windows, N=3 PTY with real state, spawn/fetch hook): cold Sources ~3 s; Catalog 12.5-21 s (median 15.5); Installations ~8 s, revisit ~7.7 s; Updates 41-59 s (median 50.9), revisit ~48 s with 331 child processes, 300 of them `git cat-file blob`.
+- Sinks: Updates Skill assessment reads each blob with its own serial `git cat-file blob` (src/git-source.ts:357, coordinator verified); Updates phases serial (src/tui/updates.ts refresh -> assessment -> App checks -> Package checks); package-owned Skill filter (src/package-owned-skills.ts:111-134) rereads every Source serially without the snapshot cache, ~5 s in both Installations and Catalog; loadInstallations awaits independent sections serially.
+- Redundant reloads: Updates apply reloads the whole view (~51 s); Catalog Package action rediscovers all Sources (10-11 s); revisits rerun full loads behind retained data; startup fetches contend with first load.
+- Raw data: .scratch/i0036-* (private, untracked).
+- Operator (2026-11-30): «quiero hacer todos los jobs, los lotes como tu veas que se pueden».
+
+## J002
+- Status: in-progress
+- Size: M
+- Objective: Make the Updates view load fast by reading Skill tree blobs in one batched Git call and running independent Updates checks concurrently.
+- Depends on: J001
+- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Blocker: None
+- Next step: Worker implements on branch perf/i0036-updates; independent review; PR.
+
+### Acceptance
+- readSkillTreeSnapshot reads all blobs of a Skill tree with one `git cat-file --batch` call, keeping the per-file and total byte limits, file-count limit, mode/symlink/type rules and existing error messages.
+- Updates runs the Skill assessment, App checks and Package checks concurrently where they do not depend on each other; result ordering and content unchanged.
+- Regression tests with injected runners (spawn count, limits, failure semantics); isolated-env.
+- Before/after Updates cold load, N=3, same method as J001; complete outputs equal.
+
+## J003
+- Status: pending
+- Size: M
+- Objective: Make Installations and Catalog's installed-state load fast by sharing the Source snapshot cache in the package-owned Skill filter and loading independent Installations sections concurrently.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Blocker: None
+- Next step: Prepare brief after J002 integrates.
+
+### Acceptance
+- package-owned-skills reuses the immutable snapshot cache and reads Sources concurrently, with no change to ownership results.
+- loadInstallations awaits independent sections concurrently; output unchanged.
+- Before/after Installations and Catalog cold load, N=3.
+
+## J004
+- Status: pending
+- Size: M
+- Objective: Reload after an action only the data kinds that action can change, and keep startup Source fetches from competing with the first page load.
+- Depends on: J003
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Blocker: None
+- Next step: Prepare brief after J003 integrates.
+
+### Acceptance
+- Each action declares the data kinds it can change (Skills installed, Package state, App state, Sources); views reload only those, others stay in memory.
+- Updates apply refreshes only the applied items plus what they affect, not the whole evaluation.
+- Catalog Package actions no longer rediscover Source content.
+- Previews and confirmations still read fresh state; memory only drives display.
+- Startup fetches do not delay the first page paint (measured).
