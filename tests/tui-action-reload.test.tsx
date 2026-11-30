@@ -16,7 +16,9 @@ import { skillTreeBaseline, type SkillTreeFile } from "../src/skill-discovery.js
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceOperations } from "../src/sources.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
 import { InstallationsView } from "../src/tui/installations-view.js";
-import { createViewRetention, type ViewRetention } from "../src/tui/view-retention.js";
+import { createViewRetention, watchSourceRefreshes, type ViewRetention } from "../src/tui/view-retention.js";
+import { createSourceRefreshSession } from "../src/source-refresh-session.js";
+import { sourceIdForUrl, type GitSource } from "../src/git-source.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
 import { readToEnd } from "./package-panel.js";
 import { readPreview } from "./preview-footer.js";
@@ -365,11 +367,11 @@ test("a Catalog Skill action does not read the Apps again", async t => {
 });
 
 /** Installs the Catalog's App; `beforeConfirm` runs while the preview is open, as a Source refresh by it would. */
-async function installApp(f: CatalogFixture, beforeConfirm: () => void): Promise<void> {
+async function installApp(f: CatalogFixture, beforeConfirm: () => void | Promise<void>): Promise<void> {
   await reveal(f.view, /Apps \(user-global\)/, /App gentle-shell/);
   f.view.stdin.write("i");
   await readPreview(f.view, /install gentle-shell\? y\/n/);
-  beforeConfirm();
+  await beforeConfirm();
   f.view.stdin.write("y");
   await waitForFrame(f.view.lastFrame, /gentle-shell: installed 1\.2\.3/);
 }
@@ -388,4 +390,23 @@ test("a Catalog action does not discover the Source content again when no Source
   await installApp(f, () => {});
   await waitForSettled(f.view.lastFrame);
   assert.equal(f.discoveries(), 1);
+});
+
+test("a refresh made through the session while a Catalog action previews makes the action rediscover the Source content", async t => {
+  const retention = createViewRetention();
+  const f = await catalogFixture(t, retention);
+  const url = "https://github.com/example/skills.git";
+  const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+  let head = "a".repeat(40);
+  const session = createSourceRefreshSession({
+    async addGitSource() { throw new Error("unused"); },
+    async listSources() { return []; },
+    async refreshSource() { head = "b".repeat(40); return source; },
+    async selectSources() { return []; },
+    async resolveSourceVersion() { return { kind: "git-commit", commit: head }; },
+  });
+  const unwatch = watchSourceRefreshes(retention, session);
+  t.after(unwatch);
+  await installApp(f, () => session.refresh(source, { force: true }));
+  await waitUntil(() => f.discoveries() === 2, "the Source content was not discovered again after the refresh");
 });

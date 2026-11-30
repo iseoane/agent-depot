@@ -219,6 +219,49 @@ test("revisiting Installations with nothing changed shows the retained list with
   assert.equal(listings, afterFirstLoad, "the retained list was not read again");
 });
 
+test("revisiting Installations after a Source refresh moved a commit reads the list again", async t => {
+  const { home, state, environment } = await directories(t);
+  let head = "a".repeat(40);
+  const { source, operations: refreshing } = refreshableSource(createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home }), () => head);
+  let listings = 0;
+  const operations: SourceOperations = {
+    ...refreshing,
+    listUserGlobalInstallations: async () => {
+      listings += 1;
+      return refreshing.listUserGlobalInstallations!();
+    },
+  };
+  const session = createSourceRefreshSession({
+    ...operations,
+    refreshProjectSource: async () => {
+      head = "b".repeat(40);
+      return source;
+    },
+  });
+  const view = render(<App operations={operations} environment={environment} refreshSession={session} />);
+  deferCleanup(t, async () => {
+    try {
+      await waitForSettled(view.lastFrame);
+    } finally {
+      view.unmount();
+    }
+  });
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
+  view.stdin.write("2");
+  await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
+  await waitForSettled(view.lastFrame);
+  const afterFirstLoad = listings;
+  // Package rows are derived from the Source commit, so a moved commit makes the kept list out of date.
+  await session.refresh(source, { force: true });
+
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
+  assert.ok(listings > afterFirstLoad, "the list was read again");
+});
+
 interface AppsFixture {
   readonly view: ReturnType<typeof render>;
   readonly runs: string[];
