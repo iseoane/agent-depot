@@ -30,6 +30,12 @@ export interface SourceRefreshSession {
   now(): number;
   /** Drops queued background refreshes; refreshes already running finish. */
   stop(): void;
+  /**
+   * Keeps queued background refreshes from starting until the returned release has run and the
+   * foreground has stayed quiet for a moment, so a fetch never shares the CPU and process
+   * starts of a view's load. Refreshes already running finish; user refreshes are never held.
+   */
+  hold(): () => void;
   /** Resolves once every refresh running now has finished, whatever its outcome. */
   settled(): Promise<void>;
 }
@@ -37,6 +43,8 @@ export interface SourceRefreshSession {
 /** ADR 0004 (amended): how long a refresh made by this process stands in for the one a preview needs. */
 const FRESHNESS_WINDOW_MS = 60 * 60 * 1000;
 const BACKGROUND_CONCURRENCY = 2;
+/** The next read of the same load usually follows a released one within this time. */
+const QUIET_AFTER_HOLD_MS = 500;
 
 export function createSourceRefreshSession(
   operations: SourceOperations,
@@ -48,6 +56,8 @@ export function createSourceRefreshSession(
   const listeners = new Set<() => void>();
   const queue: GitSource[] = [];
   let backgroundRunning = 0;
+  let holds = 0;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
 
   const setState = (sourceId: string, state: SourceRefreshState) => {
     states = new Map(states).set(sourceId, state);
@@ -121,7 +131,7 @@ export function createSourceRefreshSession(
   };
 
   const drain = () => {
-    while (backgroundRunning < BACKGROUND_CONCURRENCY && queue.length > 0) {
+    while (holds === 0 && quiet === undefined && backgroundRunning < BACKGROUND_CONCURRENCY && queue.length > 0) {
       const source = queue.shift()!;
       backgroundRunning += 1;
       void refreshInBackground(source)
@@ -145,8 +155,27 @@ export function createSourceRefreshSession(
       return () => listeners.delete(listener);
     },
     now,
+    hold() {
+      holds += 1;
+      clearTimeout(quiet);
+      quiet = undefined;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holds -= 1;
+        if (holds > 0) return;
+        quiet = setTimeout(() => {
+          quiet = undefined;
+          drain();
+        }, QUIET_AFTER_HOLD_MS);
+        quiet.unref();
+      };
+    },
     stop() {
       queue.length = 0;
+      clearTimeout(quiet);
+      quiet = undefined;
     },
     async settled() {
       while (inFlight.size > 0 || userRuns.size > 0) {
@@ -162,8 +191,25 @@ export function createSourceRefreshSession(
  */
 export function withRefreshSession(operations: SourceOperations, session: SourceRefreshSession): SourceOperations {
   const refreshProjectSource = operations.refreshProjectSource;
+  // The reads the views load Source content with hold the background queue while they run.
+  const reading = <Args extends unknown[], Result>(read: (...args: Args) => Promise<Result>) => async (...args: Args): Promise<Result> => {
+    const release = session.hold();
+    try {
+      return await read(...args);
+    } finally {
+      release();
+    }
+  };
+  const { listSources, selectSources, resolveProjectSource: resolveProject, discoverSkills, resolveSourceVersion, readSkillTreeSnapshot, listUserGlobalInstallations } = operations;
   return {
     ...operations,
+    listSources: reading(() => listSources()),
+    selectSources: reading((sourceIds) => selectSources(sourceIds)),
+    ...(resolveProject === undefined ? {} : { resolveProjectSource: reading((source) => resolveProject(source)) }),
+    ...(discoverSkills === undefined ? {} : { discoverSkills: reading((sourceIds) => discoverSkills(sourceIds)) }),
+    ...(resolveSourceVersion === undefined ? {} : { resolveSourceVersion: reading((source) => resolveSourceVersion(source)) }),
+    ...(readSkillTreeSnapshot === undefined ? {} : { readSkillTreeSnapshot: reading((source, skillPath) => readSkillTreeSnapshot(source, skillPath)) }),
+    ...(listUserGlobalInstallations === undefined ? {} : { listUserGlobalInstallations: reading(() => listUserGlobalInstallations()) }),
     async refreshSource(sourceId, options) {
       const source = (await operations.listSources()).find((candidate): candidate is GitSource => candidate.kind === "git" && candidate.id === sourceId);
       if (!source) return operations.refreshSource(sourceId, options);
