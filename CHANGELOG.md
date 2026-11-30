@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.17] - 2026-11-30
+
+### Changed
+
+- Updates loads in a few seconds instead of most of a minute: each Skill tree is read with one batched Git call instead of one process per file, and App and Package checks run beside the Skill assessment (#134).
+- Installations and Catalog read Package-owned Sources and independent Installations sections concurrently (#135).
+- After an action, views reload only what that action can change: a Package action no longer rediscovers every Source, and applying Skill updates no longer rechecks Apps and Packages (#136).
+- Background Source refreshes started at launch wait while a view reads Source content, and revisiting Catalog or Installations shows the kept data at once until an action, a Source refresh that moved a commit, or a visit to Sources, Updates or Profile changes it (#137).
+
 ## [0.6.16] - 2026-11-13
 
 ### Changed
