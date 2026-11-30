@@ -212,8 +212,8 @@ interface CatalogFixture {
   readonly view: Awaited<ReturnType<typeof renderExpanded>>;
   /** Version checks of the App recipe made so far; every read of the Apps makes one. */
   readonly versionChecks: () => number;
-  /** While held, the next installed-Skill listings wait; `held()` says one is waiting. */
-  readonly installedGate: { hold(): void; release(): void; held(): boolean };
+  /** While held, the next installed-Skill listings wait; `held()` says one is waiting and `checksAtHold()` is the App version checks made when it began. */
+  readonly installedGate: { hold(): void; release(): void; held(): boolean; checksAtHold(): number };
 }
 
 const catalogTree: readonly SkillTreeFile[] = [
@@ -258,6 +258,7 @@ async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
   const real = createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home });
   let holding = false;
   let waiting = false;
+  let checksAtHold = 0;
   let open = () => {};
   let opened = Promise.resolve();
   const operations: SourceOperations = {
@@ -266,6 +267,7 @@ async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
     listUserGlobalInstallations: async () => {
       if (holding) {
         waiting = true;
+        checksAtHold = versionChecks;
         await opened;
       }
       return real.listUserGlobalInstallations!();
@@ -308,6 +310,7 @@ async function catalogFixture(t: TestContext): Promise<CatalogFixture> {
         open();
       },
       held: () => waiting,
+      checksAtHold: () => checksAtHold,
     },
   };
 }
@@ -328,8 +331,8 @@ test("a Catalog App action reads the Apps while the installed Skills are still l
   f.installedGate.hold();
   f.view.stdin.write("y");
   await waitUntil(f.installedGate.held, "the installed Skills were never reloaded after the App action");
-  const checksWhenInstalledStarted = f.versionChecks();
-  await waitUntil(() => f.versionChecks() > checksWhenInstalledStarted, "the Apps were not read again until the installed Skills finished");
+  // Counted when the installed listing began, not when the poll noticed it: a fast Apps read may already be done by then.
+  await waitUntil(() => f.versionChecks() > f.installedGate.checksAtHold(), "the Apps were not read again until the installed Skills finished");
   f.installedGate.release();
   await waitForFrame(f.view.lastFrame, /gentle-shell: installed 1\.2\.3/);
 });
