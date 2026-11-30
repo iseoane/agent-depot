@@ -131,3 +131,23 @@ test("process input is binary safe, bounded, and still closes stdin", async () =
   assert.equal(blocked.timedOut, true);
   assert.equal(blocked.signal, "SIGTERM");
 });
+
+test("a second full scan of more than eight Sources reads every snapshot from the cache", async () => {
+  await fixture(async (root) => {
+    const runner = new CountingRunner();
+    const access = new GitSourceSnapshotAccess({ cachePath: path.join(root, "cache"), runner });
+    const sources = [];
+    for (let index = 0; index < 9; index += 1) {
+      const url = `https://github.com/example/scan-${index}`;
+      const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
+      const clone = await runProcess("git", ["clone", "--quiet", "--mirror", root, path.join(root, "cache", source.id.slice(4))]);
+      assert.equal(clone.code, 0, clone.stderr);
+      sources.push(source);
+    }
+    const batches = () => runner.calls.filter(args => args.includes("--batch")).length;
+    for (const source of sources) await access.readSnapshot(source);
+    assert.equal(batches(), 9, "the first scan reads each Source");
+    for (const source of sources) await access.readSnapshot(source);
+    assert.equal(batches(), 9, "the second scan reads none again");
+  });
+});
