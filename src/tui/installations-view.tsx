@@ -13,7 +13,7 @@ import { BROWSE, type InstallationsMode } from "./installations-mode.js";
 import { errorText } from "./batch.js";
 import { handleAdoptionKey, startAdoption, type AdoptionContext } from "./adoption-actions.js";
 import { handleBrowseKey, type BrowseContext } from "./installations-browse.js";
-import { handleManageKey, isPagedConfirmMode, type ManageContext } from "./manage-actions.js";
+import { handleManageKey, isPagedConfirmMode, type ManageContext, type ManageMessage } from "./manage-actions.js";
 import { PagedConfirmPanel } from "./manage-panel.js";
 import { AdoptionConfirmPanel, ModePanel } from "./installations-panel.js";
 import { TreeRowLine } from "./installations-rows.js";
@@ -26,6 +26,7 @@ import { busy } from "./working-model.js";
 import { useLoadingSince, useMarks, useMounted, type ViewMessage } from "./view-state.js";
 import { computeWindow, useListHeight } from "./window.js";
 import { useKeys } from "./keys.js";
+import { dataChangedBy, type ActionKind, type DataKind } from "./reload-scope.js";
 import { invalidateRetention, type ViewRetention } from "./view-retention.js";
 import { usePreviewGeometry } from "./preview-window.js";
 
@@ -78,12 +79,16 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
   const checks = useRef(0);
 
   const loadGeneration = useRef(0);
-  const reload = useCallback(async () => {
+  // The data shown as of the latest render, which a reload of some kinds keeps for the others.
+  const shown = useRef<InstallationsData | undefined>(undefined);
+  shown.current = state.status === "ready" ? state.data : undefined;
+  /** Reads the given data kinds again, or everything when none are given. */
+  const reload = useCallback(async (kinds?: ReadonlySet<DataKind>) => {
     const generation = ++loadGeneration.current;
     const retained = retention?.generation;
     if (reloads.current++ === 0 && mounted.current) setRefreshingSince(Date.now());
     try {
-      const data = await loadInstallations(operations, env, apps, packages);
+      const data = await loadInstallations(operations, env, apps, packages, kinds && { kinds, previous: () => shown.current });
       // A result that began before an invalidation may predate the change, so it is not kept.
       if (retention && retention.generation === retained) retention.installations = data;
       if (mounted.current && generation === loadGeneration.current) {
@@ -157,12 +162,21 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
 
   const loadingSince = useLoadingSince(state.status === "loading");
   /** Reloads after an action: the busy panel, which keeps the action's clock, says what is now running. */
-  const refresh = async () => {
+  const refresh = async (action: ActionKind) => {
     const current = modeRef.current;
     if ("startedAt" in current && mounted.current) setMode(busy("Refreshing installations…", current));
-    // The action changed what is installed, so what was kept no longer describes it.
-    invalidateRetention(retention);
-    await reload();
+    // The action changed some data kinds, so what was kept for them no longer describes it.
+    const kinds = dataChangedBy([action]);
+    invalidateRetention(retention, kinds);
+    await reload(kinds);
+  };
+  const finishAfter = (action: ActionKind) => async (result: ManageMessage) => {
+    // A reloaded App list is a new list of entries, each checked again when focused.
+    if (action === "app") checked.current.clear();
+    await refresh(action);
+    if (!mounted.current) return;
+    setMessage(result);
+    setMode(BROWSE);
   };
   const manage: ManageContext = {
     operations,
@@ -174,14 +188,11 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
     setMessage,
     isMounted: () => mounted.current,
     unmark: (ids) => marks.setMarked(new Set([...marks.markedRef.current].filter((id) => !ids.includes(id)))),
-    finish: async (result) => {
-      checked.current.clear();
-      await refresh();
-      if (!mounted.current) return;
-      setMessage(result);
-      setMode(BROWSE);
-    },
+    finish: finishAfter("skill"),
   };
+  // Hosts of the App and Package flows differ from the Skill flows only in what their actions change.
+  const appManage: ManageContext = { ...manage, finish: finishAfter("app") };
+  const packageManage: ManageContext = { ...manage, finish: finishAfter("package") };
 
   const adoption: AdoptionContext = {
     operations,
@@ -191,7 +202,7 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
     browse: manage.browse,
     setMessage,
     isMounted: manage.isMounted,
-    reload: refresh,
+    reload: () => refresh("skill"),
   };
 
   const browse: BrowseContext = {
@@ -200,17 +211,18 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
     marks,
     data,
     manage,
+    packageManage,
     packages,
     startAdoption: (group) => void startAdoption(adoption, group),
     setMessage,
-    startApps: (entries, input) => void startAppAction({ apps, manage, previewGeometry }, entries, input),
+    startApps: (entries, input) => void startAppAction({ apps, manage: appManage, previewGeometry }, entries, input),
   };
 
   useKeys((input, key) => {
     const current = modeRef.current;
     if (current.kind === "browse") handleBrowseKey(browse, input, key);
-    else if (isPackageMode(current)) handlePackageKey({ packages, manage, previewGeometry }, current, input, key);
-    else if (isAppMode(current)) handleAppKey({ apps, manage, previewGeometry }, current, input, key);
+    else if (isPackageMode(current)) handlePackageKey({ packages, manage: packageManage, previewGeometry }, current, input, key);
+    else if (isAppMode(current)) handleAppKey({ apps, manage: appManage, previewGeometry }, current, input, key);
     else if (!handleManageKey(manage, current, input, key)) handleAdoptionKey(adoption, current, input, key);
   });
 

@@ -8,7 +8,8 @@ import { BROWSE, type UpdatesMode } from "./updates-mode.js";
 import type { UpdatesSnapshot } from "./updates-keys.js";
 import { CHECKING, emptyData, PHASE_LABEL, REFRESHING, type LoadState, type UpdatesMessage } from "./updates-model.js";
 import { busy } from "./working-model.js";
-import { loadUpdateRows, prepareUpdates, runUpdates, type PreparedUpdates, type ScopedPath, type UpdatesPhase } from "./updates.js";
+import { dataChangedBy, type DataKind } from "./reload-scope.js";
+import { appliedActions, loadUpdateRows, prepareUpdates, runUpdates, type PreparedUpdates, type ScopedPath, type UpdatesData, type UpdatesPhase } from "./updates.js";
 
 /** What loading, previewing and applying updates need from the Updates view. */
 export interface UpdatesFlowInputs {
@@ -28,8 +29,11 @@ export interface UpdatesFlowInputs {
 
 export interface UpdatesFlow {
   readonly state: LoadState;
-  /** Checks for updates, fetching the Git sources first when `refresh` is set; `force` skips a recent refresh. */
-  readonly load: (refresh: boolean, force?: boolean) => Promise<void>;
+  /**
+   * Checks for updates, fetching the Git sources first when `refresh` is set; `force` skips a recent refresh.
+   * `kinds` limits the check to those kinds of item and keeps the rest of the list as it was.
+   */
+  readonly load: (refresh: boolean, force?: boolean, kinds?: ReadonlySet<DataKind>) => Promise<void>;
   /** Prepares the preview of the selected updates. */
   readonly startPreview: () => Promise<void>;
   readonly apply: (prepared: PreparedUpdates, confirmedPaths: readonly ScopedPath[]) => Promise<void>;
@@ -39,13 +43,17 @@ export function useUpdatesFlow(inputs: UpdatesFlowInputs): UpdatesFlow {
   const { operations, env, clock, mounted, checkedRef, latest, setChecked, setCursor, setMode, modeRef, setMessage } = inputs;
   const [state, setState] = useState<LoadState>(() => ({ status: "loading", label: REFRESHING, startedAt: clock() }));
   const loadToken = useRef(0);
+  // The list as of the latest render, which a check of some kinds keeps for the others.
+  const shown = useRef<UpdatesData | undefined>(undefined);
+  shown.current = state.status === "ready" ? state.data : undefined;
   const pendingAnswer = useRef<((done: boolean) => void) | undefined>(undefined);
   useEffect(() => () => {
     pendingAnswer.current?.(false);
   }, []);
 
-  const load = useCallback(async (refresh: boolean, force = false) => {
+  const load = useCallback(async (refresh: boolean, force = false, kinds?: ReadonlySet<DataKind>) => {
     const token = ++loadToken.current;
+    const previous = shown.current;
     // The check after an applied update continues that update's clock; a check from browsing starts one.
     const running = busy(refresh ? REFRESHING : CHECKING, modeRef.current, clock);
     const phase = (next: UpdatesPhase) => {
@@ -57,7 +65,7 @@ export function useUpdatesFlow(inputs: UpdatesFlowInputs): UpdatesFlow {
     setMode(running);
     let next: LoadState;
     try {
-      next = { status: "ready", data: await loadUpdateRows(operations, env, { refresh, force, onPhase: phase, now: clock }) };
+      next = { status: "ready", data: await loadUpdateRows(operations, env, { refresh, force, onPhase: phase, now: clock, kinds, previous }) };
     } catch (error) {
       // The scopes are read separately, so this is unexpected; show it as the check's result.
       next = { status: "ready", data: emptyData(errorText(error), clock()) };
@@ -110,9 +118,9 @@ export function useUpdatesFlow(inputs: UpdatesFlowInputs): UpdatesFlow {
       result = { kind: "error", lines: [errorText(error)] };
     }
     if (!mounted.current) return;
-    // The sources were fetched for the check that was just applied; only the installations changed.
+    // The sources were fetched for the check that was just applied; only the kinds applied changed.
     // The summary lands with the refreshed list, so no check is still writing when the view reports done.
-    await load(false);
+    await load(false, false, dataChangedBy(appliedActions(prepared)));
     if (!mounted.current) return;
     setMessage(result);
   };

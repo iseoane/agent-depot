@@ -30,6 +30,8 @@ export interface BrowseContext {
   /** Undefined while the installations are loading. */
   readonly data: InstallationsData | undefined;
   readonly manage: ManageContext;
+  /** The host of Package actions, whose finish reloads what a Package action changes. */
+  readonly packageManage: ManageContext;
   readonly packages: PackageOperations;
   readonly startApps: (entries: readonly AppEntry[], input: string) => void;
   readonly startAdoption: (group: UnmanagedGroup) => void;
@@ -116,7 +118,7 @@ function actOnPackage(
   const action = key.return ? "approve" : input;
   if (action === "i" || action === "U" || action === "u" || action === "f" || action === "approve") {
     void startPackageAction(
-      { packages: context.packages, manage: context.manage },
+      { packages: context.packages, manage: context.packageManage },
       { selection: item.row.selection, name: item.row.name },
       action,
     );
