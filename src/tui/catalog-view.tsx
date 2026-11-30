@@ -19,6 +19,7 @@ import { useCatalogApps, useCatalogFilter, useCatalogSkills, useInstalledSkills 
 import { buildTree, leavesOf, openByDefault, skillKey, type NodeData } from "./catalog-tree.js";
 import { theme } from "./theme.js";
 import { useTreeNavigation } from "./tree-navigation.js";
+import { dataChangedBy, type ActionKind } from "./reload-scope.js";
 import { invalidateRetention, type ViewRetention } from "./view-retention.js";
 import { useLoadingSince, useMarks, useMounted, type ViewMessage } from "./view-state.js";
 import { computeWindow, useListHeight } from "./window.js";
@@ -69,12 +70,10 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   const marks = useMarks();
   const [message, setMessage] = useState<ViewMessage | undefined>();
   const [action, setActionState] = useState<ActionMode>(BROWSE);
-  // Bumped after a Package action so discovery re-reads the refreshed Source.
-  const [reloadKey, setReloadKey] = useState(0);
   // Mirrors the action mode synchronously, like the filter, so later keystrokes and the shell never see stale state.
   const actionRef = useRef<ActionMode>(BROWSE);
   const filter = useCatalogFilter(actionRef, onCapturingChange);
-  const state = useCatalogSkills(operations, sourceId, all, env, reloadKey, retention);
+  const { state, reloadOwnership } = useCatalogSkills(operations, sourceId, all, env, retention);
   const packages = useMemo(() => packageOperationsOf(env), [env]);
   const apps = useMemo(() => createAppOperations({ homeDirectory: env.homeDirectory, ...env.appEnvironment }), [env]);
   const appCatalogState = useCatalogApps(apps, retention);
@@ -122,19 +121,22 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   // A reload that ends an action continues that action's clock.
   const runningSince = appMode?.kind === "app-busy" ? appMode.startedAt : action.kind === "busy" ? action.startedAt : undefined;
   const loading = state.status === "loading" || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
-  // A Package action reloads after its mode has ended, so its clock is kept until that reload is done.
-  const [resumedSince, setResumedSince] = useState<number | undefined>();
-  const wasLoading = useRef(false);
-  useEffect(() => {
-    if (loading) wasLoading.current = true;
-    else if (wasLoading.current) {
-      wasLoading.current = false;
-      setResumedSince(undefined);
-    }
-  }, [loading]);
-  const loadingSince = useLoadingSince(loading, runningSince ?? resumedSince);
+  const loadingSince = useLoadingSince(loading, runningSince);
   const refreshing = !loading && ((state.status === "ready" && state.stale === true) || (appCatalog.status === "ready" && appCatalog.stale === true) || installedStale);
   const refreshingSince = useLoadingSince(refreshing);
+
+  /** Reloads what an action of this kind can have changed, all together; Source content is never read again. */
+  const reloadAfter = async (action: ActionKind) => {
+    const kinds = new Set(dataChangedBy([action]));
+    // The installed Skills also cover the unmanaged inventory, which reads the App-managed locations.
+    if (action === "app") kinds.add("skills");
+    invalidateRetention(retention, kinds);
+    await Promise.all([
+      kinds.has("skills") ? reloadInstalled() : undefined,
+      kinds.has("apps") ? appCatalogState.reload() : undefined,
+      kinds.has("packages") ? reloadOwnership() : undefined,
+    ]);
+  };
 
   const flow: CatalogFlowContext = {
     operations,
@@ -145,8 +147,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     isMounted: () => mounted.current,
     keepMarked: marks.setMarked,
     finish: async (result) => {
-      invalidateRetention(retention);
-      await reloadInstalled();
+      await reloadAfter("skill");
       if (!mounted.current) return;
       setMessage(result);
       setAction(BROWSE);
@@ -159,10 +160,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     isMounted: () => mounted.current,
     unmark: ids => marks.setMarked(new Set([...marks.markedRef.current].filter(id => !ids.includes(id)))),
     finish: async result => {
-      invalidateRetention(retention);
-      await reloadInstalled();
-      if (!mounted.current) return;
-      await appCatalogState.reload();
+      await reloadAfter("app");
       if (!mounted.current) return;
       setMessage(result);
       setAppAction(undefined);
@@ -174,12 +172,8 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     setMessage,
     isMounted: () => mounted.current,
     finish: async (result) => {
-      invalidateRetention(retention);
-      await reloadInstalled();
+      await reloadAfter("package");
       if (!mounted.current) return;
-      const running = actionRef.current;
-      setResumedSince(running.kind === "busy" ? running.startedAt : undefined);
-      setReloadKey((value) => value + 1);
       setMessage(result);
       setAction(BROWSE);
     },
