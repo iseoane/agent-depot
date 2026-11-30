@@ -1654,3 +1654,39 @@ test("a Package preview names a recorded commit as a commit instead of a bare ha
   const verifiedCommit = await preparePackageBatch(t, { installed: { ...packageRecord, verified: { kind: "git-commit", commit: "45e0761".padEnd(40, "0") } }, status: "update available", available });
   assert.equal(verifiedCommit.document.sections[0]?.items[0]?.version?.from, "commit 45e0761");
 });
+
+const PACKAGE_UPDATE_CHECK: PackageUpdateCheck = {
+  installed: packageRecord, observed: { kind: "installed", version: "1.0.0" }, status: "update available",
+  available: { kind: "manifest-version", version: "1.1.0", declaredBy: "bundle" },
+};
+
+test("the Package check runs while the Skill assessment is still reading, after the Source refresh", async t => {
+  const f = await fixture(t);
+  await seedProject(f, [{ name: "one", state: "outdated", url: GIT_URL }]);
+  let releaseReads!: () => void;
+  f.readGate.promise = new Promise<void>(resolve => { releaseReads = resolve; });
+  const packages = fakePackageOperations({ checkUpdates: async () => { f.events.push("package-check"); return [PACKAGE_UPDATE_CHECK]; } });
+  const loading = loadUpdateRows(f.operations, { ...f.environment, packages }, { refresh: true });
+  const overlapped = await Promise.race([
+    (async () => { while (!f.events.includes("package-check")) await new Promise(resolve => setTimeout(resolve, 5)); return true; })(),
+    new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000)),
+  ]);
+  const stillReading = f.events.includes("read:portable/one");
+  releaseReads();
+  const data = await loading;
+  assert.equal(overlapped, true, "the Package check waited for the Skill assessment");
+  assert.equal(stillReading, true, "the Skill assessment had started reading when the Package check ran");
+  assert.deepEqual(f.events.filter(event => event.startsWith("refresh:") || event === "package-check"), [`refresh:${GIT_URL}`, "package-check"]);
+  assert.deepEqual(data.rows.map(row => row.kind), ["skill", "package"]);
+  assert.equal(data.packageError, undefined);
+});
+
+test("a failing Package check leaves the Skill and App results intact", async t => {
+  const f = await fixture(t);
+  await seedProject(f, [{ name: "one", state: "outdated", url: GIT_URL }]);
+  const packages = fakePackageOperations({ checkUpdates: async () => { throw new Error("host CLI unavailable"); } });
+  const data = await loadUpdateRows(f.operations, { ...f.environment, packages }, { refresh: true });
+  assert.equal(data.packageError, "host CLI unavailable");
+  assert.deepEqual(data.rows.map(row => [row.kind, row.status]), [["skill", "update available"]]);
+  assert.equal(data.appError, undefined);
+});
