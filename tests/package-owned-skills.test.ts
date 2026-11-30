@@ -172,6 +172,73 @@ test("a registered Git Source yields bundle ownership only for a selected bundle
   });
 });
 
+function fakeGitSource(name: string): Source {
+  return { id: `git:${name}`, kind: "git", url: `https://github.com/example/${name}.git` };
+}
+
+test("separate content-access instances share the immutable snapshot of an unchanged commit", async () => {
+  await withFixture("ad-pkg-owned-share-", async ({ root }) => {
+    const cachePath = path.join(path.dirname(root), "cache");
+    const url = "https://github.com/example/pstack.git";
+    const commit = (message: string) => git(["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", message]);
+    await git(["init", "--initial-branch=main", root]);
+    await git(["-C", root, "add", "."]);
+    await commit("fixture");
+    const adapter = new GitSourceAccessAdapter({
+      cachePath,
+      runner: { async run(_command, args) { await git(args.map(argument => argument.startsWith("https://") ? root : argument)); } },
+    });
+    const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
+    await adapter.refresh(source);
+
+    const first = await new NodeSourceContentAccess({ gitCachePath: cachePath }).readSnapshot(source);
+    const second = await new NodeSourceContentAccess({ gitCachePath: cachePath }).readSnapshot(source);
+    assert.equal(second, first, "an unchanged commit was read again");
+
+    await writeSkill(path.join(root, "added"), "added");
+    await git(["-C", root, "add", "."]);
+    await commit("second");
+    await adapter.refresh(source);
+    const third = await new NodeSourceContentAccess({ gitCachePath: cachePath }).readSnapshot(source);
+    assert.notEqual(third, first);
+    assert.ok(third.some(file => file.path === "added/SKILL.md"), "a new commit served the previous commit's content");
+  });
+});
+
+test("Source snapshots are read concurrently and a failing Source warns without hiding the others", async () => {
+  await withFixture("ad-pkg-owned-concurrent-", async ({ files }) => {
+    const [alpha, broken, gamma] = ["alpha", "broken", "gamma"].map(fakeGitSource) as [Source, Source, Source];
+    let inFlight = 0;
+    let peak = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const access: SourceContentAccess = {
+      readSnapshot: async source => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        if (inFlight === 3) release();
+        await Promise.race([gate, new Promise(resolve => setTimeout(resolve, 2000))]);
+        inFlight -= 1;
+        if (source.id === broken.id) throw new Error("mirror missing");
+        return files;
+      },
+    };
+    const warnings: string[] = [];
+    const owned = await loadPackageOwnedSkillFilter({
+      sources: [alpha, broken, gamma],
+      selections: selectionsFor(files, gamma),
+      hostView: EMPTY_HOST_VIEW,
+      sourceContentAccess: access,
+      reportWarning: warning => warnings.push(warning),
+    });
+    assert.equal(peak, 3, "the Source snapshots were not all under way at once");
+    assert.equal(owned(BUNDLE_OWNED_PATH)?.name, "pstack");
+    assert.equal(owned(LOOSE_PATH), undefined);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /Skipping Package-owned Skill exclusions for Source git:broken: mirror missing/);
+  });
+});
+
 test("assertSkillNotPackageOwned names the Package and its Host", async () => {
   await withFixture("ad-pkg-owned-assert-", async ({ files }) => {
     const descriptors = discoverBundlesInSnapshot(files, {});

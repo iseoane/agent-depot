@@ -119,19 +119,25 @@ export async function loadPackageOwnedSkillFilter(
   }
 
   const contentAccess = options.sourceContentAccess ?? createSourceContentAccess();
-  const bundles: DiscoveredBundle[] = [];
-  for (const source of sources) {
+  // Each read resolves a commit through a Git process, so the Sources are read together
+  // and their bundles and warnings are still reported in Source order.
+  const perSource = await Promise.all(sources.map(async (source): Promise<readonly DiscoveredBundle[] | string> => {
     try {
       const projectSource = projectSourceOf(source);
-      for (const descriptor of discoverBundlesInSnapshot(await contentAccess.readSnapshot(source), sourceBundleScope(source))) {
-        bundles.push({ source: projectSource, descriptor });
-      }
+      return discoverBundlesInSnapshot(await contentAccess.readSnapshot(source), sourceBundleScope(source))
+        .map(descriptor => ({ source: projectSource, descriptor }));
     } catch (error) {
-      warn(`WARNING: Skipping Package-owned Skill exclusions for Source ${source.id}: ${errorMessage(error)}`);
+      return `WARNING: Skipping Package-owned Skill exclusions for Source ${source.id}: ${errorMessage(error)}`;
     }
+  }));
+  const bundles: DiscoveredBundle[] = [];
+  for (const found of perSource) {
+    if (typeof found === "string") warn(found);
+    else bundles.push(...found);
   }
 
-  return packageOwnedSkillMatcher(activeBundles(bundles, await loadSelections(options, warn), await loadHostView(options)).map(bundle => bundle.descriptor));
+  const [selections, hostView] = await Promise.all([loadSelections(options, warn), loadHostView(options)]);
+  return packageOwnedSkillMatcher(activeBundles(bundles, selections, hostView).map(bundle => bundle.descriptor));
 }
 
 async function loadSelections(

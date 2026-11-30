@@ -26,13 +26,13 @@ Type: research
 - Operator (2026-11-30): «quiero hacer todos los jobs, los lotes como tu veas que se pueden».
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Make the Updates view load fast by reading Skill tree blobs in one batched Git call and running independent Updates checks concurrently.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None
-- Next step: PR from perf/i0036-updates; integrate after exact-head CI green.
+- Next step: None. Merged PR #134 as 8ff2ca9 after exact-head CI green (check, windows, pack).
 
 ### Acceptance
 - readSkillTreeSnapshot reads all blobs of a Skill tree with one `git cat-file --batch` call, keeping the per-file and total byte limits, file-count limit, mode/symlink/type rules and existing error messages.
@@ -46,18 +46,22 @@ Type: research
 - Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F4 dispositioned as known limits in V001.
 
 ## J003
-- Status: pending
+- Status: in-progress
 - Size: M
 - Objective: Make Installations and Catalog's installed-state load fast by sharing the Source snapshot cache in the package-owned Skill filter and loading independent Installations sections concurrently.
 - Depends on: J002
-- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None
-- Next step: Prepare brief after J002 integrates.
+- Next step: PR from perf/i0036-installations; integrate after exact-head CI green.
 
 ### Acceptance
 - package-owned-skills reuses the immutable snapshot cache and reads Sources concurrently, with no change to ownership results.
 - loadInstallations awaits independent sections concurrently; output unchanged.
 - Before/after Installations and Catalog cold load, N=3.
+
+### Evidence
+- Worker A001: snapshot cache already shared across content-access instances at base (module-level runner), so no cache change; RED 14f1d52 -> GREEN f80ecba (concurrent package-owned Source reads; concurrent loadInstallations sections); test fix 0081903 to the J002 Updates test; V001 F4 Updates tests added. typecheck/lint clean; pnpm test 1511 pass, 26 skip, 2 fail (two TUI journeys that pass alone). Loaders cold, N=3: Installations 14.9/9.0/9.1 s -> 3.7/3.6/4.0 s; Catalog installed 7.1/6.8/7.7 s -> 2.6/2.9/2.8 s; identical digests. Remaining: one git rev-parse per Source read (~350 ms).
+- Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F6 dispositioned in V001 (F1 comment and F3 cache size deferred to J004).
 
 ## J004
 - Status: pending
