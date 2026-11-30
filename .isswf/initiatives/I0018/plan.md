@@ -22,7 +22,8 @@ Type: bug
 - Status: completed
 - Objective: Reduce initial Catalog and Installations cost by bounded Git batch reads and reuse of immutable Source snapshots without weakening freshness or safety.
 - Depends on: J001
-- Brief: [brief-r2.md](jobs/J002/brief-r2.md) (explicit coordinator continuation; original worker attempt retained).
+- Brief: [brief-r2.md](jobs/J002/brief-r2.md)
+- Note: explicit coordinator continuation; original worker attempt retained.
 - Blocker: None. Operator explicitly «integra y saca release patch» authorizesintegration+patchrelease. ExactPR76headc7cedc6reviewPASS/CI41901664781SUCCESS rechecked; mergedwithmatchhead to main e9bac638e0925278f2cf5485cee0e75323c643a0, readbackMERGED/fetchedmainverified. Local full-suite adverse retained separately, remoteCIgreen doesnotrewriteitsresults.
 - Next step: J003 authorizedpatch0.6.9 metadataPR77 andexistingpublishworkflow, no globaluserupdate/cleanup/additionalperformanceimplementation. Worker1/1, review1/2, correction0/1 remain cumulative. [Delivery](jobs/J002/delivery.md) retains originalreview/CI and [release record](jobs/J003/release-record.md) currentintegration/releaseprovenance.
 
@@ -49,14 +50,23 @@ Type: bug
 - Status: completed
 - Objective: Publish authorized stable patch0.6.9 containing integrated performance fix.
 - Depends on: J002
-- Brief/record: [release-record.md](jobs/J003/release-record.md).
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Note: no brief was written for this job; its record is [release-record.md](jobs/J003/release-record.md).
 - Blocker: None. 0.6.9 publication verified 2026-11-05.
 - Next step: None; follow-up measurement continues in J004.
+
+### Acceptance
+- Stable patch 0.6.9 published with the integrated performance fix.
+
+### Evidence
+- See [release-record.md](jobs/J003/release-record.md): 0.6.9 publication verified 2026-11-05.
 
 ## J004
 - Status: completed
 - Objective: Measure real TUI paint and keyboard responsiveness on installed 0.6.9 before choosing further optimizations (proposal E).
 - Depends on: J003
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Note: no brief was written for this job; measurement results are recorded in Evidence.
 - Blocker: None
 - Next step: Operator chose C and a progress-focused D; scoped as J005.
 

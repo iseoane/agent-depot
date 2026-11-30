@@ -1,6 +1,8 @@
 # I0003: Triage of open issues (2026-10-29)
 
-Type: triage. Labels pending operator confirmation.
+Type: research
+
+Context: Labels pending operator confirmation.
 
 Status: completed — closed 2026-11-06 by operator instruction; its queue (#50, #45, #48, #44) was delivered by I0004–I0007.
 
@@ -32,3 +34,18 @@ Labels and evidence comments applied to #44-#48 and #50 (operator approved).
 - 2026-10-29: #59 ready-for-agent, queued after #54. Queue: #54 → #59 → #52 → #58. #51 still pending by operator choice.
 - 2026-10-29: #51 verified by operator in real terminals (incl. Windows) and closed.
 - 2026-10-29: #65 ready-for-agent; queue: #59 and #65 (parallel).
+
+## J001
+- Status: completed
+- Objective: Triage the open issues of 2026-10-29 into a labelled, ordered queue.
+- Depends on: None
+- Brief: [brief-r1.md](jobs/J001/brief-r1.md) (pending until prepared)
+- Note: legacy single-job record added for the current plan schema; no brief file was written, the triage table above is the record.
+- Blocker: None
+- Next step: None
+
+### Acceptance
+- Each open issue has a proposed label and checked evidence, with an operator-approved order.
+
+### Evidence
+- Labels and evidence comments applied to #44-#48 and #50 on 2026-10-29 (operator approved); queue delivered by I0004–I0007; closed 2026-11-06 by operator instruction.
