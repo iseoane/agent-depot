@@ -121,6 +121,9 @@ test("a Source refresh that left the commit as it was keeps the retained catalog
       await waitForSettled(view.lastFrame);
     } finally {
       view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
     }
   });
   view.stdin.write("2");
@@ -163,6 +166,9 @@ test("revisiting Catalog after a Source refresh moved a commit shows the last ca
       await waitForSettled(view.lastFrame);
     } finally {
       view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
     }
   });
   view.stdin.write("2");
@@ -244,6 +250,9 @@ test("revisiting Installations after a Source refresh moved a commit reads the l
       await waitForSettled(view.lastFrame);
     } finally {
       view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
     }
   });
   view.stdin.write("3");
@@ -289,6 +298,9 @@ test("a commit that moves while Installations loads makes the revisit read the l
       await waitForSettled(view.lastFrame);
     } finally {
       view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
     }
   });
   listing.hold();
