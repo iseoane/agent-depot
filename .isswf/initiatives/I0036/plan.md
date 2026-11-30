@@ -26,13 +26,13 @@ Type: research
 - Operator (2026-11-30): «quiero hacer todos los jobs, los lotes como tu veas que se pueden».
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Make the Updates view load fast by reading Skill tree blobs in one batched Git call and running independent Updates checks concurrently.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None
-- Next step: PR from perf/i0036-updates; integrate after exact-head CI green.
+- Next step: None. Merged PR #134 as 8ff2ca9 after exact-head CI green (check, windows, pack).
 
 ### Acceptance
 - readSkillTreeSnapshot reads all blobs of a Skill tree with one `git cat-file --batch` call, keeping the per-file and total byte limits, file-count limit, mode/symlink/type rules and existing error messages.
@@ -46,13 +46,13 @@ Type: research
 - Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F4 dispositioned as known limits in V001.
 
 ## J003
-- Status: pending
+- Status: in-progress
 - Size: M
 - Objective: Make Installations and Catalog's installed-state load fast by sharing the Source snapshot cache in the package-owned Skill filter and loading independent Installations sections concurrently.
 - Depends on: J002
-- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None
-- Next step: Prepare brief after J002 integrates.
+- Next step: Worker implements on branch perf/i0036-installations; independent review; PR.
 
 ### Acceptance
 - package-owned-skills reuses the immutable snapshot cache and reads Sources concurrently, with no change to ownership results.
