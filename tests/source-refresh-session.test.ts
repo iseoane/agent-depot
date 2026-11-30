@@ -375,3 +375,20 @@ test("a finished refresh says whether the Source's resolved commit moved, and co
   assert.equal(await changedAfter("a".repeat(40), "b".repeat(40)), true);
   assert.equal(await changedAfter(new Error("no mirror yet"), "b".repeat(40)), true);
 });
+
+test("the wrapper's held reads keep the receiver of class-based Source operations", { timeout: 5_000 }, async () => {
+  // The real operations are class instances whose methods read `this`; a detached method loses it.
+  class ClassOperations {
+    readonly sources: readonly GitSource[] = [];
+    async listSources() { return this.sources; }
+    async selectSources() { return this.sources; }
+    async discoverSkills() { return this.sources.length === 0 ? [] : []; }
+    async listUserGlobalInstallations() { return this.sources.length === 0 ? [] : []; }
+  }
+  const instance = new ClassOperations() as unknown as SourceOperations;
+  const wrapped = withRefreshSession(instance, createSourceRefreshSession(instance));
+  assert.deepEqual(await wrapped.listSources(), []);
+  assert.deepEqual(await wrapped.selectSources([]), []);
+  assert.deepEqual(await wrapped.discoverSkills!([]), []);
+  assert.deepEqual(await wrapped.listUserGlobalInstallations!(), []);
+});
