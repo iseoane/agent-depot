@@ -454,7 +454,7 @@ export class GitSourceSnapshotAccess {
         maxOutputBytes: SOURCE_SNAPSHOT_LIMITS.maxTotalBytes + entries.length * 130,
       });
       return decodeSnapshotBatch(output, entries);
-    });
+    }, path.resolve(destination));
   }
 
   /** File paths at or under `root`, from the same immutable commit as the other reads. */

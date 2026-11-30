@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { GitSourceSnapshotAccess, sourceIdForUrl, type GitSnapshotCommandRunner } from "../src/git-source.js";
 import { runProcess } from "../src/process-runner.js";
-import { decodeSnapshotBatch, reuseSourceSnapshot } from "../src/source-snapshot.js";
+import { decodeSnapshotBatch, MAX_SNAPSHOT_ENTRIES, reuseSourceSnapshot } from "../src/source-snapshot.js";
 
 type Input = { readonly maxOutputBytes?: number; readonly stdin?: Uint8Array };
 class CountingRunner implements GitSnapshotCommandRunner {
@@ -150,4 +150,14 @@ test("a second full scan of more than eight Sources reads every snapshot from th
     for (const source of sources) await access.readSnapshot(source);
     assert.equal(batches(), 9, "the second scan reads none again");
   });
+});
+
+test("the snapshot cache grows with the Sources read but never beyond its maximum", async () => {
+  const owner = {};
+  const files = Object.freeze([{ path: "a/SKILL.md", content: "valid" }]);
+  const other = [{ path: "a/SKILL.md", content: "read again" }];
+  for (let index = 0; index < MAX_SNAPSHOT_ENTRIES + 4; index += 1) await reuseSourceSnapshot(owner, `key-${index}`, async () => files, `source-${index}`);
+  assert.equal(await reuseSourceSnapshot(owner, `key-${MAX_SNAPSHOT_ENTRIES + 3}`, async () => other, "source-last"), files, "the newest entry is kept");
+  assert.equal(await reuseSourceSnapshot(owner, "key-0", async () => other, "source-0"), other, "the oldest was evicted beyond the maximum");
+  assert.equal(await reuseSourceSnapshot(owner, `key-${MAX_SNAPSHOT_ENTRIES + 3}`, async () => other, "source-last"), files);
 });
