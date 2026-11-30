@@ -159,65 +159,79 @@ export async function loadInstallations(
   packageOperations: PackageOperations = packageOperationsOf(environment),
 ): Promise<InstallationsData> {
   const home = homeOf(environment);
-  let apps: readonly AppRow[] = [];
-  let appsError: string | undefined;
-  try {
-    const tracked = await appOperations.trackedApps();
-    apps = (await Promise.all((await appOperations.load()).filter(entry => entry.applicable).map(async entry => {
-      const record = tracked.find(item => item.recipeFile === entry.canonicalFile
-        && (item.name === entry.recipe?.name || entry.recipe === undefined));
-      const inspection = record && (entry.error || !entry.recipe)
-        ? { status: "invalid" as const, installedVersion: record.installedVersion, evidence: "recorded" as const, reason: entry.error }
-        : await appOperations.inspect(entry, record === undefined ? undefined : { installedVersion: record.installedVersion });
-      return { entry, inspection, ...(record === undefined ? {} : { name: record.name }) };
-    }))).filter(row => row.inspection.status === "installed"
-      || (row.inspection.status === "invalid" && row.inspection.evidence === "recorded"));
-  } catch (error) {
-    appsError = errorText(error);
-  }
-  let packages: readonly PackageRow[] = [];
-  let packagesError: string | undefined;
-  try {
-    packages = await Promise.all((await packageOperations.list()).map(async record =>
-      packageRow(record, await packageOperations.inspect(record.selection))));
-  } catch (error) {
-    packagesError = errorText(error);
-  }
-  const globalRecords = operations.listUserGlobalInstallations
-    ? await operations.listUserGlobalInstallations()
-    : undefined;
-  const globalOptions = userGlobalRemovalOptions(home, environment.installationOptions);
-  const global = globalRecords
-    ? await Promise.all(globalRecords.map((record) => toRow("user-global", record, globalOptions)))
-    : undefined;
-
-  const store = environment.projectManifestStore ??
-    new ProjectManifestStore(defaultProjectManifestPath(projectRootOf(environment)));
-  let projectRecords: readonly ProjectSkillSelection[] = [];
-  let projectError: string | undefined;
-  try {
-    projectRecords = (await store.load()).skills;
-  } catch (error) {
-    projectError = error instanceof Error ? error.message : String(error);
-  }
-  const projectOptions = {
-    projectRoot: projectRootOf(environment),
-    sourceAccess: { readSkillTree: async () => [] },
-    ...environment.installationOptions,
+  // The sections read independent state, so they run together; each keeps its own failure.
+  const loadApps = async (): Promise<Pick<InstallationsData, "apps" | "appsError">> => {
+    try {
+      const tracked = await appOperations.trackedApps();
+      const apps = (await Promise.all((await appOperations.load()).filter(entry => entry.applicable).map(async entry => {
+        const record = tracked.find(item => item.recipeFile === entry.canonicalFile
+          && (item.name === entry.recipe?.name || entry.recipe === undefined));
+        const inspection = record && (entry.error || !entry.recipe)
+          ? { status: "invalid" as const, installedVersion: record.installedVersion, evidence: "recorded" as const, reason: entry.error }
+          : await appOperations.inspect(entry, record === undefined ? undefined : { installedVersion: record.installedVersion });
+        return { entry, inspection, ...(record === undefined ? {} : { name: record.name }) };
+      }))).filter(row => row.inspection.status === "installed"
+        || (row.inspection.status === "invalid" && row.inspection.evidence === "recorded"));
+      return { apps };
+    } catch (error) {
+      return { apps: [], appsError: errorText(error) };
+    }
   };
-  const project = await Promise.all(projectRecords.map((record) => toRow("project", record, projectOptions)));
-
-  const unmanagedWarnings: string[] = [];
-  const unmanaged = globalRecords
-    ? groupUnmanaged(await scanUserGlobalSkillInventory({
-        homeDirectory: home,
-        managedInstallations: globalRecords,
-        appEnvironment: environment.appEnvironment,
-        reportWarning: warning => unmanagedWarnings.push(warning),
-      }))
-    : [];
-  const sources = await operations.listSources().catch(() => []);
-  return { unmanagedWarnings, global, project, ...(projectError === undefined ? {} : { projectError }), unmanaged, sources, apps, ...(appsError === undefined ? {} : { appsError }), packages, ...(packagesError === undefined ? {} : { packagesError }) };
+  const loadPackages = async (): Promise<Pick<InstallationsData, "packages" | "packagesError">> => {
+    try {
+      return {
+        packages: await Promise.all((await packageOperations.list()).map(async record =>
+          packageRow(record, await packageOperations.inspect(record.selection)))),
+      };
+    } catch (error) {
+      return { packages: [], packagesError: errorText(error) };
+    }
+  };
+  const loadGlobal = async () => {
+    const globalRecords = operations.listUserGlobalInstallations
+      ? await operations.listUserGlobalInstallations()
+      : undefined;
+    const globalOptions = userGlobalRemovalOptions(home, environment.installationOptions);
+    const unmanagedWarnings: string[] = [];
+    const [global, inventory] = await Promise.all([
+      globalRecords ? Promise.all(globalRecords.map((record) => toRow("user-global", record, globalOptions))) : undefined,
+      globalRecords
+        ? scanUserGlobalSkillInventory({
+            homeDirectory: home,
+            managedInstallations: globalRecords,
+            appEnvironment: environment.appEnvironment,
+            reportWarning: warning => unmanagedWarnings.push(warning),
+          })
+        : undefined,
+    ]);
+    return { global, unmanaged: inventory ? groupUnmanaged(inventory) : [], unmanagedWarnings };
+  };
+  const loadProject = async () => {
+    const store = environment.projectManifestStore ??
+      new ProjectManifestStore(defaultProjectManifestPath(projectRootOf(environment)));
+    let projectRecords: readonly ProjectSkillSelection[] = [];
+    let projectError: string | undefined;
+    try {
+      projectRecords = (await store.load()).skills;
+    } catch (error) {
+      projectError = error instanceof Error ? error.message : String(error);
+    }
+    const projectOptions = {
+      projectRoot: projectRootOf(environment),
+      sourceAccess: { readSkillTree: async () => [] },
+      ...environment.installationOptions,
+    };
+    const project = await Promise.all(projectRecords.map((record) => toRow("project", record, projectOptions)));
+    return { project, ...(projectError === undefined ? {} : { projectError }) };
+  };
+  const [appsPart, packagesPart, globalPart, projectPart, sources] = await Promise.all([
+    loadApps(),
+    loadPackages(),
+    loadGlobal(),
+    loadProject(),
+    operations.listSources().catch(() => []),
+  ]);
+  return { ...globalPart, ...projectPart, ...appsPart, ...packagesPart, sources };
 }
 
 /** Source id of an installation's Source, when that Source is still registered. */
