@@ -32,13 +32,18 @@ Type: research
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None
-- Next step: Worker implements on branch perf/i0036-updates; independent review; PR.
+- Next step: PR from perf/i0036-updates; integrate after exact-head CI green.
 
 ### Acceptance
 - readSkillTreeSnapshot reads all blobs of a Skill tree with one `git cat-file --batch` call, keeping the per-file and total byte limits, file-count limit, mode/symlink/type rules and existing error messages.
 - Updates runs the Skill assessment, App checks and Package checks concurrently where they do not depend on each other; result ordering and content unchanged.
 - Regression tests with injected runners (spawn count, limits, failure semantics); isolated-env.
 - Before/after Updates cold load, N=3, same method as J001; complete outputs equal.
+
+### Evidence
+- Operator (2026-11-30): «tienes todos las integraciones aprobadas a no ser que sean de criticidad alta». I0036 PRs of low or medium risk merge after independent review PASS and exact-head CI green; high risk waits for the operator. No release implied.
+- Worker A001: RED b3cd11d -> GREEN b2512e7 (one cat-file --batch per Skill tree); RED b763057 -> GREEN 37069e4 (App/Package checks beside the Skill assessment). typecheck/lint clean; pnpm test 1506 pass, 26 skip, 1 fail (pre-existing load-sensitive tui-package-journey timeout, passes alone). Updates loader cold, refresh=false, N=3: before 44.7/33.9/37.3 s, after 3.6/3.1/4.2 s, identical output digest.
+- Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F4 dispositioned as known limits in V001.
 
 ## J003
 - Status: pending
