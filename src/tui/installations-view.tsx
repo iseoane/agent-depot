@@ -62,6 +62,8 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
     const kept = keptInstallations();
     return kept ? { status: "ready", data: kept } : { status: "loading" };
   });
+  // The `sourceVersion` the data shown was read at; a partial reload cannot keep Package rows older than the current one.
+  const shownVersion = useRef(keptInstallations() === undefined ? undefined : retention?.installationsSourceVersion);
   const [mode, setModeState] = useState<InstallationsMode>(BROWSE);
   // Mirrors the mode synchronously so later keystrokes and the shell never see stale state.
   const modeRef = useRef<InstallationsMode>(BROWSE);
@@ -90,9 +92,11 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
     const generation = ++loadGeneration.current;
     const retained = retention?.generation;
     const version = retention?.sourceVersion;
+    // Kept sections predate a moved commit, so only a full read describes the Packages now.
+    const partial = kinds !== undefined && shownVersion.current === version ? kinds : undefined;
     if (reloads.current++ === 0 && mounted.current) setRefreshingSince(Date.now());
     try {
-      const data = await loadInstallations(operations, env, apps, packages, kinds && { kinds, previous: () => shown.current });
+      const data = await loadInstallations(operations, env, apps, packages, partial && { kinds: partial, previous: () => shown.current });
       // A result that began before an invalidation may predate the change, so it is not kept.
       if (retention && retention.generation === retained) {
         retention.installations = data;
@@ -100,6 +104,7 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
       }
       if (mounted.current && generation === loadGeneration.current) {
         setState({ status: "ready", data });
+        shownVersion.current = version;
       }
     } catch (error) {
       if (mounted.current && generation === loadGeneration.current) {
@@ -110,7 +115,7 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
     }
   }, [operations, env, apps, packages, mounted, retention]);
 
-  // What an earlier visit kept is current, since every change since then dropped it.
+  // What an earlier visit kept is current: every change since then dropped it, and a moved Source commit stamps it out of date.
   useEffect(() => {
     if (keptInstallations() === undefined) void reload();
   }, [reload]);
