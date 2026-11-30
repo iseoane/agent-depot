@@ -64,13 +64,13 @@ Type: research
 - Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F6 dispositioned in V001 (F1 comment and F3 cache size deferred to J004).
 
 ## J004
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Reload after an action only the data kinds that action can change.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None
-- Next step: PR from perf/i0036-reload; integrate after exact-head CI green.
+- Next step: None. Merged PR #136 as 346ec10 after exact-head CI green (check, windows, pack).
 
 ### Acceptance
 - Each action declares the data kinds it can change (Skills installed, Package state, App state, Sources); views reload only those, others stay in memory.
@@ -82,15 +82,16 @@ Type: research
 ### Evidence
 - Worker A001: RED fa7b7aa -> GREEN 79c0651; new src/tui/reload-scope.ts (skill -> skills; app -> apps; package -> packages + skills; empty/unknown -> all); Catalog Package actions recompute ownership without rediscovery; partial retention invalidation. typecheck/lint clean; pnpm test 1520 pass, 26 skip, 3 fail (known load-sensitive tui-package-journey plus teardown; pass on rerun). Post-action reload N=3 (ms): Catalog Package 10089-11852 -> 1689-1974; Updates Skill 4272-5459 -> 835-1149; Updates Package ~4400 -> 1544-2090; Installations App ~2200 -> ~32; Catalog App ~5000 -> ~4000; Installations Skill ~2300 -> ~1800.
 - Review V001 (opus): Standards PASS, Spec PASS, risk LOW; S1-S3 and I1 deferred to J005, I2 not material.
+- Exact-head CI 46468278894 failed on Linux in the new test tests/tui-action-reload.test.tsx:276 (test race: App check count taken after a fast Apps read). Correction cycle 1/1, test-only 20557db; delta review V002 PASS (root cause confirmed, assertion still fails for sequential reload). CI 46471044856 green on the final head.
 
 ## J005
-- Status: pending
+- Status: in-progress
 - Size: M
 - Objective: Keep startup Source fetches from competing with the first page load, and avoid full reloads on tab revisit when nothing changed.
 - Depends on: J004
-- Brief: [brief-r1.md](jobs/J005/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None
-- Next step: Prepare brief after J004 integrates.
+- Next step: Worker implements on branch perf/i0036-startup; independent review; PR.
 
 ### Acceptance
 - Startup fetches do not delay the first page paint (measured with the J001 PTY method).
