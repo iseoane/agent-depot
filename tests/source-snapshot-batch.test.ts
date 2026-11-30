@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { GitSourceSnapshotAccess, sourceIdForUrl, type GitSnapshotCommandRunner } from "../src/git-source.js";
 import { runProcess } from "../src/process-runner.js";
-import { decodeSnapshotBatch, reuseSourceSnapshot } from "../src/source-snapshot.js";
+import { decodeSnapshotBatch, MAX_SNAPSHOT_ENTRIES, reuseSourceSnapshot } from "../src/source-snapshot.js";
 
 type Input = { readonly maxOutputBytes?: number; readonly stdin?: Uint8Array };
 class CountingRunner implements GitSnapshotCommandRunner {
@@ -130,4 +130,34 @@ test("process input is binary safe, bounded, and still closes stdin", async () =
   const blocked = await runProcess(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdin: Buffer.alloc(1024 * 1024), timeoutMs: 300 });
   assert.equal(blocked.timedOut, true);
   assert.equal(blocked.signal, "SIGTERM");
+});
+
+test("a second full scan of more than eight Sources reads every snapshot from the cache", async () => {
+  await fixture(async (root) => {
+    const runner = new CountingRunner();
+    const access = new GitSourceSnapshotAccess({ cachePath: path.join(root, "cache"), runner });
+    const sources = [];
+    for (let index = 0; index < 9; index += 1) {
+      const url = `https://github.com/example/scan-${index}`;
+      const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
+      const clone = await runProcess("git", ["clone", "--quiet", "--mirror", root, path.join(root, "cache", source.id.slice(4))]);
+      assert.equal(clone.code, 0, clone.stderr);
+      sources.push(source);
+    }
+    const batches = () => runner.calls.filter(args => args.includes("--batch")).length;
+    for (const source of sources) await access.readSnapshot(source);
+    assert.equal(batches(), 9, "the first scan reads each Source");
+    for (const source of sources) await access.readSnapshot(source);
+    assert.equal(batches(), 9, "the second scan reads none again");
+  });
+});
+
+test("the snapshot cache grows with the Sources read but never beyond its maximum", async () => {
+  const owner = {};
+  const files = Object.freeze([{ path: "a/SKILL.md", content: "valid" }]);
+  const other = [{ path: "a/SKILL.md", content: "read again" }];
+  for (let index = 0; index < MAX_SNAPSHOT_ENTRIES + 4; index += 1) await reuseSourceSnapshot(owner, `key-${index}`, async () => files, `source-${index}`);
+  assert.equal(await reuseSourceSnapshot(owner, `key-${MAX_SNAPSHOT_ENTRIES + 3}`, async () => other, "source-last"), files, "the newest entry is kept");
+  assert.equal(await reuseSourceSnapshot(owner, "key-0", async () => other, "source-0"), other, "the oldest was evicted beyond the maximum");
+  assert.equal(await reuseSourceSnapshot(owner, `key-${MAX_SNAPSHOT_ENTRIES + 3}`, async () => other, "source-last"), files);
 });
