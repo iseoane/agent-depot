@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "derivedFrom": [
+    { "path": "package.json", "sha256": "a3003970881abf979e96a1b0fa45c346dd1ad4490ab97dfbd3555d96012f6fc7" },
+    { "path": ".github/workflows/ci.yml", "sha256": "ac8bdb03f7701df406a2d01927c6b80daaaf8d17bc013ac74283d8085a5c9196" }
+  ],
+  "checks": [
+    {
+      "id": "typecheck",
+      "argv": ["node", "node_modules/typescript/bin/tsc", "--noEmit"],
+      "platforms": ["linux", "win32", "darwin"],
+      "cost": "job",
+      "covers": ["src/", "tests/", "resources/pi/", "tsconfig.json", "package.json"],
+      "timeoutSeconds": 300
+    },
+    {
+      "id": "lint",
+      "argv": ["node", "node_modules/eslint/bin/eslint.js", "src/**/*.{ts,tsx}", "resources/pi/**/*.{ts,tsx}", "tests/**/*.{ts,tsx}"],
+      "platforms": ["linux", "win32", "darwin"],
+      "cost": "job",
+      "covers": ["src/", "tests/", "resources/pi/", "eslint.config.js", "package.json"],
+      "timeoutSeconds": 300
+    },
+    {
+      "id": "test",
+      "argv": ["node", "-e", "const {spawnSync:s}=require('node:child_process');const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});let r=s(process.execPath,['node_modules/typescript/bin/tsc'],{stdio:'inherit'});if(r.status)process.exit(r.status??1);r=s(process.execPath,['--test','--import','./dist/tests/isolated-env.js','dist/tests/*.test.js'],{stdio:'inherit'});process.exit(r.status??1)"],
+      "platforms": ["linux", "win32", "darwin"],
+      "cost": "job",
+      "covers": ["src/", "tests/", "resources/", "skills/", "tsconfig.json", "package.json", "pnpm-lock.yaml"],
+      "timeoutSeconds": 1800
+    },
+    {
+      "id": "script-tests",
+      "argv": ["node", "--test", "scripts/release-artifact.test.mjs", "scripts/release-notes.test.mjs", "scripts/test-single.test.mjs"],
+      "platforms": ["linux", "win32", "darwin"],
+      "cost": "job",
+      "covers": ["scripts/"],
+      "timeoutSeconds": 300
+    },
+    {
+      "id": "skills",
+      "argv": ["node", "scripts/test-skills.mjs"],
+      "platforms": ["linux", "win32", "darwin"],
+      "cost": "job",
+      "covers": ["skills/", "scripts/test-skills.mjs"],
+      "timeoutSeconds": 300
+    },
+    {
+      "id": "e2e",
+      "argv": ["node", "--import", "./dist/tests/isolated-env.js", "--test", "--test-timeout=120000", "dist/tests/e2e/*.e2e.test.js"],
+      "platforms": ["linux"],
+      "cost": "ci",
+      "covers": ["tests/e2e/", "src/tui/"],
+      "timeoutSeconds": 1800
+    },
+    {
+      "id": "pack",
+      "argv": ["node", "scripts/pack-smoke.mjs"],
+      "platforms": ["linux", "win32", "darwin"],
+      "cost": "ci",
+      "covers": ["package.json", "scripts/pack-smoke.mjs", ".github/workflows/"],
+      "timeoutSeconds": 900
+    }
+  ]
+}

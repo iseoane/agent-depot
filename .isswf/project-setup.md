@@ -1,6 +1,6 @@
 # isSWF project setup
 
-Host: Claude Code 2.1.319 (Windows 11), host-native delegation; plugin isswf 1.8.2. No legacy runtime, pin or factory store.
+Host: Claude Code 2.1.319 (Windows 11), host-native delegation; plugin isswf 1.11.2 (observed 2026-11-30). No legacy runtime, pin or factory store.
 
 ## Tracking
 
@@ -21,7 +21,8 @@ Applied per delegation through the Agent tool's `model`/`effort` parameters
 
 ## Delivery
 
-- Default: feature branch → PR against `main` on `origin`; no direct push to `main`.
+- Default: feature branch → PR against `main` on `origin`; no direct push to `main` except records-only commits.
+- Records-only direct push: granted (2026-11-30)
 - Integration: low-risk PRs are merged into `main` by the coordinator without asking once independent review passes and CI is green on the exact head; medium or high risk waits for the operator. Use a merge commit (`gh pr merge --merge`), never squash or rebase. No auto-merge.
 - Cleanup after merge: delete the merged branch on `origin` and locally, and remove its worktree if any. Before deleting, confirm the PR is MERGED and the branch content is in `main` (`git cherry`/`--merged`).
 - Review budget: up to 3 review rounds per functional unit with up to 2 correction cycles (ceiling, not mandatory rounds); beyond that, stop for an explicit extension.
@@ -33,7 +34,7 @@ Only for parallel writers or on explicit request. Root configured locally in
 `git config --local isswf.worktreeRoot` (sibling of the project, one directory per feature).
 Do not use Claude Code's automatic `.claude/worktrees/` isolation for isSWF assignments.
 
-Model selection follows the isSWF portable preset (approved 2026-11-05 with 1.7.0; unchanged in 1.8.0 and 1.8.2);
+Model selection follows the isSWF portable preset (approved 2026-11-05 with 1.7.0; unchanged in 1.8.0, 1.8.2 and 1.11.2); the dispatch guard reads it from `.isswf/dispatch-selection.json` (claude host only; one dispatch may override with an `Override: model=<m> effort=<e>` line);
 the coordinator runs on the session model (`opus`).
 
 ## Parallel writers
@@ -67,3 +68,24 @@ Before dispatching a writer, the planner (or the coordinator when there is no pl
 - S and M are dispatched as they are. An L job is split into functional parts that are each useful on their own (never into technical layers), or the brief records why it cannot be split.
 - Record the size and its one-line reason in the brief. When in doubt between two sizes, choose the smaller and proceed; there is no numeric threshold.
 - If a job needs more than one correction round, or the reviewer leaves parts uninspected, record it as a sizing miss in the plan's evidence.
+
+## Parallel worker limit
+
+`git config --local isswf.maxParallelWorkers 2` (2026-11-30); guard mode left at default `observe`.
+
+## Project memory and code index (2026-11-30)
+
+- Engram: wired and used; project identity `agent-depot`.
+- Codegraph: wired and used; `.codegraph/` present at the primary checkout (existing index preserved).
+
+## Verification
+
+- `.isswf/verification.json` approved 2026-11-30; SHA-256 `c534fbe5847ff789ef349075973212e371093929e7e13b2f5a64abd1814b6f8d`.
+- Initiative-tier runs that include `e2e`/`pack` should use `--jobs 1` (they reuse the `dist/` built by `test`).
+- Initiative close suite: manual `workflow_dispatch` CI run, recorded by the coordinator with `source: "ci"` (E2E is Linux-only).
+
+## Pending
+
+- AGENTS.md check rule from `isswf-verify --table`: to be compared with the existing Commands section after the manifest is committed.
+- Manual `workflow_dispatch` close-suite workflow: not yet written.
+- `audit:all` is not in the manifest (uses `npx`, refused by the runner); still covered by CI.
