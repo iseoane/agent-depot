@@ -91,9 +91,15 @@ Type: research
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None
-- Next step: Worker implements on branch perf/i0036-startup; independent review; PR.
+- Next step: PR from perf/i0036-startup; integrate after exact-head CI green; then patch release 0.6.17.
 
 ### Acceptance
 - Startup fetches do not delay the first page paint (measured with the J001 PTY method).
 - Revisiting Catalog or Installations without an intervening change does not rerun the full load; a Source refresh or action still invalidates as today (J003 review F3: 8-entry snapshot cache considered).
 - J004 review follow-ups: S1 Catalog App exception expressed in reload-scope.ts and Installations Unmanaged gap decided; S2 Source content refreshed by an action preview is redisplayed or the comment corrected; S3 failing-reload retention test restored with a Skill action; I1 Updates checkedAt kept when kinds are kept.
+
+### Evidence
+- Operator (2026-11-30): «Si todo sale ok, saca release patch y publicala».
+- Worker A001: startup hold (view Source reads pause background refreshes, resume after 500 ms quiet; user refreshes and previews never held); refresh records whether the commit moved; Catalog and Installations revisits show retained data until an action, a Sources/Updates/Profile capture or a moved commit; snapshot cache sized by Source count, clamped 8-16; J004 S1, S2, S3, I1 done. PTY N=3 (ms): cold Catalog 11424-12146 -> 5270-5487; stable revisit Catalog 7.6-9.8 s -> ~32; stable revisit Installations 2.2-2.4 s -> 15-33; cold Installations and Updates not demonstrably different.
+- Review V001 fail (F1: Installations Package rows stale after a moved commit); correction A002 (RED 18f2169, GREEN f6f58ca); V002 fail (F2: partial reload after action stamped stale Package rows current); correction A003 (RED e265663, GREEN 34d7660); V003 pass, risk low. Correction cycles 2/2 and review rounds 3/3 used.
+- Known limit: changes made outside the TUI are not seen on revisit until an invalidation or restart.
