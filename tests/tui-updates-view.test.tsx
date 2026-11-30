@@ -1697,14 +1697,15 @@ async function demoAppEnvironment(home: string, events: string[]) {
   await mkdir(recipesDirectory);
   await writeFile(path.join(recipesDirectory, "demo.json"), JSON.stringify({
     name: "demo", install: { manual: "install" }, uninstall: { manual: "remove" }, update: { argv: ["demo", "update"] },
-    version: { argv: ["demo", "version"], pattern: "(\S+)" }, latest: { npm: "demo" },
+    version: { argv: ["demo", "version"], pattern: "(\\S+)" }, latest: { npm: "demo" },
   }));
-  const appEnvironment = { recipesDirectory, homeDirectory: home,
+  const appEnvironment = { recipesDirectory, homeDirectory: home, platform: "linux" as const, isWsl: false,
     resolveExecutable: async (name: string) => `/usr/bin/${name}`,
     fetch: async () => { events.push("app-check"); return new Response(JSON.stringify({ "dist-tags": { latest: "2.0.0" } })); },
     runner: async () => ({ code: 0, signal: null, stdout: Buffer.from("1.0.0"), stderr: "", outputTooLarge: false }),
   };
-  for (const entry of await createAppOperations(appEnvironment).load()) await createAppOperations(appEnvironment).approve(entry);
+  const apps = createAppOperations(appEnvironment);
+  for (const entry of await apps.load()) await apps.approve(entry);
   return appEnvironment;
 }
 
@@ -1715,13 +1716,11 @@ test("the App check runs beside the held Skill assessment", async t => {
   let releaseReads!: () => void;
   f.readGate.promise = new Promise<void>(resolve => { releaseReads = resolve; });
   const loading = loadUpdateRows(f.operations, { ...f.environment, appEnvironment }, { refresh: true });
-  const overlapped = await Promise.race([
-    (async () => {
-      while (!f.events.includes("app-check") || !f.events.includes("read:portable/one")) await new Promise(resolve => setTimeout(resolve, 5));
-      return true;
-    })(),
-    new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000)),
-  ]);
+  let overlapped = false;
+  for (const deadline = Date.now() + 2000; Date.now() < deadline && !overlapped;) {
+    overlapped = f.events.includes("app-check") && f.events.includes("read:portable/one");
+    if (!overlapped) await new Promise(resolve => setTimeout(resolve, 5));
+  }
   releaseReads();
   const data = await loading;
   assert.equal(overlapped, true, "the App check and the held Skill read were not both under way");
