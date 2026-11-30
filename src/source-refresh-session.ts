@@ -81,7 +81,8 @@ export function createSourceRefreshSession(
   };
 
   const refreshAndCompare = async (source: GitSource, background: boolean): Promise<boolean> => {
-    const before = await commitOf(source);
+    // Without a way to resolve the commit the refresh starts at once and always counts as changed.
+    const before = operations.resolveSourceVersion === undefined ? undefined : await commitOf(source);
     await refreshReally(source, background);
     return before === undefined || before !== await commitOf(source);
   };
