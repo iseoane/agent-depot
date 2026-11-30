@@ -78,7 +78,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   const apps = useMemo(() => createAppOperations({ homeDirectory: env.homeDirectory, ...env.appEnvironment }), [env]);
   const appCatalogState = useCatalogApps(apps, retention);
   const appCatalog = appCatalogState.state;
-  const { installed, installedReady, installedStale, reloadInstalled } = useInstalledSkills(operations, env, mounted, retention);
+  const { installed, installedReady, reloadInstalled } = useInstalledSkills(operations, env, mounted, retention);
   const [appMode, setAppMode] = useState<AppMode>();
   const appModeRef = useRef<AppMode | undefined>(undefined);
   const setAppAction = (mode: AppMode | undefined) => {
@@ -122,7 +122,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   const runningSince = appMode?.kind === "app-busy" ? appMode.startedAt : action.kind === "busy" ? action.startedAt : undefined;
   const loading = state.status === "loading" || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
   const loadingSince = useLoadingSince(loading, runningSince);
-  const refreshing = !loading && ((state.status === "ready" && state.stale === true) || (appCatalog.status === "ready" && appCatalog.stale === true) || installedStale);
+  const refreshing = !loading && state.status === "ready" && state.stale === true;
   const refreshingSince = useLoadingSince(refreshing);
 
   /** Reloads what an action of this kind can have changed, all together; Source content is never read again. */

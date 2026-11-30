@@ -57,8 +57,6 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
   const apps = useMemo(() => createAppOperations({ homeDirectory: env.homeDirectory, ...env.appEnvironment }), [env]);
   const packages = useMemo(() => packageOperationsOf(env), [env]);
   const [state, setState] = useState<LoadState>(() => retention?.installations ? { status: "ready", data: retention.installations } : { status: "loading" });
-  // The data shown comes from an earlier visit until the first reload of this one ends.
-  const [stale, setStale] = useState(retention?.installations !== undefined);
   const [mode, setModeState] = useState<InstallationsMode>(BROWSE);
   // Mirrors the mode synchronously so later keystrokes and the shell never see stale state.
   const modeRef = useRef<InstallationsMode>(BROWSE);
@@ -93,20 +91,19 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
       if (retention && retention.generation === retained) retention.installations = data;
       if (mounted.current && generation === loadGeneration.current) {
         setState({ status: "ready", data });
-        setStale(false);
       }
     } catch (error) {
       if (mounted.current && generation === loadGeneration.current) {
         setState({ status: "error", message: errorText(error) });
-        setStale(false);
       }
     } finally {
       if (--reloads.current === 0 && mounted.current) setRefreshingSince(undefined);
     }
   }, [operations, env, apps, packages, mounted, retention]);
 
+  // What an earlier visit kept is current, since every change since then dropped it.
   useEffect(() => {
-    void reload();
+    if (retention?.installations === undefined) void reload();
   }, [reload]);
 
   const data = state.status === "ready" ? state.data : undefined;
@@ -245,7 +242,7 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
   return (
     <Box flexDirection="column">
       {/* While an action runs its own busy panel is the one indicator. */}
-      {refreshingSince !== undefined && mode.kind === "browse" ? <Working label={stale ? "Refreshing installations (last data shown)…" : "Refreshing installations…"} since={refreshingSince} /> : null}
+      {refreshingSince !== undefined && mode.kind === "browse" ? <Working label="Refreshing installations…" since={refreshingSince} /> : null}
       {ready.global === undefined ? <Text>User-global installations are not supported by the configured operations</Text> : null}
       {ready.projectError === undefined ? null : <Text color={theme.error}>Error: {ready.projectError}</Text>}
       {listed.map((row, offset) => (

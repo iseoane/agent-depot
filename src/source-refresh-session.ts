@@ -8,6 +8,8 @@ export interface SourceRefreshState {
   readonly startedAt?: number;
   readonly finishedAt?: number;
   readonly error?: string;
+  /** Of a finished refresh: false when the Source's resolved commit is the one it had before, true otherwise or when that could not be compared. */
+  readonly changed?: boolean;
 }
 
 export interface SourceRefreshSessionOptions {
@@ -69,13 +71,28 @@ export function createSourceRefreshSession(
     ? operations.refreshProjectSource(projectSourceOf(source), { background })
     : operations.refreshSource(source.id, { background });
 
+  const commitOf = async (source: GitSource): Promise<string | undefined> => {
+    try {
+      const version = await operations.resolveSourceVersion?.(source);
+      return version?.kind === "git-commit" ? version.commit : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const refreshAndCompare = async (source: GitSource, background: boolean): Promise<boolean> => {
+    const before = await commitOf(source);
+    await refreshReally(source, background);
+    return before === undefined || before !== await commitOf(source);
+  };
+
   const start = (source: GitSource, background: boolean): Promise<void> => {
     const startedAt = now();
     setState(source.id, { status: "refreshing", startedAt });
-    const running = refreshReally(source, background).then(
-      () => {
+    const running = refreshAndCompare(source, background).then(
+      (changed) => {
         inFlight.delete(source.id);
-        setState(source.id, { status: "refreshed", startedAt, finishedAt: now() });
+        setState(source.id, { status: "refreshed", startedAt, finishedAt: now(), changed });
       },
       (error: unknown) => {
         inFlight.delete(source.id);
