@@ -70,7 +70,7 @@ Type: research
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None
-- Next step: Worker implements on branch perf/i0036-reload; independent review; PR.
+- Next step: PR from perf/i0036-reload; integrate after exact-head CI green.
 
 ### Acceptance
 - Each action declares the data kinds it can change (Skills installed, Package state, App state, Sources); views reload only those, others stay in memory.
@@ -78,6 +78,10 @@ Type: research
 - Catalog Package actions no longer rediscover Source content.
 - Previews and confirmations still read fresh state; memory only drives display.
 - J003 review F1 comment corrected.
+
+### Evidence
+- Worker A001: RED fa7b7aa -> GREEN 79c0651; new src/tui/reload-scope.ts (skill -> skills; app -> apps; package -> packages + skills; empty/unknown -> all); Catalog Package actions recompute ownership without rediscovery; partial retention invalidation. typecheck/lint clean; pnpm test 1520 pass, 26 skip, 3 fail (known load-sensitive tui-package-journey plus teardown; pass on rerun). Post-action reload N=3 (ms): Catalog Package 10089-11852 -> 1689-1974; Updates Skill 4272-5459 -> 835-1149; Updates Package ~4400 -> 1544-2090; Installations App ~2200 -> ~32; Catalog App ~5000 -> ~4000; Installations Skill ~2300 -> ~1800.
+- Review V001 (opus): Standards PASS, Spec PASS, risk LOW; S1-S3 and I1 deferred to J005, I2 not material.
 
 ## J005
 - Status: pending
@@ -91,3 +95,4 @@ Type: research
 ### Acceptance
 - Startup fetches do not delay the first page paint (measured with the J001 PTY method).
 - Revisiting Catalog or Installations without an intervening change does not rerun the full load; a Source refresh or action still invalidates as today (J003 review F3: 8-entry snapshot cache considered).
+- J004 review follow-ups: S1 Catalog App exception expressed in reload-scope.ts and Installations Unmanaged gap decided; S2 Source content refreshed by an action preview is redisplayed or the comment corrected; S3 failing-reload retention test restored with a Skill action; I1 Updates checkedAt kept when kinds are kept.
