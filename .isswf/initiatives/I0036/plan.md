@@ -46,13 +46,13 @@ Type: research
 - Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F4 dispositioned as known limits in V001.
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Make Installations and Catalog's installed-state load fast by sharing the Source snapshot cache in the package-owned Skill filter and loading independent Installations sections concurrently.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None
-- Next step: PR from perf/i0036-installations; integrate after exact-head CI green.
+- Next step: None. Merged PR #135 as 865d0f3 after exact-head CI green (check, windows, pack).
 
 ### Acceptance
 - package-owned-skills reuses the immutable snapshot cache and reads Sources concurrently, with no change to ownership results.
@@ -64,17 +64,30 @@ Type: research
 - Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F6 dispositioned in V001 (F1 comment and F3 cache size deferred to J004).
 
 ## J004
-- Status: pending
+- Status: in-progress
 - Size: M
-- Objective: Reload after an action only the data kinds that action can change, and keep startup Source fetches from competing with the first page load.
+- Objective: Reload after an action only the data kinds that action can change.
 - Depends on: J003
-- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None
-- Next step: Prepare brief after J003 integrates.
+- Next step: Worker implements on branch perf/i0036-reload; independent review; PR.
 
 ### Acceptance
 - Each action declares the data kinds it can change (Skills installed, Package state, App state, Sources); views reload only those, others stay in memory.
 - Updates apply refreshes only the applied items plus what they affect, not the whole evaluation.
 - Catalog Package actions no longer rediscover Source content.
 - Previews and confirmations still read fresh state; memory only drives display.
-- Startup fetches do not delay the first page paint (measured).
+- J003 review F1 comment corrected.
+
+## J005
+- Status: pending
+- Size: M
+- Objective: Keep startup Source fetches from competing with the first page load, and avoid full reloads on tab revisit when nothing changed.
+- Depends on: J004
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md) (pending until prepared)
+- Blocker: None
+- Next step: Prepare brief after J004 integrates.
+
+### Acceptance
+- Startup fetches do not delay the first page paint (measured with the J001 PTY method).
+- Revisiting Catalog or Installations without an intervening change does not rerun the full load; a Source refresh or action still invalidates as today (J003 review F3: 8-entry snapshot cache considered).
