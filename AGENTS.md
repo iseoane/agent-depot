@@ -17,6 +17,19 @@ Package manager: pnpm. Tests run from compiled output in `dist/`, so every test 
 
 CI (`.github/workflows/ci.yml`) runs typecheck, lint and test. Release process: `docs/releasing.md`.
 
+## Check rule (isSWF)
+
+Generated from the approved `.isswf/verification.json` (`isswf-verify --base HEAD --table`). `job` checks run locally with `isswf-verify --tier job` (selected by changed paths); `ci` checks run in CI. Initiative close runs the whole suite as a manual CI run (E2E is Linux-only).
+
+| Path class | Checks (cost) |
+| --- | --- |
+| E2E harness | e2e (ci) |
+| packaging or CI | typecheck (job), lint (job), test (job), pack (ci) |
+| docs or records only | none |
+| tests | typecheck (job), lint (job), test (job) |
+| code | typecheck (job), lint (job), test (job), script-tests (job), skills (job), e2e (ci), pack (ci) |
+| initiative close | typecheck (job), lint (job), test (job), script-tests (job), skills (job), e2e (ci), pack (ci) |
+
 ## Architecture
 
 - **Entry points**: `src/cli.ts` dispatches commands, with per-area CLI modules (`app-cli.ts`, `package-cli.ts`, `profile-cli.ts`); `src/tui/` holds the Ink TUI (`app.tsx` plus view/actions modules).
