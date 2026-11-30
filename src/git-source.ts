@@ -5,7 +5,7 @@ import path from "node:path";
 import { isLockContention } from "./atomic-file.js";
 import { assertNoSymlinkPath } from "./path-safety.js";
 import { runProcess, type ProcessRunResult } from "./process-runner.js";
-import { decodeSnapshotBatch, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
+import { decodeBatchBlobs, decodeSnapshotBatch, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
 
 export interface GitSource {
   readonly id: string;
@@ -344,27 +344,31 @@ export class GitSourceSnapshotAccess {
       throw new Error("Selected Skill tree listing exceeds the safe size limit");
     }
 
-    const files: GitSourceSkillTreeFile[] = [];
-    let totalBytes = 0;
+    const entries: SkillTreeRecord[] = [];
     for (const record of tree.split("\0")) {
       if (!record) {
         continue;
       }
-      if (files.length >= SKILL_TREE_LIMITS.maxFiles) {
+      if (entries.length >= SKILL_TREE_LIMITS.maxFiles) {
         throw new Error("Selected Skill tree contains too many files");
       }
-      const entry = parseSkillTreeRecord(record, relativeSkillPath);
-      const content = await this.runner.runBinary("git", ["--git-dir", destination, "cat-file", "blob", entry.objectId], {
-        maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes,
+      entries.push(parseSkillTreeRecord(record, relativeSkillPath));
+    }
+    const files: GitSourceSkillTreeFile[] = [];
+    if (entries.length > 0) {
+      const batchEntries = entries.map((entry) => ({ path: entry.relativePath, objectId: entry.objectId }));
+      const output = await this.runner.runBinary("git", ["--git-dir", destination, "cat-file", "--batch"], {
+        stdin: Buffer.from(batchEntries.map((entry) => `${entry.objectId}\n`).join("")),
+        maxOutputBytes: SKILL_TREE_LIMITS.maxTotalBytes + entries.length * 130,
       });
-      if (content.byteLength > SKILL_TREE_LIMITS.maxFileBytes) {
-        throw new Error(`Selected Skill file exceeds the safe size limit: ${entry.relativePath}`);
-      }
-      totalBytes += content.byteLength;
-      if (totalBytes > SKILL_TREE_LIMITS.maxTotalBytes) {
-        throw new Error("Selected Skill tree exceeds the safe total size limit");
-      }
-      files.push({ path: entry.relativePath, content, executable: entry.executable });
+      const contents = decodeBatchBlobs(output, batchEntries, {
+        ...SKILL_TREE_LIMITS,
+        oversizedFile: (entry) => new Error(`Selected Skill file exceeds the safe size limit: ${entry.path}`),
+        oversizedTotal: () => new Error("Selected Skill tree exceeds the safe total size limit"),
+      });
+      entries.forEach((entry, index) => {
+        files.push({ path: entry.relativePath, content: contents[index]!, executable: entry.executable });
+      });
     }
     const hasSkillManifest = files.some((file) => file.path === `${relativeSkillPath}/SKILL.md`);
 

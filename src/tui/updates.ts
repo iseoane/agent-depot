@@ -150,6 +150,15 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Starts `run` now and reports its outcome as a value, so a failing group never rejects the others. */
+async function settle<T>(run: () => Promise<T>): Promise<{ readonly value?: T; readonly error?: string }> {
+  try {
+    return { value: await run() };
+  } catch (error) {
+    return { error: errorText(error) };
+  }
+}
+
 function scopeInput(operations: SourceOperations, environment: TuiEnvironment, scope: UpdateScope) {
   return {
     scope,
@@ -220,6 +229,8 @@ export async function loadUpdateRows(
 ): Promise<UpdatesData> {
   const apps = createAppOperations({ homeDirectory: environment.homeDirectory, ...environment.appEnvironment });
   const packages = packageOperationsOf(environment);
+  // App checks read no Source, so they overlap the refresh and the Skill assessment.
+  const appCheck = settle(() => checkAppUpdates(apps));
   let refresh: RefreshReport = { attempted: false, refreshed: [], failed: [], unreadable: [] };
   if (options.refresh) {
     options.onPhase?.("refreshing");
@@ -233,6 +244,8 @@ export async function loadUpdateRows(
     refresh = { ...(await refreshSources(operations, installations.flat(), { force: options.force === true }, environment.refreshSession)), unreadable };
   }
   options.onPhase?.("checking");
+  // Package checks read Source content, so they start once the Sources are refreshed, beside the Skill assessment.
+  const packageCheck = settle(() => packages.checkUpdates());
   const results = await Promise.all(UPDATE_SCOPES.map(async (scope): Promise<ScopeResult> => {
     try {
       return { scope, loaded: await loadUpdates(scopeInput(operations, environment, scope)) };
@@ -253,13 +266,7 @@ export async function loadUpdateRows(
       status: STATUS_LABEL[item.status],
       reason: item.reason,
     })));
-  let appChecks: readonly AppUpdateCheck[] = [];
-  let appError: string | undefined;
-  try {
-    appChecks = await checkAppUpdates(apps);
-  } catch (error) {
-    appError = errorText(error);
-  }
+  const { value: appChecks = [], error: appError } = await appCheck;
   for (const check of appChecks.filter(candidate => candidate.inspection.status === "installed")) {
     rows.push({
       kind: "app",
@@ -274,13 +281,7 @@ export async function loadUpdateRows(
       reason: check.reason ?? check.inspection.reason ?? check.inspection.status,
     });
   }
-  let packageChecks: readonly PackageUpdateCheck[] = [];
-  let packageError: string | undefined;
-  try {
-    packageChecks = await packages.checkUpdates();
-  } catch (error) {
-    packageError = errorText(error);
-  }
+  const { value: packageChecks = [], error: packageError } = await packageCheck;
   for (const check of packageChecks) {
     rows.push({
       kind: "package",
