@@ -423,12 +423,7 @@ test("reads a selected Git Skill tree with supporting files using blob object ID
       { path: "selected/assets/image.bin", content: Buffer.from(assetBytes), executable: false },
     ]);
     const catFileCalls = runner.calls.filter((call) => call.args.includes("cat-file"));
-    assert.deepEqual(catFileCalls.map((call) => call.args[call.args.length - 1]), [
-      skillManifestObject,
-      referenceObject,
-      scriptObject,
-      assetObject,
-    ]);
+    assert.deepEqual(catFileCalls.map((call) => call.args.slice(2)), [["cat-file", "--batch"]]);
     assert.equal(catFileCalls.some((call) => call.args.some((argument) => argument.includes("selected/"))), false);
   });
 });
@@ -609,6 +604,36 @@ test("rejects malformed, unsafe, excessive, and incomplete selected Skill trees"
   });
 });
 
+
+test("refuses oversized, missing, truncated and malformed Skill blob batches", async () => {
+  await withCache(async (cachePath) => {
+    const source = {
+      id: sourceIdForUrl("https://github.com/example/skills.git"),
+      kind: "git" as const,
+      url: "https://github.com/example/skills.git",
+    };
+    await mkdir(path.join(cachePath, source.id.slice(4)), { recursive: true });
+    const manifestId = "a".repeat(40);
+    const otherId = "b".repeat(40);
+    const tree = `100644 blob ${manifestId}\tselected/SKILL.md\u0000100644 blob ${otherId}\tselected/other.bin\0`;
+    const blobs = new Map<string, string | Uint8Array>([[manifestId, "skill"], [otherId, "other"]]);
+    const readWith = (batch: (output: Buffer) => Buffer, map = blobs) => {
+      const runner = new FakeSelectedSnapshotRunner(tree, map);
+      const runBinary = runner.runBinary.bind(runner);
+      runner.runBinary = async (command, args, options) => batch(Buffer.from(await runBinary(command, args, options)));
+      return new GitSourceSnapshotAccess({ cachePath, runner }).readSkillTree(source, "selected");
+    };
+
+    await assert.rejects(
+      readWith((output) => output, new Map<string, string | Uint8Array>([[manifestId, "skill"], [otherId, Buffer.alloc(SKILL_TREE_LIMITS.maxFileBytes + 1)]])),
+      /Selected Skill file exceeds the safe size limit: selected\/other\.bin/,
+    );
+    await assert.rejects(readWith((output) => output, new Map([[manifestId, "skill"]])), /Git batch/);
+    await assert.rejects(readWith((output) => output.subarray(0, output.length - 3)), /Truncated Git batch object/);
+    await assert.rejects(readWith((output) => Buffer.concat([output, Buffer.from("extra")])), /trailing Git batch output/);
+    await assert.rejects(readWith((output) => Buffer.concat([Buffer.from("zzz\n"), output])), /Git batch/);
+  });
+});
 
 test("GitHub directory Sources clone and fetch the repository without changing their identity", async () => {
   await withCache(async (cachePath, runner) => {
