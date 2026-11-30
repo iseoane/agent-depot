@@ -1660,7 +1660,7 @@ const PACKAGE_UPDATE_CHECK: PackageUpdateCheck = {
   available: { kind: "manifest-version", version: "1.1.0", declaredBy: "bundle" },
 };
 
-test("the Package check runs while the Skill assessment is still reading, after the Source refresh", async t => {
+test("the Package check runs beside the held Skill assessment, after the Source refresh", async t => {
   const f = await fixture(t);
   await seedProject(f, [{ name: "one", state: "outdated", url: GIT_URL }]);
   let releaseReads!: () => void;
@@ -1668,14 +1668,15 @@ test("the Package check runs while the Skill assessment is still reading, after 
   const packages = fakePackageOperations({ checkUpdates: async () => { f.events.push("package-check"); return [PACKAGE_UPDATE_CHECK]; } });
   const loading = loadUpdateRows(f.operations, { ...f.environment, packages }, { refresh: true });
   const overlapped = await Promise.race([
-    (async () => { while (!f.events.includes("package-check")) await new Promise(resolve => setTimeout(resolve, 5)); return true; })(),
+    (async () => {
+      while (!f.events.includes("package-check") || !f.events.includes("read:portable/one")) await new Promise(resolve => setTimeout(resolve, 5));
+      return true;
+    })(),
     new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000)),
   ]);
-  const stillReading = f.events.includes("read:portable/one");
   releaseReads();
   const data = await loading;
-  assert.equal(overlapped, true, "the Package check waited for the Skill assessment");
-  assert.equal(stillReading, true, "the Skill assessment had started reading when the Package check ran");
+  assert.equal(overlapped, true, "the Package check and the held Skill read were not both under way");
   assert.deepEqual(f.events.filter(event => event.startsWith("refresh:") || event === "package-check"), [`refresh:${GIT_URL}`, "package-check"]);
   assert.deepEqual(data.rows.map(row => row.kind), ["skill", "package"]);
   assert.equal(data.packageError, undefined);
