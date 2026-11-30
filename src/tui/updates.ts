@@ -24,6 +24,7 @@ import { packageOperationsOf } from "./environment.js";
 import { formatVersionEvidence } from "./installations.js";
 import { describePackageComponent, installedEvidenceLabel, packageStatusLabel, packageVersionLabel, installedVersionLabel, recordedVersionLabel } from "./package-rows.js";
 import { quoteText, type PreviewDocument, type PreviewItem, type PreviewRow } from "../preview-model.js";
+import { ALL_DATA_KINDS, type ActionKind, type DataKind } from "./reload-scope.js";
 
 export type { UpdateScope };
 
@@ -132,6 +133,9 @@ export interface LoadUpdatesOptions {
   readonly force?: boolean;
   readonly onPhase?: (phase: UpdatesPhase) => void;
   readonly now?: () => number;
+  /** Check only these kinds again; the others keep the rows, errors and operations of `previous`. Ignored without `previous`. */
+  readonly kinds?: ReadonlySet<DataKind>;
+  readonly previous?: UpdatesData;
 }
 
 const APP_STATUS_LABEL = {
@@ -227,10 +231,15 @@ export async function loadUpdateRows(
   environment: TuiEnvironment,
   options: LoadUpdatesOptions,
 ): Promise<UpdatesData> {
-  const apps = createAppOperations({ homeDirectory: environment.homeDirectory, ...environment.appEnvironment });
-  const packages = packageOperationsOf(environment);
+  const { previous } = options;
+  const kinds = previous === undefined ? ALL_DATA_KINDS : options.kinds ?? ALL_DATA_KINDS;
+  // Operations are bound to the check that produced their rows, so a kind that is not checked again keeps its own.
+  const apps = kinds.has("apps") || previous?.apps === undefined
+    ? createAppOperations({ homeDirectory: environment.homeDirectory, ...environment.appEnvironment })
+    : previous.apps;
+  const packages = kinds.has("packages") || previous?.packages === undefined ? packageOperationsOf(environment) : previous.packages;
   // App checks read no Source, so they overlap the refresh and the Skill assessment.
-  const appCheck = settle(() => checkAppUpdates(apps));
+  const appCheck = kinds.has("apps") ? settle(() => checkAppUpdates(apps)) : undefined;
   let refresh: RefreshReport = { attempted: false, refreshed: [], failed: [], unreadable: [] };
   if (options.refresh) {
     options.onPhase?.("refreshing");
@@ -245,14 +254,16 @@ export async function loadUpdateRows(
   }
   options.onPhase?.("checking");
   // Package checks read Source content, so they start once the Sources are refreshed, beside the Skill assessment.
-  const packageCheck = settle(() => packages.checkUpdates());
-  const results = await Promise.all(UPDATE_SCOPES.map(async (scope): Promise<ScopeResult> => {
-    try {
-      return { scope, loaded: await loadUpdates(scopeInput(operations, environment, scope)) };
-    } catch (error) {
-      return { scope, error: errorText(error) };
-    }
-  }));
+  const packageCheck = kinds.has("packages") ? settle(() => packages.checkUpdates()) : undefined;
+  const results = previous !== undefined && !kinds.has("skills")
+    ? previous.results
+    : await Promise.all(UPDATE_SCOPES.map(async (scope): Promise<ScopeResult> => {
+      try {
+        return { scope, loaded: await loadUpdates(scopeInput(operations, environment, scope)) };
+      } catch (error) {
+        return { scope, error: errorText(error) };
+      }
+    }));
   const rows: UpdateRow[] = results.flatMap(({ scope, loaded }) =>
     (loaded?.assessment.items ?? []).map((item): UpdateRow => ({
       kind: "skill",
@@ -266,8 +277,11 @@ export async function loadUpdateRows(
       status: STATUS_LABEL[item.status],
       reason: item.reason,
     })));
-  const { value: appChecks = [], error: appError } = await appCheck;
-  for (const check of appChecks.filter(candidate => candidate.inspection.status === "installed")) {
+  const keptRows = (kind: UpdateRow["kind"]) => previous?.rows.filter(row => row.kind === kind) ?? [];
+  const appOutcome = await appCheck;
+  const appError = appOutcome === undefined ? previous?.appError : appOutcome.error;
+  if (appOutcome === undefined) rows.push(...keptRows("app"));
+  for (const check of (appOutcome?.value ?? []).filter(candidate => candidate.inspection.status === "installed")) {
     rows.push({
       kind: "app",
       key: `app:${check.entry.file}`,
@@ -281,8 +295,10 @@ export async function loadUpdateRows(
       reason: check.reason ?? check.inspection.reason ?? check.inspection.status,
     });
   }
-  const { value: packageChecks = [], error: packageError } = await packageCheck;
-  for (const check of packageChecks) {
+  const packageOutcome = await packageCheck;
+  const packageError = packageOutcome === undefined ? previous?.packageError : packageOutcome.error;
+  if (packageOutcome === undefined) rows.push(...keptRows("package"));
+  for (const check of packageOutcome?.value ?? []) {
     rows.push({
       kind: "package",
       key: `package:${selectionKey(check.installed.selection)}`,
@@ -349,6 +365,15 @@ export interface PreparedUpdates {
   readonly failures: readonly UpdatePreviewFailure[];
   /** Non-canonical locations, per scope, that need their own explicit confirmation. */
   readonly nonCanonicalPaths: readonly ScopedPath[];
+}
+
+/** The kinds of item a prepared batch applies; empty when it applies none. */
+export function appliedActions(prepared: PreparedUpdates): readonly ActionKind[] {
+  return [
+    ...(prepared.groups.some((group) => group.applicable.length > 0) ? ["skill" as const] : []),
+    ...(prepared.appPlans.length > 0 ? ["app" as const] : []),
+    ...((prepared.packagePlans ?? []).length > 0 ? ["package" as const] : []),
+  ];
 }
 
 const PROJECT_WARNING = /^ {2}WARNING: /u;

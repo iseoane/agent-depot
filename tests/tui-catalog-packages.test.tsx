@@ -14,7 +14,7 @@ import { animatedClock } from "./animated-clock.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
 import { renderExpanded } from "./render-expanded.js";
 import { pageToEnd } from "./package-panel.js";
-import { squash, waitForFrame } from "./wait-for-frame.js";
+import { squash, waitForFrame, waitForSettled } from "./wait-for-frame.js";
 import { readPreview } from "./preview-footer.js";
 
 const ENTER = "\r";
@@ -107,7 +107,8 @@ interface Options {
   readonly bundles?: readonly BundleDescriptor[];
   /** While a promise is set, running the plan or discovering waits for it. */
   readonly executeGate?: { promise?: Promise<void> };
-  readonly discoverGate?: { promise?: Promise<void> };
+  /** While `promise` is set, reading which Packages own Skills waits for it and sets `waiting`. */
+  readonly ownershipGate?: { promise?: Promise<void>; waiting?: boolean };
 }
 
 async function fixture(t: { after(callback: () => void | Promise<void>): void }, options: Options = {}): Promise<Fixture> {
@@ -115,6 +116,11 @@ async function fixture(t: { after(callback: () => void | Promise<void>): void },
   const selections: PackageSelection[] = [];
   const packages: PackageOperations = fakePackageOperations({
     discover: async () => options.bundles ?? [pi],
+    activeBundles: async () => {
+      if (options.ownershipGate?.promise) options.ownershipGate.waiting = true;
+      await options.ownershipGate?.promise;
+      return [];
+    },
     planLifecycle: async (selection, action) => {
       if (options.planError) throw new Error("the Source could not be refreshed");
       calls.push(`plan:${action}`);
@@ -136,10 +142,7 @@ async function fixture(t: { after(callback: () => void | Promise<void>): void },
   });
   const environment: TuiEnvironment = { projectManifestStore: new EmptyManifestStore(), packages };
   const view = await renderExpanded(
-    <CatalogView operations={operationsFor(async () => {
-      await options.discoverGate?.promise;
-      return [...(options.discoverSkills ?? skills)];
-    })} sourceId={source.id} environment={environment} />,
+    <CatalogView operations={operationsFor(async () => [...(options.discoverSkills ?? skills)])} sourceId={source.id} environment={environment} />,
   );
   t.after(() => view.unmount());
   return { view, calls, selections };
@@ -217,27 +220,28 @@ test("an approved Catalog bundle runs on the first y with no second gate", async
   assert.deepEqual(f.calls, ["plan:install", "approval:install", "execute:install"]);
 });
 
-test("the Catalog reload after a Package action keeps counting the action's elapsed time", async (t) => {
+test("the Catalog reload after a Package action keeps the action's busy panel and elapsed time", async (t) => {
   const clock = animatedClock(t);
   const executeGate: { promise?: Promise<void> } = {};
-  const discoverGate: { promise?: Promise<void> } = {};
-  const f = await fixture(t, { approval: "approved", executeGate, discoverGate });
+  const ownershipGate: { promise?: Promise<void>; waiting?: boolean } = {};
+  const f = await fixture(t, { approval: "approved", executeGate, ownershipGate });
   await revealBundle(f.view);
   f.view.stdin.write("i");
   await readPreview(f.view, /install pstack\? y\/n/);
   let releaseExecute = () => {};
-  let releaseDiscover = () => {};
+  let releaseOwnership = () => {};
   executeGate.promise = new Promise<void>((resolve) => { releaseExecute = resolve; });
-  discoverGate.promise = new Promise<void>((resolve) => { releaseDiscover = resolve; });
+  ownershipGate.promise = new Promise<void>((resolve) => { releaseOwnership = resolve; });
   f.view.stdin.write("y");
   await waitForFrame(f.view.lastFrame, /Running the install of pstack…/);
   clock.advance(4500);
   await waitForFrame(f.view.lastFrame, /Running the install of pstack… (?:[4-9]|\d{2,})s/u);
   releaseExecute();
-  // The listing is discovered again after the action, which started after the clock moved.
-  const loading = await waitForFrame(f.view.lastFrame, /Loading catalog…/);
-  assert.match(loading, /Loading catalog… (?:[4-9]|\d{2,})s/u);
-  releaseDiscover();
+  // The ownership is read again after the action; the busy panel stays up, so its clock keeps counting.
+  for (let waits = 0; waits < 200 && !ownershipGate.waiting; waits += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(ownershipGate.waiting, true, "the ownership was never read again");
+  assert.match(f.view.lastFrame() ?? "", /Running the install of pstack… (?:[4-9]|\d{2,})s/u);
+  releaseOwnership();
   await waitForFrame(f.view.lastFrame, /pstack: installed \(installed 1\.2\.0\)/);
 });
 
@@ -312,4 +316,50 @@ test("the Catalog lists only installable Packages and a not installable twin nev
     await waitForFrame(f.view.lastFrame, (frame) => !frame.includes("Package pstack (pi)"));
   }
   assert.doesNotMatch(f.view.lastFrame() ?? "", /Packages \(2\)/);
+});
+
+test("a Package action reloads the installed Skills and the ownership without discovering the Sources again", async (t) => {
+  let skillDiscoveries = 0;
+  let packageDiscoveries = 0;
+  let ownershipReads = 0;
+  let installedReads = 0;
+  const packages: PackageOperations = fakePackageOperations({
+    discover: async () => {
+      packageDiscoveries += 1;
+      return [pi];
+    },
+    activeBundles: async () => {
+      ownershipReads += 1;
+      return [];
+    },
+    planLifecycle: async (selection, action) => planOf(selection, action),
+    approvalStatus: async () => "approved",
+    executeLifecycle: async () => installed,
+  });
+  const operations: SourceOperations = {
+    ...operationsFor(async () => {
+      skillDiscoveries += 1;
+      return [...skills];
+    }),
+    listUserGlobalInstallations: async () => {
+      installedReads += 1;
+      return [];
+    },
+  };
+  const environment: TuiEnvironment = { projectManifestStore: new EmptyManifestStore(), packages };
+  const view = await renderExpanded(<CatalogView operations={operations} sourceId={source.id} environment={environment} />);
+  t.after(() => view.unmount());
+  await revealBundle(view);
+  view.stdin.write("i");
+  await readPreview(view, /install pstack\? y\/n/);
+  const before = { skillDiscoveries, packageDiscoveries, ownershipReads, installedReads };
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /pstack: installed \(installed 1\.2\.0\)/);
+  // A rediscovery would start right after the result frame; give it time to show before settling.
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await waitForSettled(view.lastFrame);
+  assert.equal(skillDiscoveries, before.skillDiscoveries, "a Package action cannot change the Source content");
+  assert.equal(packageDiscoveries, before.packageDiscoveries, "the Package declarations are not discovered again");
+  assert.ok(installedReads > before.installedReads, "the installed Skills are reloaded");
+  assert.ok(ownershipReads > before.ownershipReads, "which Packages own Skills is read again");
 });

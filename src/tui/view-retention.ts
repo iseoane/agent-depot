@@ -1,6 +1,7 @@
 import type { InstallationsData } from "./installations.js";
 import type { CatalogAppsState, LoadState } from "./catalog-state.js";
 import type { InstalledSkills } from "./catalog-installs.js";
+import { ALL_DATA_KINDS, type DataKind } from "./reload-scope.js";
 
 /**
  * The last data the Catalog and Installations views loaded, kept above the views because they
@@ -23,15 +24,22 @@ export function createViewRetention(): ViewRetention {
 }
 
 /**
- * Drops everything kept. Call after any change to Sources, recipes, approvals or installed
- * state, so a loaded-before-the-change result that finishes later is not kept either.
+ * Drops what was kept for the data kinds that changed (all of it when none are named). Call after
+ * any change to Sources, recipes, approvals or installed state, so a loaded-before-the-change
+ * result that finishes later is not kept either.
+ *
+ * The Installations list mixes every kind, so any changed kind drops it. The Catalog list keeps
+ * the Source content, which only a Source change invalidates, and the Package ownership computed
+ * over it, which only Package state changes.
  */
-export function invalidateRetention(retention: ViewRetention | undefined): void {
+export function invalidateRetention(retention: ViewRetention | undefined, kinds: ReadonlySet<DataKind> = ALL_DATA_KINDS): void {
   if (!retention) return;
   retention.generation += 1;
   retention.installations = undefined;
-  retention.catalogKey = undefined;
-  retention.catalogSkills = undefined;
-  retention.catalogApps = undefined;
-  retention.installed = undefined;
+  if (kinds.has("packages")) {
+    retention.catalogKey = undefined;
+    retention.catalogSkills = undefined;
+  }
+  if (kinds.has("apps")) retention.catalogApps = undefined;
+  if (kinds.has("skills")) retention.installed = undefined;
 }

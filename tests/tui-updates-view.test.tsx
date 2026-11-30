@@ -1739,3 +1739,96 @@ test("a failing App inventory leaves the Skill and Package rows intact", async t
   assert.deepEqual(data.rows.map(row => row.kind), ["skill", "package"]);
   assert.equal(data.packageError, undefined);
 });
+
+interface MixedUpdates {
+  readonly f: Fixture;
+  readonly view: ReturnType<typeof render>;
+  /** Assessed Skill reads, latest-version lookups of the App check and Package checks so far. */
+  readonly counts: () => { readonly skills: number; readonly apps: number; readonly packages: number };
+}
+
+/** One outdated Skill, one outdated App and a Package check, each counting how often it is checked. */
+async function mixedUpdates(t: TestContext): Promise<MixedUpdates> {
+  const f = await fixture(t);
+  await seedProject(f, [{ name: "one", state: "outdated" }]);
+  const recipesDirectory = path.join(f.home, "apps");
+  await mkdir(recipesDirectory);
+  await writeFile(path.join(recipesDirectory, "good.json"), JSON.stringify({
+    name: "good", install: { manual: "install" }, uninstall: { manual: "remove" }, update: { argv: ["good", "update"] },
+    version: { argv: ["good", "version"], pattern: "(\\S+)" }, latest: { npm: "good" },
+  }));
+  let updated = false;
+  let lookups = 0;
+  let packageChecks = 0;
+  const appEnvironment = { recipesDirectory, homeDirectory: f.home,
+    resolveExecutable: async (name: string) => `/usr/bin/${name}`,
+    fetch: async () => { lookups++; return new Response(JSON.stringify({ "dist-tags": { latest: "2.0.0" } })); },
+    runner: async (_exe: string, args: readonly string[]) => {
+      if (args[0] === "update") updated = true;
+      return { code: 0, signal: null, stdout: Buffer.from(updated ? "2.0.0" : "1.0.0"), stderr: "", outputTooLarge: false };
+    },
+  };
+  const apps = createAppOperations(appEnvironment);
+  for (const entry of await apps.load()) await apps.approve(entry);
+  const packages = fakePackageOperations({ checkUpdates: async () => { packageChecks++; return []; } });
+  const view = render(<UpdatesView operations={f.operations} environment={{ ...f.environment, appEnvironment, packages }} />);
+  deferCleanup(t, () => { view.unmount(); view.cleanup(); });
+  await expandList(view.lastFrame, view.stdin, frame => frame.includes("App: good") && frame.includes("portable/one"));
+  return { f, view, counts: () => ({ skills: f.readCalls.length, apps: lookups, packages: packageChecks }) };
+}
+
+/** Marks exactly the rows whose line matches each pattern, moving the highlight down the list. */
+async function markRows(view: MixedUpdates["view"], ...patterns: readonly RegExp[]): Promise<void> {
+  for (const pattern of patterns) {
+    for (let moves = 0; moves < 30; moves += 1) {
+      const selected = (view.lastFrame() ?? "").split("\n").find((candidate) => candidate.startsWith("> ")) ?? "";
+      if (pattern.test(selected)) break;
+      const before = view.lastFrame();
+      view.stdin.write("j");
+      await waitForFrame(view.lastFrame, (next) => next !== before);
+    }
+    const before = view.lastFrame();
+    view.stdin.write(" ");
+    await waitForFrame(view.lastFrame, (next) => next !== before);
+  }
+}
+
+async function applyMarked(m: MixedUpdates, question: RegExp, summary: RegExp): Promise<void> {
+  m.view.stdin.write(ENTER);
+  await reviewToEnd(m.view.lastFrame, m.view.stdin, question);
+  m.view.stdin.write("y");
+  await waitForFrame(m.view.lastFrame, summary);
+}
+
+test("applying only Skill updates reloads the Skill assessment and leaves the App and Package checks alone", async t => {
+  const m = await mixedUpdates(t);
+  const before = m.counts();
+  await markRows(m.view, /portable\/one/);
+  await applyMarked(m, /Apply 1 update\?/, /Update summary: 1 updated, 0 failed/);
+  const after = m.counts();
+  assert.ok(after.skills > before.skills, "the applied Skill is assessed again");
+  assert.equal(after.apps, before.apps, "no App check reruns after a Skill apply");
+  assert.equal(after.packages, before.packages, "no Package check reruns after a Skill apply");
+});
+
+test("applying only an App update reloads the App check and leaves the Skill assessment and Package checks alone", async t => {
+  const m = await mixedUpdates(t);
+  const before = m.counts();
+  await markRows(m.view, /App: good/);
+  await applyMarked(m, /Apply 1 update\?/, /Update summary: 1 updated, 0 failed/);
+  const after = m.counts();
+  assert.ok(after.apps > before.apps, "the applied App is checked again");
+  assert.equal(after.skills, before.skills, "the Skill assessment does not rerun after an App apply");
+  assert.equal(after.packages, before.packages, "no Package check reruns after an App apply");
+});
+
+test("a mixed Skill and App apply reloads both kinds and still leaves the Package checks alone", async t => {
+  const m = await mixedUpdates(t);
+  const before = m.counts();
+  await markRows(m.view, /portable\/one/, /App: good/);
+  await applyMarked(m, /Apply 2 updates\?/, /Update summary: 2 updated, 0 failed/);
+  const after = m.counts();
+  assert.ok(after.skills > before.skills, "the Skill assessment reruns");
+  assert.ok(after.apps > before.apps, "the App check reruns");
+  assert.equal(after.packages, before.packages, "no Package was applied, so its check does not rerun");
+});

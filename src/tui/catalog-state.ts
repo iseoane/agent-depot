@@ -27,18 +27,63 @@ export type CatalogAppsState =
   | { readonly status: "loading" }
   | { readonly status: "ready"; readonly rows: readonly CatalogAppRow[]; readonly error?: string; readonly stale?: boolean };
 
-/** Discovers the Skills of one Source, or of all of them, and again whenever those inputs or `reloadKey` change. */
-export function useCatalogSkills(operations: SourceOperations, sourceId: string | undefined, all: boolean, env: TuiEnvironment, reloadKey = 0, retention?: ViewRetention): LoadState {
+/** What discovering the Source content found; Package ownership is computed over it and can be computed again alone. */
+interface Discovery {
+  readonly skills: readonly SkillCandidate[];
+  readonly bundles: readonly BundleEntry[];
+  readonly discovered: readonly DiscoveredBundle[];
+  readonly warnings: readonly string[];
+  readonly sources: readonly Source[];
+}
+
+export interface CatalogSkills {
+  readonly state: LoadState;
+  /** Reads which Packages own Skills again over the Source content already discovered. */
+  readonly reloadOwnership: () => Promise<void>;
+}
+
+/**
+ * Discovers the Skills of one Source, or of all of them, and again whenever those inputs change.
+ * A Package action cannot change Source content, so it calls `reloadOwnership` instead.
+ */
+export function useCatalogSkills(operations: SourceOperations, sourceId: string | undefined, all: boolean, env: TuiEnvironment, retention?: ViewRetention): CatalogSkills {
   const key = `${sourceId ?? ""}|${all}`;
+  const discovery = useRef<Discovery | undefined>(undefined);
+  // Set while no discovery is done to compute ownership over, so the discovery that ends later does it again.
+  const ownershipStale = useRef(false);
+  const epoch = useRef(0);
   /** The last result of this scope, shown while it is discovered again. */
   const retained = (): LoadState => {
     const kept = retention?.catalogKey === key ? retention.catalogSkills : undefined;
     return kept ? { ...kept, stale: true } : { status: "loading" };
   };
   const [state, setState] = useState<LoadState>(retained);
+
+  /** Ownership is selection- or host-gated, so a loose Skill stays normal until its Package is active. */
+  const ready = async (found: Discovery): Promise<Extract<LoadState, { status: "ready" }>> => {
+    let bundles = [...found.bundles];
+    let activeBundles: readonly BundleDescriptor[] = [];
+    const warnings = [...found.warnings];
+    try {
+      const active = await packageOperationsOf(env).activeBundles(found.discovered);
+      const installedKeys = new Set(active
+        .filter(bundle => bundle.reason === "installed" || bundle.reason === "selected-and-installed")
+        .map(bundle => selectionKey(bundle.selection)));
+      bundles = bundles.filter(entry => !installedKeys.has(selectionKey(entry.selection)));
+      activeBundles = active.map(bundle => bundle.descriptor);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      warnings.push(`Package ownership unavailable: ${detail}`);
+    }
+    return { status: "ready", skills: found.skills, bundles, activeBundles, warnings, sources: found.sources };
+  };
+
   useEffect(() => {
     let cancelled = false;
     const generation = retention?.generation;
+    discovery.current = undefined;
+    ownershipStale.current = false;
+    epoch.current += 1;
     if (!operations.discoverSkills) {
       setState({ status: "error", message: "Discovery is not supported by the configured operations" });
       return;
@@ -52,7 +97,7 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
           : [sourceId];
         const labels = new Map(sources.map((source) => [source.id, sourceLabel(source)]));
         const skills: SkillCandidate[] = [];
-        let bundles: BundleEntry[] = [];
+        const bundles: BundleEntry[] = [];
         const discovered: DiscoveredBundle[] = [];
         const warnings: string[] = [];
         try {
@@ -86,26 +131,22 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
             warnings.push(`Source ${labels.get(id) ?? id} Packages unavailable: ${detail}`);
           }
         }
-        // Ownership is selection- or host-gated, so a loose Skill stays normal until its Package is active.
-        let activeBundles: readonly BundleDescriptor[] = [];
-        try {
-          const active = await packages.activeBundles(discovered);
-          const installedKeys = new Set(active
-            .filter(bundle => bundle.reason === "installed" || bundle.reason === "selected-and-installed")
-            .map(bundle => selectionKey(bundle.selection)));
-          bundles = bundles.filter(entry => !installedKeys.has(selectionKey(entry.selection)));
-          activeBundles = active.map(bundle => bundle.descriptor);
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          warnings.push(`Package ownership unavailable: ${detail}`);
+        const found: Discovery = { skills, bundles, discovered, warnings, sources };
+        let result = await ready(found);
+        // Ownership asked for again while discovering may predate what that discovery read.
+        while (ownershipStale.current && !cancelled) {
+          ownershipStale.current = false;
+          result = await ready(found);
         }
-        const ready = { status: "ready", skills, bundles, activeBundles, warnings, sources } as const;
         // A result that began before an invalidation may predate the change, so it is not kept.
         if (!cancelled && retention && retention.generation === generation) {
           retention.catalogKey = key;
-          retention.catalogSkills = ready;
+          retention.catalogSkills = result;
         }
-        if (!cancelled) setState(ready);
+        if (!cancelled) {
+          discovery.current = found;
+          setState(result);
+        }
       } catch (error) {
         if (!cancelled) setState({ status: "error", message: error instanceof Error ? error.message : String(error) });
       }
@@ -113,8 +154,25 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
     return () => {
       cancelled = true;
     };
-  }, [operations, sourceId, all, env, reloadKey]);
-  return state;
+  }, [operations, sourceId, all, env]);
+
+  const reloadOwnership = useCallback(async () => {
+    const found = discovery.current;
+    if (found === undefined) {
+      ownershipStale.current = true;
+      return;
+    }
+    const current = epoch.current;
+    const generation = retention?.generation;
+    const result = await ready(found);
+    if (epoch.current !== current) return;
+    if (retention && retention.generation === generation) {
+      retention.catalogKey = key;
+      retention.catalogSkills = result;
+    }
+    setState(result);
+  }, [operations, sourceId, all, env, retention]);
+  return { state, reloadOwnership };
 }
 
 export function useCatalogApps(apps: AppOperations, retention?: ViewRetention): { readonly state: CatalogAppsState; readonly reload: () => Promise<void> } {
