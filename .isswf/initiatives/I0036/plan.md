@@ -52,12 +52,16 @@ Type: research
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None
-- Next step: Worker implements on branch perf/i0036-installations; independent review; PR.
+- Next step: PR from perf/i0036-installations; integrate after exact-head CI green.
 
 ### Acceptance
 - package-owned-skills reuses the immutable snapshot cache and reads Sources concurrently, with no change to ownership results.
 - loadInstallations awaits independent sections concurrently; output unchanged.
 - Before/after Installations and Catalog cold load, N=3.
+
+### Evidence
+- Worker A001: snapshot cache already shared across content-access instances at base (module-level runner), so no cache change; RED 14f1d52 -> GREEN f80ecba (concurrent package-owned Source reads; concurrent loadInstallations sections); test fix 0081903 to the J002 Updates test; V001 F4 Updates tests added. typecheck/lint clean; pnpm test 1511 pass, 26 skip, 2 fail (two TUI journeys that pass alone). Loaders cold, N=3: Installations 14.9/9.0/9.1 s -> 3.7/3.6/4.0 s; Catalog installed 7.1/6.8/7.7 s -> 2.6/2.9/2.8 s; identical digests. Remaining: one git rev-parse per Source read (~350 ms).
+- Review V001 (opus): Standards PASS, Spec PASS, risk LOW; F1-F6 dispositioned in V001 (F1 comment and F3 cache size deferred to J004).
 
 ## J004
 - Status: pending
