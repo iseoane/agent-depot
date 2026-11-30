@@ -85,13 +85,13 @@ Type: research
 - Exact-head CI 46468278894 failed on Linux in the new test tests/tui-action-reload.test.tsx:276 (test race: App check count taken after a fast Apps read). Correction cycle 1/1, test-only 20557db; delta review V002 PASS (root cause confirmed, assertion still fails for sequential reload). CI 46471044856 green on the final head.
 
 ## J005
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Keep startup Source fetches from competing with the first page load, and avoid full reloads on tab revisit when nothing changed.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None
-- Next step: PR from perf/i0036-startup; integrate after exact-head CI green; then patch release 0.6.17.
+- Next step: None. Merged PR #137 as 96f2527; released 0.6.17 (PR #138 merge 80342a0, publish run 46503834895: verify, publish, tag success; npm latest 0.6.17; tag v0.6.17; GitHub Release Agent Depot 0.6.17).
 
 ### Acceptance
 - Startup fetches do not delay the first page paint (measured with the J001 PTY method).
