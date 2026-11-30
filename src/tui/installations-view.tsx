@@ -26,7 +26,7 @@ import { busy } from "./working-model.js";
 import { useLoadingSince, useMarks, useMounted, type ViewMessage } from "./view-state.js";
 import { computeWindow, useListHeight } from "./window.js";
 import { useKeys } from "./keys.js";
-import { dataChangedBy, type ActionKind, type DataKind } from "./reload-scope.js";
+import { installedChangedBy, type ActionKind, type DataKind } from "./reload-scope.js";
 import { invalidateRetention, type ViewRetention } from "./view-retention.js";
 import { usePreviewGeometry } from "./preview-window.js";
 
@@ -163,7 +163,7 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
     const current = modeRef.current;
     if ("startedAt" in current && mounted.current) setMode(busy("Refreshing installations…", current));
     // The action changed some data kinds, so what was kept for them no longer describes it.
-    const kinds = dataChangedBy([action]);
+    const kinds = installedChangedBy([action]);
     invalidateRetention(retention, kinds);
     await reload(kinds);
   };
