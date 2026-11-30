@@ -315,13 +315,11 @@ test("revisiting Installations shows the retained rows with the stale label whil
   assert.doesNotMatch(fresh, /last data shown/);
 });
 
-test("an App uninstall in Installations drops the retained rows, so the revisit does not show them", async t => {
+test("an App uninstall in Installations replaces the retained rows with the reloaded ones, so the revisit does not show the removed Apps", async t => {
   const listing = gate();
-  let failReload = false;
   const fixture = await appsFixture(t, [], real => ({
     ...real,
     listUserGlobalInstallations: async () => {
-      if (failReload) throw new Error("reload failed");
       await listing.wait();
       return real.listUserGlobalInstallations!();
     },
@@ -331,11 +329,8 @@ test("an App uninstall in Installations drops the retained rows, so the revisit 
   await readPreview(fixture.view, /uninstall alpha\? y\/n/);
   fixture.view.stdin.write("y");
   await readPreview(fixture.view, /uninstall beta\? y\/n/);
-  // The reload that follows the action fails, so nothing fresh replaces what the action invalidated.
-  failReload = true;
   fixture.view.stdin.write("y");
   await waitForFrame(fixture.view.lastFrame, /Result · |Error:/);
-  failReload = false;
   fixture.view.stdin.write("2");
   await waitForFrame(fixture.view.lastFrame, /▶ \[2\] Catalog/);
   await waitForSettled(fixture.view.lastFrame);
@@ -343,13 +338,13 @@ test("an App uninstall in Installations drops the retained rows, so the revisit 
   listing.hold();
   fixture.view.stdin.write("3");
   const revisit = await waitForFrame(fixture.view.lastFrame, /▶ \[3\] Installations/);
-  assert.match(revisit, /Loading installations/);
-  assert.doesNotMatch(revisit, /alpha|Apps \(user-global\)/);
+  assert.match(revisit, /Refreshing installations \(last data shown\)/);
+  assert.doesNotMatch(revisit, /alpha|beta/);
   listing.release();
-  await waitForFrame(fixture.view.lastFrame, frame => !/Loading installations/.test(frame) && /▶ \[3\] Installations/.test(frame));
+  await waitForFrame(fixture.view.lastFrame, frame => !/Refreshing installations/.test(frame) && /▶ \[3\] Installations/.test(frame));
 });
 
-test("an App install in Catalog drops the retained catalog, so the revisit does not show it", async t => {
+test("an App install in Catalog replaces the retained Apps but keeps the Source content, so the revisit lists no installed App", async t => {
   const { home, state, environment } = await directories(t);
   const discovery = gate();
   const recipes = path.join(state, "apps");
@@ -416,8 +411,8 @@ test("an App install in Catalog drops the retained catalog, so the revisit does 
   discovery.hold();
   view.stdin.write("2");
   const revisit = await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
-  assert.match(revisit, /Loading catalog/);
-  assert.doesNotMatch(revisit, /Scope: all sources/);
+  assert.match(revisit, /Scope: all sources {2}1 of 1 Skills {2}· {2}0 Apps/);
+  assert.match(revisit, /Refreshing catalog \(last data shown\)/);
   discovery.release();
   await waitForFrame(view.lastFrame, /Scope: all sources/);
 });

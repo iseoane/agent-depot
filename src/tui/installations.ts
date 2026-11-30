@@ -25,6 +25,7 @@ import { errorText } from "./batch.js";
 import { prepareInstall, type PreparedInstall } from "./catalog-installs.js";
 import { packageOperationsOf, type TuiEnvironment } from "./environment.js";
 import { packageRow, type PackageRow } from "./package-rows.js";
+import { ALL_DATA_KINDS, type DataKind } from "./reload-scope.js";
 
 /** One installation as the Installations view shows it. */
 export interface InstallationRow {
@@ -151,15 +152,27 @@ async function toRow(
   };
 }
 
-/** Loads both scopes and the unmanaged user-global inventory the CLI's `update check` uses. */
+/** Reloads only `kinds`; the other sections stay as `previous` has them, read when the load ends so edits made meanwhile survive. */
+export interface InstallationsReload {
+  readonly kinds: ReadonlySet<DataKind>;
+  readonly previous: () => InstallationsData | undefined;
+}
+
+/**
+ * Loads both scopes and the unmanaged user-global inventory the CLI's `update check` uses.
+ * With `reload` and a previous result, only the named kinds are read again.
+ */
 export async function loadInstallations(
   operations: SourceOperations,
   environment: TuiEnvironment,
   appOperations: AppOperations = createAppOperations({ homeDirectory: homeOf(environment), ...environment.appEnvironment }),
   packageOperations: PackageOperations = packageOperationsOf(environment),
+  reload?: InstallationsReload,
 ): Promise<InstallationsData> {
   const home = homeOf(environment);
-  // The sections read independent state, so they run together; each keeps its own failure.
+  const kinds = reload?.previous() === undefined ? ALL_DATA_KINDS : reload.kinds;
+  // The sections read independent state, so they run together. Apps, Packages and the project manifest read
+  // isolate their own failure; a failing user-global read or project row inspection fails the whole load.
   const loadApps = async (): Promise<Pick<InstallationsData, "apps" | "appsError">> => {
     try {
       const tracked = await appOperations.trackedApps();
@@ -225,13 +238,20 @@ export async function loadInstallations(
     return { project, ...(projectError === undefined ? {} : { projectError }) };
   };
   const [appsPart, packagesPart, globalPart, projectPart, sources] = await Promise.all([
-    loadApps(),
-    loadPackages(),
-    loadGlobal(),
-    loadProject(),
-    operations.listSources().catch(() => []),
+    kinds.has("apps") ? loadApps() : undefined,
+    kinds.has("packages") ? loadPackages() : undefined,
+    kinds.has("skills") ? loadGlobal() : undefined,
+    kinds.has("skills") ? loadProject() : undefined,
+    kinds.has("skills") ? operations.listSources().catch(() => []) : undefined,
   ]);
-  return { ...globalPart, ...projectPart, ...appsPart, ...packagesPart, sources };
+  const kept = reload?.previous();
+  return {
+    ...(globalPart ?? { global: kept?.global, unmanaged: kept?.unmanaged ?? [], unmanagedWarnings: kept?.unmanagedWarnings }),
+    ...(projectPart ?? { project: kept?.project ?? [], projectError: kept?.projectError }),
+    ...(appsPart ?? { apps: kept?.apps, appsError: kept?.appsError }),
+    ...(packagesPart ?? { packages: kept?.packages, packagesError: kept?.packagesError }),
+    sources: sources ?? kept?.sources ?? [],
+  };
 }
 
 /** Source id of an installation's Source, when that Source is still registered. */
