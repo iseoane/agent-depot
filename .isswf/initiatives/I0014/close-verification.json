@@ -1,0 +1,28 @@
+{
+  "schema": "isswf.close-verification",
+  "schemaVersion": 1,
+  "initiative": "I0014",
+  "head": "98a4939b6ccd72401f5a386d2c0563bab23c7170",
+  "source": "ci",
+  "runUrl": "https://github.com/iseoane/agent-depot/actions/runs/46433913985",
+  "recordedAt": "2026-11-30",
+  "note": "Legacy initiative already delivered; plan normalized to the current schema. Operator authorized this record on 2026-11-30. It shows CI on current main, not on the original delivery head.",
+  "checks": [
+    {
+      "id": "check",
+      "status": "passed"
+    },
+    {
+      "id": "pack",
+      "status": "passed"
+    },
+    {
+      "id": "windows",
+      "status": "passed"
+    },
+    {
+      "id": "audit",
+      "status": "passed"
+    }
+  ]
+}

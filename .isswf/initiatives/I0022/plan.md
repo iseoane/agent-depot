@@ -34,7 +34,8 @@ Type: enhancement
 ## J002
 - Status: completed
 - Objective: Close the J001 review follow-ups in Profile import.
-- Depends on: J001 (merged c8ee4e9)
+- Depends on: J001
+- Note: J001 merged c8ee4e9.
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None
 - Next step: None. Initiative closed; ships with the next release.
