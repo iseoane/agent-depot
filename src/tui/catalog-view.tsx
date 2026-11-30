@@ -19,7 +19,7 @@ import { useCatalogApps, useCatalogFilter, useCatalogSkills, useInstalledSkills 
 import { buildTree, leavesOf, openByDefault, skillKey, type NodeData } from "./catalog-tree.js";
 import { theme } from "./theme.js";
 import { useTreeNavigation } from "./tree-navigation.js";
-import { dataChangedBy, type ActionKind } from "./reload-scope.js";
+import { installedChangedBy, type ActionKind } from "./reload-scope.js";
 import { invalidateRetention, type ViewRetention } from "./view-retention.js";
 import { useLoadingSince, useMarks, useMounted, type ViewMessage } from "./view-state.js";
 import { computeWindow, useListHeight } from "./window.js";
@@ -73,12 +73,12 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   // Mirrors the action mode synchronously, like the filter, so later keystrokes and the shell never see stale state.
   const actionRef = useRef<ActionMode>(BROWSE);
   const filter = useCatalogFilter(actionRef, onCapturingChange);
-  const { state, reloadOwnership } = useCatalogSkills(operations, sourceId, all, env, retention);
+  const { state, reloadOwnership, rediscoverIfMoved } = useCatalogSkills(operations, sourceId, all, env, retention);
   const packages = useMemo(() => packageOperationsOf(env), [env]);
   const apps = useMemo(() => createAppOperations({ homeDirectory: env.homeDirectory, ...env.appEnvironment }), [env]);
   const appCatalogState = useCatalogApps(apps, retention);
   const appCatalog = appCatalogState.state;
-  const { installed, installedReady, installedStale, reloadInstalled } = useInstalledSkills(operations, env, mounted, retention);
+  const { installed, installedReady, reloadInstalled } = useInstalledSkills(operations, env, mounted, retention);
   const [appMode, setAppMode] = useState<AppMode>();
   const appModeRef = useRef<AppMode | undefined>(undefined);
   const setAppAction = (mode: AppMode | undefined) => {
@@ -122,19 +122,21 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   const runningSince = appMode?.kind === "app-busy" ? appMode.startedAt : action.kind === "busy" ? action.startedAt : undefined;
   const loading = state.status === "loading" || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
   const loadingSince = useLoadingSince(loading, runningSince);
-  const refreshing = !loading && ((state.status === "ready" && state.stale === true) || (appCatalog.status === "ready" && appCatalog.stale === true) || installedStale);
+  const refreshing = !loading && state.status === "ready" && state.stale === true;
   const refreshingSince = useLoadingSince(refreshing);
 
-  /** Reloads what an action of this kind can have changed, all together; Source content is never read again. */
+  /**
+   * Reloads what an action of this kind can have changed, all together. Source content is read
+   * again, behind the list shown, only when a Source refresh moved a commit meanwhile.
+   */
   const reloadAfter = async (action: ActionKind) => {
-    const kinds = new Set(dataChangedBy([action]));
-    // The installed Skills also cover the unmanaged inventory, which reads the App-managed locations.
-    if (action === "app") kinds.add("skills");
+    const kinds = installedChangedBy([action]);
     invalidateRetention(retention, kinds);
+    const rediscovering = rediscoverIfMoved();
     await Promise.all([
       kinds.has("skills") ? reloadInstalled() : undefined,
       kinds.has("apps") ? appCatalogState.reload() : undefined,
-      kinds.has("packages") ? reloadOwnership() : undefined,
+      kinds.has("packages") && !rediscovering ? reloadOwnership() : undefined,
     ]);
   };
 

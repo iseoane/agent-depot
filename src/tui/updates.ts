@@ -314,7 +314,10 @@ export async function loadUpdateRows(
       reason: check.reason ?? "the host reports no usable version evidence",
     });
   }
-  return { results, rows, refresh, apps, packages, appError, packageError, checkedAt: (options.now ?? Date.now)() };
+  // Rows kept from the previous check are as old as it was, so the check time is not moved past them.
+  const keptSome = [...ALL_DATA_KINDS].some(kind => !kinds.has(kind));
+  const checkedAt = previous !== undefined && keptSome ? previous.checkedAt : (options.now ?? Date.now)();
+  return { results, rows, refresh, apps, packages, appError, packageError, checkedAt };
 }
 
 /** `just now`, `42s ago`, `5 min ago`, `2 h ago`. */

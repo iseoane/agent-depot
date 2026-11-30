@@ -7,8 +7,10 @@ import { test, type TestContext } from "node:test";
 import { render } from "ink-testing-library";
 
 import { createAppOperations, type AppEnvironment } from "../src/app-flow.js";
-import { defaultProjectManifestPath, ProjectManifestStore } from "../src/project-manifest.js";
+import { sourceIdForUrl, type GitSource } from "../src/git-source.js";
+import { defaultProjectManifestPath, ProjectManifestStore, type ResolvedVersionEvidence } from "../src/project-manifest.js";
 import type { SkillCandidate } from "../src/skill-discovery.js";
+import { createSourceRefreshSession } from "../src/source-refresh-session.js";
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceOperations } from "../src/sources.js";
 import { App } from "../src/tui/app.js";
 import type { TuiEnvironment } from "../src/tui/environment.js";
@@ -57,16 +59,26 @@ async function directories(t: TestContext) {
   return { home, state, environment };
 }
 
-test("revisiting Catalog shows the last catalog at once, marked as refreshing, then the fresh one", async t => {
+/** A Git Source whose refresh finishes at the commit `head()` names, so a test decides whether the refresh moved it. */
+function refreshableSource(real: SourceOperations, head: () => string) {
+  const source: GitSource = { id: sourceIdForUrl("https://github.com/example/skills.git"), kind: "git", url: "https://github.com/example/skills.git" };
+  const operations = {
+    ...real,
+    refreshProjectSource: async () => source,
+    resolveSourceVersion: async (): Promise<ResolvedVersionEvidence> => ({ kind: "git-commit", commit: head() }),
+  };
+  return { source, operations };
+}
+
+test("revisiting Catalog with nothing changed shows the retained catalog without discovering again", async t => {
   const { home, state, environment } = await directories(t);
-  const discovery = gate();
   const real = createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home });
-  let skills: readonly SkillCandidate[] = [demo];
+  let discoveries = 0;
   const operations: SourceOperations = {
     ...real,
     discoverSkills: async () => {
-      await discovery.wait();
-      return skills;
+      discoveries += 1;
+      return [demo];
     },
   };
   const view = render(<App operations={operations} environment={environment} />);
@@ -83,7 +95,90 @@ test("revisiting Catalog shows the last catalog at once, marked as refreshing, t
   await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
   await waitForSettled(view.lastFrame);
 
-  // The next discovery finds one more Skill, so the retained list and the fresh one differ.
+  view.stdin.write("2");
+  const revisit = await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
+  assert.match(revisit, /Scope: all sources {2}1 of 1 Skills/);
+  assert.doesNotMatch(revisit, /Loading catalog|Refreshing catalog/);
+  await waitForSettled(view.lastFrame);
+  assert.equal(discoveries, 1, "the retained catalog was not discovered again");
+});
+
+test("a Source refresh that left the commit as it was keeps the retained catalog", async t => {
+  const { home, state, environment } = await directories(t);
+  let discoveries = 0;
+  const { source, operations: refreshing } = refreshableSource(createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home }), () => "a".repeat(40));
+  const operations: SourceOperations = {
+    ...refreshing,
+    discoverSkills: async () => {
+      discoveries += 1;
+      return [demo];
+    },
+  };
+  const session = createSourceRefreshSession(operations);
+  const view = render(<App operations={operations} environment={environment} refreshSession={session} />);
+  deferCleanup(t, async () => {
+    try {
+      await waitForSettled(view.lastFrame);
+    } finally {
+      view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
+    }
+  });
+  view.stdin.write("2");
+  await waitForFrame(view.lastFrame, /Scope: all sources {2}1 of 1 Skills/);
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await session.refresh(source, { force: true });
+
+  view.stdin.write("2");
+  const revisit = await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
+  assert.doesNotMatch(revisit, /Loading catalog|Refreshing catalog/);
+  await waitForSettled(view.lastFrame);
+  assert.equal(discoveries, 1);
+});
+
+test("revisiting Catalog after a Source refresh moved a commit shows the last catalog at once, marked as refreshing, then the fresh one", async t => {
+  const { home, state, environment } = await directories(t);
+  const discovery = gate();
+  let head = "a".repeat(40);
+  const { source, operations: refreshing } = refreshableSource(createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home }), () => head);
+  let skills: readonly SkillCandidate[] = [demo];
+  const operations: SourceOperations = {
+    ...refreshing,
+    discoverSkills: async () => {
+      await discovery.wait();
+      return skills;
+    },
+  };
+  const session = createSourceRefreshSession({
+    ...operations,
+    // The refresh itself is what moves the Source.
+    refreshProjectSource: async () => {
+      head = "b".repeat(40);
+      return source;
+    },
+  });
+  const view = render(<App operations={operations} environment={environment} refreshSession={session} />);
+  deferCleanup(t, async () => {
+    try {
+      await waitForSettled(view.lastFrame);
+    } finally {
+      view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
+    }
+  });
+  view.stdin.write("2");
+  await waitForFrame(view.lastFrame, /Scope: all sources {2}1 of 1 Skills/);
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
+
+  // The refresh moves the Source, and the next discovery finds one more Skill there.
+  await session.refresh(source, { force: true });
   skills = [demo, { ...demo, path: "portable/other", name: "other" }];
   discovery.hold();
   view.stdin.write("2");
@@ -96,14 +191,14 @@ test("revisiting Catalog shows the last catalog at once, marked as refreshing, t
   assert.match(fresh, /2 of 2 Skills/);
 });
 
-test("revisiting Installations shows the last list at once, marked as refreshing, then the fresh one", async t => {
+test("revisiting Installations with nothing changed shows the retained list without reading it again", async t => {
   const { home, state, environment } = await directories(t);
-  const listing = gate();
   const real = createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home });
+  let listings = 0;
   const operations: SourceOperations = {
     ...real,
     listUserGlobalInstallations: async () => {
-      await listing.wait();
+      listings += 1;
       return real.listUserGlobalInstallations!();
     },
   };
@@ -122,13 +217,108 @@ test("revisiting Installations shows the last list at once, marked as refreshing
   await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
   await waitForSettled(view.lastFrame);
 
-  listing.hold();
+  const afterFirstLoad = listings;
   view.stdin.write("3");
   const revisit = await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
-  assert.doesNotMatch(revisit, /Loading installations/);
-  assert.match(revisit, /Refreshing installations/);
+  assert.doesNotMatch(revisit, /Loading installations|Refreshing installations/);
+  await waitForSettled(view.lastFrame);
+  assert.equal(listings, afterFirstLoad, "the retained list was not read again");
+});
+
+test("revisiting Installations after a Source refresh moved a commit reads the list again", async t => {
+  const { home, state, environment } = await directories(t);
+  let head = "a".repeat(40);
+  const { source, operations: refreshing } = refreshableSource(createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home }), () => head);
+  let listings = 0;
+  const operations: SourceOperations = {
+    ...refreshing,
+    listUserGlobalInstallations: async () => {
+      listings += 1;
+      return refreshing.listUserGlobalInstallations!();
+    },
+  };
+  const session = createSourceRefreshSession({
+    ...operations,
+    refreshProjectSource: async () => {
+      head = "b".repeat(40);
+      return source;
+    },
+  });
+  const view = render(<App operations={operations} environment={environment} refreshSession={session} />);
+  deferCleanup(t, async () => {
+    try {
+      await waitForSettled(view.lastFrame);
+    } finally {
+      view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
+    }
+  });
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
+  view.stdin.write("2");
+  await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
+  await waitForSettled(view.lastFrame);
+  const afterFirstLoad = listings;
+  // Package rows are derived from the Source commit, so a moved commit makes the kept list out of date.
+  await session.refresh(source, { force: true });
+
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
+  assert.ok(listings > afterFirstLoad, "the list was read again");
+});
+
+test("a commit that moves while Installations loads makes the revisit read the list again", async t => {
+  const { home, state, environment } = await directories(t);
+  let head = "a".repeat(40);
+  const { source, operations: refreshing } = refreshableSource(createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home }), () => head);
+  const listing = gate();
+  let listings = 0;
+  const operations: SourceOperations = {
+    ...refreshing,
+    listUserGlobalInstallations: async () => {
+      listings += 1;
+      await listing.wait();
+      return refreshing.listUserGlobalInstallations!();
+    },
+  };
+  const session = createSourceRefreshSession({
+    ...operations,
+    refreshProjectSource: async () => {
+      head = "b".repeat(40);
+      return source;
+    },
+  });
+  const view = render(<App operations={operations} environment={environment} refreshSession={session} />);
+  deferCleanup(t, async () => {
+    try {
+      await waitForSettled(view.lastFrame);
+    } finally {
+      view.unmount();
+      // The App starts background refreshes; let them finish before the state directory is removed.
+      session.stop();
+      await session.settled();
+    }
+  });
+  listing.hold();
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /Loading installations/);
+  await session.refresh(source, { force: true });
   listing.release();
-  await waitForFrame(view.lastFrame, frame => /▶ \[3\] Installations/.test(frame) && !/Refreshing installations/.test(frame));
+  await waitForFrame(view.lastFrame, frame => /Managed/.test(frame));
+  await waitForSettled(view.lastFrame);
+  view.stdin.write("2");
+  await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
+  await waitForSettled(view.lastFrame);
+  const afterFirstLoad = listings;
+
+  view.stdin.write("3");
+  await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
+  assert.ok(listings > afterFirstLoad, "the list was read again");
 });
 
 interface AppsFixture {
@@ -289,32 +479,6 @@ test("a change made in Sources drops the retained Installations, so the revisit 
   await waitForFrame(view.lastFrame, /Managed \(user-global\)/);
 });
 
-test("revisiting Installations shows the retained rows with the stale label while the list reloads", async t => {
-  const listing = gate();
-  const fixture = await appsFixture(t, [], real => ({
-    ...real,
-    listUserGlobalInstallations: async () => {
-      await listing.wait();
-      return real.listUserGlobalInstallations!();
-    },
-  }));
-  fixture.view.stdin.write("3");
-  await waitForFrame(fixture.view.lastFrame, /Apps \(user-global\) \(2\)/);
-  fixture.view.stdin.write("2");
-  await waitForFrame(fixture.view.lastFrame, /▶ \[2\] Catalog/);
-  await waitForSettled(fixture.view.lastFrame);
-
-  listing.hold();
-  fixture.view.stdin.write("3");
-  const revisit = await waitForFrame(fixture.view.lastFrame, /▶ \[3\] Installations/);
-  assert.match(revisit, /Apps \(user-global\) \(2\)/, "the retained group is listed");
-  assert.match(revisit, /Refreshing installations \(last data shown\)/);
-  assert.doesNotMatch(revisit, /Loading installations/);
-  listing.release();
-  const fresh = await waitForFrame(fixture.view.lastFrame, frame => /Apps \(user-global\) \(2\)/.test(frame) && !/Refreshing installations/.test(frame));
-  assert.doesNotMatch(fresh, /last data shown/);
-});
-
 test("an App uninstall in Installations replaces the retained rows with the reloaded ones, so the revisit does not show the removed Apps", async t => {
   const listing = gate();
   const fixture = await appsFixture(t, [], real => ({
@@ -338,10 +502,43 @@ test("an App uninstall in Installations replaces the retained rows with the relo
   listing.hold();
   fixture.view.stdin.write("3");
   const revisit = await waitForFrame(fixture.view.lastFrame, /▶ \[3\] Installations/);
-  assert.match(revisit, /Refreshing installations \(last data shown\)/);
+  assert.doesNotMatch(revisit, /Loading installations|Refreshing installations/, "the rows the uninstall reloaded are kept, not read again");
   assert.doesNotMatch(revisit, /alpha|beta/);
   listing.release();
-  await waitForFrame(fixture.view.lastFrame, frame => !/Refreshing installations/.test(frame) && /▶ \[3\] Installations/.test(frame));
+});
+
+test("an App uninstall whose reload fails leaves nothing retained, so the revisit loads from scratch", async t => {
+  const listing = gate();
+  let failReload = false;
+  const fixture = await appsFixture(t, [], real => ({
+    ...real,
+    listUserGlobalInstallations: async () => {
+      if (failReload) throw new Error("reload failed");
+      await listing.wait();
+      return real.listUserGlobalInstallations!();
+    },
+  }));
+  await markBothApps(fixture.view);
+  fixture.view.stdin.write("u");
+  await readPreview(fixture.view, /uninstall alpha\? y\/n/);
+  fixture.view.stdin.write("y");
+  await readPreview(fixture.view, /uninstall beta\? y\/n/);
+  // The reload that follows the action fails, so nothing fresh replaces what the action invalidated.
+  failReload = true;
+  fixture.view.stdin.write("y");
+  await waitForFrame(fixture.view.lastFrame, /Result · |Error:/);
+  failReload = false;
+  fixture.view.stdin.write("2");
+  await waitForFrame(fixture.view.lastFrame, /▶ \[2\] Catalog/);
+  await waitForSettled(fixture.view.lastFrame);
+
+  listing.hold();
+  fixture.view.stdin.write("3");
+  const revisit = await waitForFrame(fixture.view.lastFrame, /▶ \[3\] Installations/);
+  assert.match(revisit, /Loading installations/);
+  assert.doesNotMatch(revisit, /alpha|Apps \(user-global\)/);
+  listing.release();
+  await waitForFrame(fixture.view.lastFrame, frame => !/Loading installations/.test(frame) && /▶ \[3\] Installations/.test(frame));
 });
 
 test("an App install in Catalog replaces the retained Apps but keeps the Source content, so the revisit lists no installed App", async t => {
@@ -412,7 +609,6 @@ test("an App install in Catalog replaces the retained Apps but keeps the Source 
   view.stdin.write("2");
   const revisit = await waitForFrame(view.lastFrame, /▶ \[2\] Catalog/);
   assert.match(revisit, /Scope: all sources {2}1 of 1 Skills {2}· {2}0 Apps/);
-  assert.match(revisit, /Refreshing catalog \(last data shown\)/);
+  assert.doesNotMatch(revisit, /Loading catalog|Refreshing catalog/, "the Source content is kept, not discovered again");
   discovery.release();
-  await waitForFrame(view.lastFrame, /Scope: all sources/);
 });

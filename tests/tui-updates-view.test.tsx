@@ -862,6 +862,18 @@ test("a non-canonical path is confirmed per scope and path: the other scope's co
   assert.equal(await f.read(f.project, "tools/skills/one"), newText("one"));
 });
 
+test("a reload that keeps the rows of other kinds keeps their check time, so the view never claims they are fresher", async (t) => {
+  const f = await fixture(t);
+  await seedProject(f, [{ name: "one", state: "outdated" }]);
+  const first = await loadUpdateRows(f.operations, f.environment, { refresh: false, now: () => 1_000 });
+  const partial = await loadUpdateRows(f.operations, f.environment, {
+    refresh: false, now: () => 5_000, kinds: new Set(["apps"]), previous: first,
+  });
+  assert.equal(partial.checkedAt, 1_000, "the Skill rows were read at 1000");
+  const complete = await loadUpdateRows(f.operations, f.environment, { refresh: false, now: () => 9_000, previous: first });
+  assert.equal(complete.checkedAt, 9_000, "a reload of every kind is as fresh as its clock");
+});
+
 test("the project-scope update preview starts with the project root and the user-global one does not", async (t) => {
   const f = await fixture(t);
   await seedProject(f, [{ name: "one", state: "outdated" }]);

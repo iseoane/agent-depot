@@ -50,17 +50,27 @@ export function decodeSnapshotBatch(output: Uint8Array, entries: readonly { path
 }
 
 // Default readers share immutable work; injected runners have separate cache domains.
-// Only small results are retained, with at most eight entries per runner (32 MiB of UTF-8 data).
-const caches = new WeakMap<object, Map<string, Promise<readonly GitSourceSnapshotFile[]>>>();
-export function reuseSourceSnapshot(owner: object, key: string, load: () => Promise<readonly GitSourceSnapshotFile[]>): Promise<readonly GitSourceSnapshotFile[]> {
-  let cache = caches.get(owner);
-  if (!cache) { cache = new Map(); caches.set(owner, cache); }
+// Only small results are retained (4 MiB of UTF-8 data each), at least eight entries per runner and
+// one per Source it has read, up to sixteen: a scan of all Sources would otherwise evict its own entries.
+export const MIN_SNAPSHOT_ENTRIES = 8;
+export const MAX_SNAPSHOT_ENTRIES = 16;
+interface SnapshotCache {
+  readonly entries: Map<string, Promise<readonly GitSourceSnapshotFile[]>>;
+  readonly sources: Set<string>;
+}
+const caches = new WeakMap<object, SnapshotCache>();
+export function reuseSourceSnapshot(owner: object, key: string, load: () => Promise<readonly GitSourceSnapshotFile[]>, source?: string): Promise<readonly GitSourceSnapshotFile[]> {
+  let snapshots = caches.get(owner);
+  if (!snapshots) { snapshots = { entries: new Map(), sources: new Set() }; caches.set(owner, snapshots); }
+  const { entries: cache, sources } = snapshots;
+  if (source !== undefined) sources.add(source);
   const hit = cache.get(key);
   if (hit) { cache.delete(key); cache.set(key, hit); return hit; }
   const pending = load();
   const remove = () => { if (cache.get(key) === pending) cache.delete(key); };
   cache.set(key, pending);
-  if (cache.size > 8) cache.delete(cache.keys().next().value!);
+  const capacity = Math.min(Math.max(sources.size, MIN_SNAPSHOT_ENTRIES), MAX_SNAPSHOT_ENTRIES);
+  while (cache.size > capacity) cache.delete(cache.keys().next().value!);
   void pending.then(files => {
     if (files.reduce((size, file) => size + Buffer.byteLength(file.content, "utf8"), 0) > 4 * 1024 * 1024) remove();
   }, remove);

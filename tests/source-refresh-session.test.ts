@@ -134,7 +134,7 @@ test("a failed refresh reports its error, is never reused and the next call refr
   assert.equal(calls.length, 2);
   calls[1]!.resolve();
   await retry;
-  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 5, finishedAt: 5 });
+  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 5, finishedAt: 5, changed: true });
 });
 
 test("subscribers see each Source move from not refreshed to refreshing to refreshed", { timeout: 5_000 }, async () => {
@@ -152,7 +152,7 @@ test("subscribers see each Source move from not refreshed to refreshing to refre
   calls[0]!.resolve();
   await pending;
   assert.deepEqual(seen, ["not-refreshed", "refreshing", "refreshed"]);
-  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 10, finishedAt: 25 });
+  assert.deepEqual(session.snapshot().get(skills.id), { status: "refreshed", startedAt: 10, finishedAt: 25, changed: true });
 });
 
 test("background refreshes run two at a time without prompts, never reject, and a user refresh does not wait for the queue", { timeout: 5_000 }, async () => {
@@ -304,4 +304,91 @@ test("settled also waits for user refreshes still waiting on a background refres
   calls[1]!.resolve();
   await Promise.all([user, settled]);
   assert.equal(done, true);
+});
+
+test("background refreshes wait for the source reads of the views, then for a quiet moment, so they never share the first load", { timeout: 5_000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const [one, two] = [gitSource("one"), gitSource("two")];
+  const { operations, calls } = deferredOperations([one, two]);
+  const session = createSourceRefreshSession(operations);
+  const reads: (() => void)[] = [];
+  const read = () => new Promise<readonly never[]>((resolve) => reads.push(() => resolve([])));
+  const wrapped = withRefreshSession({ ...operations, discoverSkills: read }, session);
+
+  const discovering = wrapped.discoverSkills!([one.id]);
+  session.refreshInBackground([one, two]);
+  await settle();
+  assert.equal(calls.length, 0, "a view is reading Source content");
+
+  reads[0]!();
+  await discovering;
+  await settle();
+  assert.equal(calls.length, 0, "the next read of the same load may follow at once");
+
+  const next = wrapped.discoverSkills!([two.id]);
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.equal(calls.length, 0, "a read that starts during the quiet moment holds the queue again");
+  reads[1]!();
+  await next;
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.deepEqual(calls.map((call) => [call.sourceId, call.background]), [[one.id, true], [two.id, true]]);
+});
+
+test("a user refresh through the wrapper is not held back by the queue's hold", { timeout: 5_000 }, async () => {
+  const skills = gitSource("skills");
+  const { operations, calls } = deferredOperations([skills]);
+  const session = createSourceRefreshSession(operations);
+  const wrapped = withRefreshSession({ ...operations, discoverSkills: () => new Promise<readonly never[]>(() => undefined) }, session);
+
+  void wrapped.discoverSkills!([skills.id]);
+  const refreshed = wrapped.refreshSource(skills.id);
+  await settle();
+  assert.deepEqual(calls.map((call) => [call.sourceId, call.background]), [[skills.id, false]]);
+  calls[0]!.resolve();
+  await refreshed;
+});
+
+test("a finished refresh says whether the Source's resolved commit moved, and counts an unreadable one as moved", { timeout: 5_000 }, async () => {
+  const skills = gitSource("skills");
+  const commits: (string | Error)[] = [];
+  const base = deferredOperations([skills]);
+  const operations: SourceOperations = {
+    ...base.operations,
+    async resolveSourceVersion() {
+      const next = commits.shift();
+      if (next instanceof Error) throw next;
+      return next === undefined ? undefined : { kind: "git-commit", commit: next };
+    },
+  };
+  const changedAfter = async (before: string | Error, after: string | Error): Promise<boolean | undefined> => {
+    commits.push(before, after);
+    const session = createSourceRefreshSession(operations);
+    const refreshed = session.refresh(skills);
+    await settle();
+    base.calls.at(-1)!.resolve();
+    await refreshed;
+    return session.snapshot().get(skills.id)?.changed;
+  };
+  assert.equal(await changedAfter("a".repeat(40), "a".repeat(40)), false);
+  assert.equal(await changedAfter("a".repeat(40), "b".repeat(40)), true);
+  assert.equal(await changedAfter(new Error("no mirror yet"), "b".repeat(40)), true);
+});
+
+test("the wrapper's held reads keep the receiver of class-based Source operations", { timeout: 5_000 }, async () => {
+  // The real operations are class instances whose methods read `this`; a detached method loses it.
+  class ClassOperations {
+    readonly sources: readonly GitSource[] = [];
+    async listSources() { return this.sources; }
+    async selectSources() { return this.sources; }
+    async discoverSkills() { return this.sources.length === 0 ? [] : []; }
+    async listUserGlobalInstallations() { return this.sources.length === 0 ? [] : []; }
+  }
+  const instance = new ClassOperations() as unknown as SourceOperations;
+  const wrapped = withRefreshSession(instance, createSourceRefreshSession(instance));
+  assert.deepEqual(await wrapped.listSources(), []);
+  assert.deepEqual(await wrapped.selectSources([]), []);
+  assert.deepEqual(await wrapped.discoverSkills!([]), []);
+  assert.deepEqual(await wrapped.listUserGlobalInstallations!(), []);
 });

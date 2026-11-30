@@ -25,10 +25,10 @@ export interface CatalogAppRow {
 
 export type CatalogAppsState =
   | { readonly status: "loading" }
-  | { readonly status: "ready"; readonly rows: readonly CatalogAppRow[]; readonly error?: string; readonly stale?: boolean };
+  | { readonly status: "ready"; readonly rows: readonly CatalogAppRow[]; readonly error?: string };
 
 /** What discovering the Source content found; Package ownership is computed over it and can be computed again alone. */
-interface Discovery {
+export interface Discovery {
   readonly skills: readonly SkillCandidate[];
   readonly bundles: readonly BundleEntry[];
   readonly discovered: readonly DiscoveredBundle[];
@@ -40,10 +40,16 @@ export interface CatalogSkills {
   readonly state: LoadState;
   /** Reads which Packages own Skills again over the Source content already discovered. */
   readonly reloadOwnership: () => Promise<void>;
+  /**
+   * Discovers again, behind the list shown, when a Source refresh moved a commit since the Source
+   * content shown was read, as an action's preview does. Returns whether it started.
+   */
+  readonly rediscoverIfMoved: () => boolean;
 }
 
 /**
  * Discovers the Skills of one Source, or of all of them, and again whenever those inputs change.
+ * Source content kept from an earlier visit is used as it is, unless a Source refresh moved a commit since.
  * A Package action cannot change Source content, so it calls `reloadOwnership` instead.
  */
 export function useCatalogSkills(operations: SourceOperations, sourceId: string | undefined, all: boolean, env: TuiEnvironment, retention?: ViewRetention): CatalogSkills {
@@ -52,10 +58,19 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
   // Set while no discovery is done to compute ownership over, so the discovery that ends later does it again.
   const ownershipStale = useRef(false);
   const epoch = useRef(0);
-  /** The last result of this scope, shown while it is discovered again. */
+  /** The `sourceVersion` the Source content shown was read at. */
+  const discoveredAt = useRef<number | undefined>(undefined);
+  /** Set by `rediscoverIfMoved`, so the discovery it starts keeps the list shown instead of replacing it. */
+  const keepShown = useRef(false);
+  const [rediscoveries, setRediscoveries] = useState(0);
+  /** The Source content kept for this scope, unless a Source refresh moved a commit since it was read. */
+  const keptDiscovery = (): Discovery | undefined =>
+    retention?.catalogKey === key && retention.catalogSourceVersion === retention.sourceVersion ? retention.catalogDiscovery : undefined;
+  /** The last result of this scope: final when its Source content is current, otherwise shown while discovering again. */
   const retained = (): LoadState => {
     const kept = retention?.catalogKey === key ? retention.catalogSkills : undefined;
-    return kept ? { ...kept, stale: true } : { status: "loading" };
+    if (!kept) return { status: "loading" };
+    return keptDiscovery() ? kept : { ...kept, stale: true };
   };
   const [state, setState] = useState<LoadState>(retained);
 
@@ -78,60 +93,74 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
     return { status: "ready", skills: found.skills, bundles, activeBundles, warnings, sources: found.sources };
   };
 
+  const discover = async (): Promise<Discovery> => {
+    const sources = await operations.listSources();
+    const ids = all || sourceId === undefined
+      ? sources.map((source) => source.id)
+      : [sourceId];
+    const labels = new Map(sources.map((source) => [source.id, sourceLabel(source)]));
+    const skills: SkillCandidate[] = [];
+    const bundles: BundleEntry[] = [];
+    const discovered: DiscoveredBundle[] = [];
+    const warnings: string[] = [];
+    try {
+      skills.push(...await operations.discoverSkills!(ids));
+    } catch {
+      // Discovery is read-only: isolate failures without silently refreshing Sources.
+      for (const id of ids) {
+        try {
+          skills.push(...await operations.discoverSkills!([id]));
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          warnings.push(`Source ${labels.get(id) ?? id} unavailable: ${detail}. Go to Sources (1) and refresh it with r.`);
+        }
+      }
+    }
+    // Bundles read the same snapshots and group under their Source; one failure never hides the Skills.
+    const packages = packageOperationsOf(env);
+    for (const id of ids) {
+      const source = sources.find((candidate) => candidate.id === id);
+      if (source === undefined) continue;
+      try {
+        const projectSource = projectSourceOf(source);
+        for (const descriptor of await packages.discover([id])) {
+          // A Package Agent Depot cannot install is not a choice; its warning stays in `package inspect`.
+          if (!descriptor.installable) continue;
+          bundles.push({ sourceId: id, selection: packageSelectionFor(descriptor, projectSource), descriptor });
+          discovered.push({ source: projectSource, descriptor });
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        warnings.push(`Source ${labels.get(id) ?? id} Packages unavailable: ${detail}`);
+      }
+    }
+    return { skills, bundles, discovered, warnings, sources };
+  };
+
   useEffect(() => {
     let cancelled = false;
     const generation = retention?.generation;
+    const version = retention?.sourceVersion;
+    const keepingShown = keepShown.current;
+    keepShown.current = false;
     discovery.current = undefined;
     ownershipStale.current = false;
     epoch.current += 1;
+    discoveredAt.current = version;
     if (!operations.discoverSkills) {
       setState({ status: "error", message: "Discovery is not supported by the configured operations" });
       return;
     }
-    setState(retained());
+    const kept = keptDiscovery();
+    if (kept !== undefined && retention?.catalogSkills !== undefined) {
+      discovery.current = kept;
+      setState(retained());
+      return;
+    }
+    setState(previous => keepingShown && previous.status === "ready" ? { ...previous, stale: true } : retained());
     void (async () => {
       try {
-        const sources = await operations.listSources();
-        const ids = all || sourceId === undefined
-          ? sources.map((source) => source.id)
-          : [sourceId];
-        const labels = new Map(sources.map((source) => [source.id, sourceLabel(source)]));
-        const skills: SkillCandidate[] = [];
-        const bundles: BundleEntry[] = [];
-        const discovered: DiscoveredBundle[] = [];
-        const warnings: string[] = [];
-        try {
-          skills.push(...await operations.discoverSkills!(ids));
-        } catch {
-          // Discovery is read-only: isolate failures without silently refreshing Sources.
-          for (const id of ids) {
-            try {
-              skills.push(...await operations.discoverSkills!([id]));
-            } catch (error) {
-              const detail = error instanceof Error ? error.message : String(error);
-              warnings.push(`Source ${labels.get(id) ?? id} unavailable: ${detail}. Go to Sources (1) and refresh it with r.`);
-            }
-          }
-        }
-        // Bundles read the same snapshots and group under their Source; one failure never hides the Skills.
-        const packages = packageOperationsOf(env);
-        for (const id of ids) {
-          const source = sources.find((candidate) => candidate.id === id);
-          if (source === undefined) continue;
-          try {
-            const projectSource = projectSourceOf(source);
-            for (const descriptor of await packages.discover([id])) {
-              // A Package Agent Depot cannot install is not a choice; its warning stays in `package inspect`.
-              if (!descriptor.installable) continue;
-              bundles.push({ sourceId: id, selection: packageSelectionFor(descriptor, projectSource), descriptor });
-              discovered.push({ source: projectSource, descriptor });
-            }
-          } catch (error) {
-            const detail = error instanceof Error ? error.message : String(error);
-            warnings.push(`Source ${labels.get(id) ?? id} Packages unavailable: ${detail}`);
-          }
-        }
-        const found: Discovery = { skills, bundles, discovered, warnings, sources };
+        const found = kept ?? await discover();
         let result = await ready(found);
         // Ownership asked for again while discovering may predate what that discovery read.
         while (ownershipStale.current && !cancelled) {
@@ -141,6 +170,8 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
         // A result that began before an invalidation may predate the change, so it is not kept.
         if (!cancelled && retention && retention.generation === generation) {
           retention.catalogKey = key;
+          retention.catalogDiscovery = found;
+          retention.catalogSourceVersion = version;
           retention.catalogSkills = result;
         }
         if (!cancelled) {
@@ -154,7 +185,7 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
     return () => {
       cancelled = true;
     };
-  }, [operations, sourceId, all, env]);
+  }, [operations, sourceId, all, env, rediscoveries]);
 
   const reloadOwnership = useCallback(async () => {
     const found = discovery.current;
@@ -172,17 +203,23 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
     }
     setState(result);
   }, [operations, sourceId, all, env, retention]);
-  return { state, reloadOwnership };
+
+  const rediscoverIfMoved = useCallback((): boolean => {
+    if (retention === undefined || discoveredAt.current === retention.sourceVersion) return false;
+    keepShown.current = true;
+    setRediscoveries(count => count + 1);
+    return true;
+  }, [retention]);
+  return { state, reloadOwnership, rediscoverIfMoved };
 }
 
 export function useCatalogApps(apps: AppOperations, retention?: ViewRetention): { readonly state: CatalogAppsState; readonly reload: () => Promise<void> } {
-  const [state, setState] = useState<CatalogAppsState>(() => retention?.catalogApps ? { ...retention.catalogApps, stale: true } : { status: "loading" });
+  const [state, setState] = useState<CatalogAppsState>(() => retention?.catalogApps ?? { status: "loading" });
   const generation = useRef(0);
-  /** `keepShown` reloads behind the rows already on screen instead of replacing them with a loading state. */
-  const load = useCallback(async (keepShown: boolean) => {
+  const reload = useCallback(async () => {
     const current = ++generation.current;
     const retained = retention?.generation;
-    if (!keepShown) setState({ status: "loading" });
+    setState({ status: "loading" });
     try {
       const rows = await Promise.all((await apps.load()).filter(entry => entry.applicable).map(async (entry) => ({
         entry,
@@ -197,27 +234,23 @@ export function useCatalogApps(apps: AppOperations, retention?: ViewRetention): 
       if (generation.current === current) setState({ status: "ready", rows: [], error: error instanceof Error ? error.message : String(error) });
     }
   }, [apps, retention]);
-  const reload = useCallback(() => load(false), [load]);
   useEffect(() => {
-    void load(retention?.catalogApps !== undefined);
+    if (retention?.catalogApps === undefined) void reload();
     return () => { generation.current += 1; };
-  }, [load, retention]);
+  }, [reload, retention]);
   return { state, reload };
 }
 
 export interface InstalledState {
   readonly installed: InstalledSkills;
   readonly installedReady: boolean;
-  /** The Skills shown come from an earlier visit and are being reloaded. */
-  readonly installedStale: boolean;
   readonly reloadInstalled: () => Promise<void>;
 }
 
-/** The Skills already installed, loaded on mount and on demand. */
+/** The Skills already installed, loaded on mount unless kept from an earlier visit, and on demand. */
 export function useInstalledSkills(operations: SourceOperations, env: TuiEnvironment, mounted: MutableRefObject<boolean>, retention?: ViewRetention): InstalledState {
   const [installed, setInstalled] = useState<InstalledSkills>(retention?.installed ?? NO_INSTALLED);
   const [installedReady, setInstalledReady] = useState(retention?.installed !== undefined);
-  const [installedStale, setInstalledStale] = useState(retention?.installed !== undefined);
   const reloadInstalled = useCallback(async () => {
     const generation = retention?.generation;
     const loaded = await loadInstalledSkills(operations, env);
@@ -225,12 +258,11 @@ export function useInstalledSkills(operations: SourceOperations, env: TuiEnviron
     if (!mounted.current) return;
     setInstalled(loaded);
     setInstalledReady(true);
-    setInstalledStale(false);
   }, [operations, env, mounted, retention]);
   useEffect(() => {
-    void reloadInstalled();
+    if (retention?.installed === undefined) void reloadInstalled();
   }, [reloadInstalled]);
-  return { installed, installedReady, installedStale, reloadInstalled };
+  return { installed, installedReady, reloadInstalled };
 }
 
 export interface CatalogFilterControls {
