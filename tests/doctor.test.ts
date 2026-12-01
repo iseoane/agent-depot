@@ -251,7 +251,7 @@ async function executable(file: string): Promise<void> {
   await chmod(file, 0o755);
 }
 
-/** An npm global layout: <prefix>/lib/node_modules/@iseoane/agent-depot with a bin shim beside it. */
+/** An npm global layout: <prefix>/lib/node_modules/@iseoane/agent-depot with a bin shim beside it. Tests using it pin `platform: "linux"`, because doctor looks for the cmd shim elsewhere on win32. */
 async function npmGlobalInstall(home: string, withShim: boolean): Promise<{ packageRoot: string; scope: string }> {
   const prefix = path.join(home, "npm-global");
   const scope = path.join(prefix, "lib", "node_modules", "@iseoane");
@@ -265,7 +265,7 @@ test("doctor errors when the npm global install has no bin shim and warns about 
   await withSandbox(async ({ home }) => {
     const { packageRoot, scope } = await npmGlobalInstall(home, false);
     await mkdir(path.join(scope, ".agent-depot-Xk2pQ9"), { recursive: true });
-    const report = await findings(home, { packageRoot });
+    const report = await findings(home, { packageRoot, platform: "linux" });
     assert.equal(report.code, 1);
     assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
       ["install.missing-shim", "error"],
@@ -279,8 +279,8 @@ test("doctor errors when the npm global install has no bin shim and warns about 
 test("doctor accepts a complete npm global install and ignores a non-global checkout", async () => {
   await withSandbox(async ({ home }) => {
     const { packageRoot } = await npmGlobalInstall(home, true);
-    assert.deepEqual((await findings(home, { packageRoot })).findings, []);
-    assert.deepEqual((await findings(home, { packageRoot: path.join(home, "checkout") })).findings, []);
+    assert.deepEqual((await findings(home, { packageRoot, platform: "linux" })).findings, []);
+    assert.deepEqual((await findings(home, { packageRoot: path.join(home, "checkout"), platform: "linux" })).findings, []);
   });
 });
 
@@ -422,7 +422,7 @@ test("doctor writes nothing, on a pristine home or on one full of problems", asy
     await directoryLink(path.join(home, "gone"), path.join(home, ".claude", "skills", "gone"));
     const { packageRoot } = await npmGlobalInstall(home, false);
     const populated = await snapshot(home);
-    const result = await doctor(home, [], { packageRoot });
+    const result = await doctor(home, [], { packageRoot, platform: "linux" });
     assert.equal(result.code, 1);
     assert.deepEqual(await snapshot(home), populated);
   });
