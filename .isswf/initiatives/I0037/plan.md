@@ -8,7 +8,7 @@ Type: enhancement
 - Objective: Establish why `agent-depot self update --yes` on Windows left the npm global install without its bin shims, with a reproducible observation.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
-- Blocker: None
+- Blocker: Needs a Windows session (operator deferred, 2026-12-01).
 - Next step: Operator start instruction; optional interview on doctor scope (see J003) may run in parallel.
 
 ### Acceptance
@@ -37,13 +37,13 @@ None.
 None.
 
 ## J003
-- Status: pending
+- Status: in_progress
 - Size: M
 - Objective: Add a read-only `agent-depot doctor` (CLI, core module) that reports the most common breakage with a clear next action per finding.
 - Depends on: None
-- Brief: [brief-r1.md](jobs/J003/brief-r1.md)
+- Brief: [brief-r2.md](jobs/J003/brief-r2.md)
 - Blocker: None
-- Next step: Close scope gaps (check list, output format, exit codes) by interview or operator decision before dispatch.
+- Next step: Worker implementing on feat/i0037-doctor (operator: all checks in v1, 2026-12-01).
 
 ### Acceptance
 - Checks (final list per interview): global install integrity (staging dirs, missing shims, multiple installs on PATH), Source/Package state validity, Source cache integrity, broken Skill links in Hosts, invalid App recipes, missing Host CLIs.
