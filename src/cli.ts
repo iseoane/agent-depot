@@ -28,6 +28,7 @@ import {
 } from "./sources.js";
 import {
   AGENT_DEPOT_PACKAGE_NAME,
+  AGENT_DEPOT_PACKAGE_ROOT,
   AGENT_DEPOT_PACKAGE_VERSION,
   builtinPinMismatch,
   defaultProjectManifestPath,
@@ -1045,7 +1046,7 @@ function selfUpdateOperationsFor(dependencies: CliDependencies): SelfUpdateOpera
   return createSelfUpdateOperations({
     packageName: AGENT_DEPOT_PACKAGE_NAME,
     packageVersion: AGENT_DEPOT_PACKAGE_VERSION,
-    packageRoot: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."),
+    packageRoot: AGENT_DEPOT_PACKAGE_ROOT,
   });
 }
 
