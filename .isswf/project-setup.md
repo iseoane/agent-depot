@@ -22,7 +22,8 @@ Applied per delegation through the Agent tool's `model`/`effort` parameters
 ## Delivery
 
 - Default: feature branch → PR against `main` on `origin`; no direct push to `main` except records-only commits.
-- Records-only direct push: granted (2026-11-30)
+- Records-only direct push: granted
+- Records-only direct push granted on: 2026-11-30
 - Integration: low-risk PRs are merged into `main` by the coordinator without asking once independent review passes and CI is green on the exact head; medium or high risk waits for the operator. Use a merge commit (`gh pr merge --merge`), never squash or rebase. No auto-merge.
 - Cleanup after merge: delete the merged branch on `origin` and locally, and remove its worktree if any. Before deleting, confirm the PR is MERGED and the branch content is in `main` (`git cherry`/`--merged`).
 - Review budget: up to 3 review rounds per functional unit with up to 2 correction cycles (ceiling, not mandatory rounds); beyond that, stop for an explicit extension.
