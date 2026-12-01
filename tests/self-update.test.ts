@@ -15,7 +15,7 @@ interface Fixture {
   readonly projectRoot: string;
   readonly globalRoot: string;
   readonly npmPath: string;
-  readonly calls: { readonly executable: string; readonly args: readonly string[] }[];
+  readonly calls: { readonly executable: string; readonly args: readonly string[]; readonly timeoutMs?: number }[];
   readonly fetchUrls: string[];
 }
 
@@ -28,14 +28,36 @@ async function fixture(): Promise<Fixture> {
   await mkdir(packageRoot, { recursive: true });
   await mkdir(path.dirname(npmPath), { recursive: true });
   await writeFile(npmPath, "fixture executable");
-  const calls: { executable: string; args: readonly string[] }[] = [];
+  const calls: { executable: string; args: readonly string[]; timeoutMs?: number }[] = [];
   const fetchUrls: string[] = [];
   return { root, packageRoot, projectRoot, globalRoot, npmPath, calls, fetchUrls };
 }
 
+/** npm's global bin directory for a global root: `<prefix>` on Windows, `<prefix>/bin` elsewhere. */
+function globalBinDir(globalRoot: string, platform: NodeJS.Platform): string {
+  return platform === "win32" ? path.dirname(globalRoot) : path.join(path.dirname(path.dirname(globalRoot)), "bin");
+}
+
+interface InstallOutcome {
+  readonly installedVersion?: string;
+  readonly shims?: readonly string[];
+  readonly timedOut?: boolean;
+  readonly stagingDir?: string;
+}
+
+/** What a finished `npm install --global` leaves on disk. */
+async function simulateInstall(setup: Fixture, requested: string, platform: NodeJS.Platform, outcome: InstallOutcome): Promise<void> {
+  await writeFile(path.join(setup.packageRoot, "package.json"), JSON.stringify({ name: "@iseoane/agent-depot", version: outcome.installedVersion ?? requested }));
+  const binDir = globalBinDir(setup.globalRoot, platform);
+  await mkdir(binDir, { recursive: true });
+  const defaultShims = platform === "win32" ? ["agent-depot", "agent-depot.cmd", "agent-depot.ps1"] : ["agent-depot"];
+  for (const shim of outcome.shims ?? defaultShims) await writeFile(path.join(binDir, shim), "shim");
+  if (outcome.stagingDir !== undefined) await mkdir(path.join(path.dirname(setup.packageRoot), outcome.stagingDir), { recursive: true });
+}
+
 function operations(
   setup: Fixture,
-  options: { readonly packageRoot?: string; readonly packageVersion?: string; readonly latest?: string; readonly rootExitCode?: number; readonly installExitCode?: number; readonly executable?: string; readonly platform?: NodeJS.Platform } = {},
+  options: { readonly packageRoot?: string; readonly packageVersion?: string; readonly latest?: string; readonly rootExitCode?: number; readonly installExitCode?: number; readonly executable?: string; readonly platform?: NodeJS.Platform } & InstallOutcome = {},
 ) {
   return createSelfUpdateOperations({
     packageName: "@iseoane/agent-depot",
@@ -43,17 +65,15 @@ function operations(
     packageRoot: options.packageRoot ?? setup.packageRoot,
     ...(options.platform === undefined ? {} : { platform: options.platform }),
     resolveExecutable: async () => ({ executable: options.executable ?? setup.npmPath, blocked: false }),
-    run: async (executable, args) => {
-      setup.calls.push({ executable, args });
-      return args[0] === "root"
-        ? {
-            code: options.rootExitCode ?? 0,
-            signal: null,
-            stdout: Buffer.from(setup.globalRoot),
-            stderr: "",
-            outputTooLarge: false,
-          }
-        : { code: options.installExitCode ?? 0, signal: null, stdout: Buffer.alloc(0), stderr: "", outputTooLarge: false };
+    run: async (executable, args, runOptions) => {
+      setup.calls.push({ executable, args, ...(runOptions?.timeoutMs === undefined ? {} : { timeoutMs: runOptions.timeoutMs }) });
+      if (args[0] === "root") {
+        return { code: options.rootExitCode ?? 0, signal: null, stdout: Buffer.from(setup.globalRoot), stderr: "", outputTooLarge: false };
+      }
+      const timedOut = options.timedOut === true;
+      const code = timedOut ? null : options.installExitCode ?? 0;
+      await simulateInstall(setup, options.latest ?? "0.6.0", options.platform ?? process.platform, options);
+      return { code, signal: timedOut ? "SIGTERM" : null, stdout: Buffer.alloc(0), stderr: "", outputTooLarge: false, ...(timedOut ? { timedOut } : {}) };
     },
     fetch: async (input) => {
       setup.fetchUrls.push(String(input));
@@ -122,7 +142,7 @@ test("checks npm global provenance before reading the registry and pins a confir
   assert.deepEqual(setup.calls[0]?.args, ["root", "--global", "--silent", "--logs-max=0", "--no-update-notifier"]);
 
   await selfUpdate.apply("0.6.0");
-  assert.deepEqual(setup.calls[2], {
+  assert.deepEqual({ executable: setup.calls[2]?.executable, args: setup.calls[2]?.args }, {
     executable: setup.npmPath,
     args: [
       "install", "--global", "--no-audit", "--no-fund", "--no-update-notifier", "--logs-max=0", "--ignore-scripts", "--prefer-online",
@@ -380,6 +400,74 @@ test("reports npm update failures instead of claiming success", async (t) => {
   assert.deepEqual(await selfUpdate.check(), { kind: "available", current: "0.5.1", latest: "0.6.0" });
   await assert.rejects(selfUpdate.apply("0.6.0"), /npm global update exited with code 1/u);
   assert.equal(setup.calls.at(-1)?.args[0], "install");
+});
+
+test("gives the npm install its own long timeout while keeping quick npm queries at 30 seconds", async (t) => {
+  const setup = await fixture();
+  t.after(() => rm(setup.root, { recursive: true, force: true }));
+  await operations(setup).apply("0.6.0");
+
+  const timeouts = setup.calls.map(({ args, timeoutMs }) => [args[0], timeoutMs]);
+  assert.deepEqual(timeouts, [["root", 30_000], ["root", 30_000], ["install", 600_000]]);
+});
+
+test("a timed-out install reports that the global install may be incomplete, the recovery command and leftover staging directories", async (t) => {
+  const setup = await fixture();
+  t.after(() => rm(setup.root, { recursive: true, force: true }));
+  const selfUpdate = operations(setup, { timedOut: true, stagingDir: ".agent-depot-eGXOlK6N" });
+
+  await assert.rejects(selfUpdate.apply("0.6.0"), (error: Error) => {
+    assert.match(error.message, /npm global update timed out/u);
+    assert.match(error.message, /global install may be incomplete/u);
+    assert.ok(error.message.includes("npm install -g @iseoane/agent-depot@0.6.0"));
+    assert.ok(error.message.includes(path.join(path.dirname(setup.packageRoot), ".agent-depot-eGXOlK6N")));
+    return true;
+  });
+  assert.deepEqual(await readdir(path.dirname(setup.packageRoot)), [".agent-depot-eGXOlK6N", "agent-depot"]);
+});
+
+test("a failed install also names the recovery command", async (t) => {
+  const setup = await fixture();
+  t.after(() => rm(setup.root, { recursive: true, force: true }));
+
+  await assert.rejects(operations(setup, { installExitCode: 1 }).apply("0.6.0"), (error: Error) => {
+    assert.match(error.message, /npm global update exited with code 1/u);
+    assert.ok(error.message.includes("npm install -g @iseoane/agent-depot@0.6.0"));
+    return true;
+  });
+});
+
+for (const platform of ["win32", "linux"] as const) {
+  test(`${platform}: a successful install with the requested version and all bin shims passes`, async (t) => {
+    const setup = await fixture();
+    t.after(() => rm(setup.root, { recursive: true, force: true }));
+    await operations(setup, { platform }).apply("0.6.0");
+  });
+
+  test(`${platform}: a successful install that left a missing bin shim is a failure`, async (t) => {
+    const setup = await fixture();
+    t.after(() => rm(setup.root, { recursive: true, force: true }));
+    const missing = platform === "win32" ? ["agent-depot", "agent-depot.ps1"] : [];
+
+    await assert.rejects(operations(setup, { platform, shims: missing }).apply("0.6.0"), (error: Error) => {
+      assert.match(error.message, /global install may be incomplete/u);
+      assert.match(error.message, platform === "win32" ? /agent-depot\.cmd/u : /agent-depot/u);
+      assert.ok(error.message.includes("npm install -g @iseoane/agent-depot@0.6.0"));
+      return true;
+    });
+  });
+}
+
+test("a successful install that left a different package version is a failure", async (t) => {
+  const setup = await fixture();
+  t.after(() => rm(setup.root, { recursive: true, force: true }));
+
+  await assert.rejects(operations(setup, { installedVersion: "0.5.1" }).apply("0.6.0"), (error: Error) => {
+    assert.match(error.message, /0\.5\.1/u);
+    assert.match(error.message, /0\.6\.0/u);
+    assert.match(error.message, /global install may be incomplete/u);
+    return true;
+  });
 });
 
 test("rejects unsupported self subcommands and update options", async () => {
