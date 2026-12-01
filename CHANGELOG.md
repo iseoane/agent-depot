@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.19] - 2026-12-01
+
+### Fixed
+
+- Updates no longer reports Skills with more than 256 files, such as `archify`, as "cannot be checked": the Skill tree limit is now 1024 files (#149).
+- Verification checks that rebuild or read `dist/` (test, e2e, pack) no longer race when `isswf-verify` runs them in parallel (#148, #150).
+- The TUI package journey test waits long enough for its Git-backed install under load (#151).
+
 ## [0.6.18] - 2026-12-01
 
 ### Added
