@@ -480,7 +480,14 @@ async function fixFixture(sandbox: Sandbox): Promise<FixFixture> {
   await mkdir(path.join(stateDirectory, "apps"), { recursive: true });
   await writeFile(path.join(stateDirectory, "apps", "bad.json"), "{}");
   return {
-    options: { packageRoot, platform: "linux" },
+    // `platform: "linux"` only selects the npm layout; state and cache are pinned to the sandbox because win32 keeps them under APPDATA.
+    options: {
+      packageRoot,
+      platform: "linux",
+      sourceStatePath: path.join(stateDirectory, "sources.json"),
+      packageStateDirectory: stateDirectory,
+      sourceCachePath: cacheDirectory,
+    },
     fixable: [
       { id: "install.staging-dir", path: path.join(scope, ".agent-depot-Xk2pQ9") },
       { id: "sources.stale-lock", path: path.join(stateDirectory, "sources.json.lock") },
@@ -497,8 +504,9 @@ async function fixFixture(sandbox: Sandbox): Promise<FixFixture> {
 function without(lines: readonly string[], home: string, removed: readonly string[]): string[] {
   const relatives = removed.map((entry) => path.relative(home, entry));
   return lines.filter((line) => {
-    const relative = line.split(" ")[1]!;
-    return !relatives.some((gone) => relative === gone || relative.startsWith(gone + path.sep));
+    // Paths may contain spaces (win32 keeps state under "Agent Depot"); a link or file line continues after its path with a space.
+    const entry = line.slice(line.indexOf(" ") + 1);
+    return !relatives.some((gone) => entry.startsWith(gone + " ") || entry === gone || entry.startsWith(gone + path.sep));
   });
 }
 
