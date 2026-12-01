@@ -531,6 +531,7 @@ test("doctor --fix --yes removes only the targeted paths and reports what remain
     const result = await doctor(sandbox.home, ["--fix", "--yes"], fixture.options);
     assert.deepEqual(await snapshot(sandbox.home), without(before, sandbox.home, fixture.fixable.map(({ path: target }) => target)));
     const output = result.stdout.join("\n");
+    assert.ok(output.includes("no other agent-depot process is running"));
     for (const { id, path: target } of fixture.fixable) assert.ok(output.includes(`  removed ${id} ${JSON.stringify(target)}`), id);
     const remaining = output.slice(output.indexOf("Remaining"));
     for (const id of ["install.missing-shim", "packages.invalid-state", "apps.invalid-recipe", "hosts.cli-missing"]) assert.ok(remaining.includes(id), id);
@@ -555,15 +556,17 @@ test("doctor --fix --json reports the plan, then the repairs, without internal r
   await withSandbox(async (sandbox) => {
     const fixture = await fixFixture(sandbox);
     const preview = JSON.parse((await doctor(sandbox.home, ["--fix", "--json"], fixture.options)).stdout.join("\n")) as {
-      confirmed: boolean; repairs: { id: string; path: string }[]; findings: JsonFinding[];
+      confirmed: boolean; warning: string; repairs: { id: string; path: string }[]; findings: JsonFinding[];
     };
     assert.equal(preview.confirmed, false);
+    assert.match(preview.warning, /no other agent-depot process is running/u);
     assert.deepEqual(preview.repairs.map(({ id, path: target }) => [id, target]).sort(), fixture.fixable.map(({ id, path: target }) => [id, target]).sort());
     for (const entry of preview.findings) assert.deepEqual(Object.keys(entry), ["area", "id", "severity", "message", "action"]);
     const applied = JSON.parse((await doctor(sandbox.home, ["--fix", "--yes", "--json"], fixture.options)).stdout.join("\n")) as {
-      confirmed: boolean; ok: boolean; removed: { path: string }[]; findings: JsonFinding[];
+      confirmed: boolean; ok: boolean; warning: string; removed: { path: string }[]; findings: JsonFinding[];
     };
     assert.equal(applied.confirmed, true);
+    assert.match(applied.warning, /no other agent-depot process is running/u);
     assert.equal(applied.ok, false);
     assert.deepEqual(applied.removed.map(({ path: target }) => target).sort(), fixture.fixable.map(({ path: target }) => target).sort());
     assert.deepEqual(applied.findings.map(({ id }) => id).sort(), ["apps.invalid-recipe", "hosts.cli-missing", "install.missing-shim", "packages.invalid-state"]);
@@ -641,14 +644,19 @@ test("a repair that escapes its root, lexically or through a linked parent, is r
     await mkdir(path.join(outside, "victim"), { recursive: true });
     const linked = path.join(sandbox.cacheDirectory, "linked");
     await directoryLink(outside, linked);
-    const escaping: PlannedRepair[] = [
-      { ...repair, path: path.join(sandbox.cacheDirectory, "..", "outside", "victim") },
-      { ...repair, path: path.join(linked, "victim") },
-      { ...repair, path: sandbox.cacheDirectory },
+    // Every target is an existing directory of the planned kind, so only containment can refuse it.
+    const asDirectory = (target: string): PlannedRepair => ({ ...repair, kind: "directory", path: target });
+    const escaping = [
+      asDirectory(path.join(sandbox.cacheDirectory, "..", "outside", "victim")),
+      asDirectory(path.join(linked, "victim")),
+      asDirectory(sandbox.cacheDirectory),
     ];
     const result = await applyDoctorFix({ ...plan, repairs: escaping });
     assert.equal(result.removed.length, 0);
     assert.equal(result.refused.length, 3);
+    assert.match(result.refused[0]!.reason, /not inside/u);
+    assert.match(result.refused[1]!.reason, /through a link/u);
+    assert.match(result.refused[2]!.reason, /not inside/u);
     assert.equal((await lstat(path.join(outside, "victim"))).isDirectory(), true);
     assert.equal((await lstat(sandbox.cacheDirectory)).isDirectory(), true);
   });

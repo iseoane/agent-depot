@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { assertNoSymlinkPath, pathsOverlap } from "../src/path-safety.js";
+import { assertContainedBelow, assertNoSymlinkPath, pathsOverlap } from "../src/path-safety.js";
 import { directoryLink } from "./link-helpers.js";
 
 test("pathsOverlap reports equal, nested and reverse-nested paths but not siblings", () => {
@@ -106,5 +106,41 @@ test("assertNoSymlinkPath accepts the filesystem root and surfaces non-ENOENT er
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("assertContainedBelow accepts entries below the root, including a link leaf and a linked root", async () => {
+  const base = await mkdtemp(path.join(tmpdir(), "agent-depot-contained-"));
+  try {
+    const root = path.join(base, "root");
+    await mkdir(path.join(root, "nested"), { recursive: true });
+    await writeFile(path.join(root, "nested", "file.txt"), "x");
+    await directoryLink(path.join(root, "nested"), path.join(root, "leaf-link"));
+    await assertContainedBelow(root, path.join(root, "nested", "file.txt"));
+    await assertContainedBelow(root, path.join(root, "nested"));
+    await assertContainedBelow(root, path.join(root, "leaf-link"));
+    const linkedRoot = path.join(base, "linked-root");
+    await directoryLink(root, linkedRoot);
+    await assertContainedBelow(linkedRoot, path.join(linkedRoot, "nested", "file.txt"));
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("assertContainedBelow refuses the root itself, lexical escapes, sibling prefixes and linked parents", async () => {
+  const base = await mkdtemp(path.join(tmpdir(), "agent-depot-contained-"));
+  try {
+    const root = path.join(base, "root");
+    await mkdir(root, { recursive: true });
+    await mkdir(path.join(base, "outside", "victim"), { recursive: true });
+    await mkdir(path.join(base, "root-other", "victim"), { recursive: true });
+    await directoryLink(path.join(base, "outside"), path.join(root, "linked"));
+    await assert.rejects(assertContainedBelow(root, root), /not inside/u);
+    await assert.rejects(assertContainedBelow(root, path.join(root, "..", "outside", "victim")), /not inside/u);
+    await assert.rejects(assertContainedBelow(root, path.join(base, "root-other", "victim")), /not inside/u);
+    await assert.rejects(assertContainedBelow(root, path.join(root, "linked", "victim")), /through a link/u);
+    await assert.rejects(assertContainedBelow(root, path.join(root, "missing-dir", "entry")), /not available/u);
+  } finally {
+    await rm(base, { recursive: true, force: true });
   }
 });
