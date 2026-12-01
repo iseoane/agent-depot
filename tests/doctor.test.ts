@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -305,5 +305,61 @@ test("doctor warns about a missing Host CLI only for Hosts that are in use", asy
     }] }));
     const withPackage = await findings(home);
     assert.deepEqual(withPackage.findings.map(({ id, message }) => [id, message.includes("\"pi\"")]), [["hosts.cli-missing", true]]);
+  });
+});
+
+/** Every entry below `root` with its type and contents, so any created, removed or changed path shows up. */
+async function snapshot(root: string, relative = ""): Promise<string[]> {
+  const entries: string[] = [];
+  for (const name of (await readdir(path.join(root, relative))).sort()) {
+    const entry = path.join(relative, name);
+    const stat = await lstat(path.join(root, entry));
+    if (stat.isSymbolicLink()) entries.push(`link ${entry} -> ${await readlink(path.join(root, entry))}`);
+    else if (stat.isDirectory()) entries.push(`dir ${entry}`, ...await snapshot(root, entry));
+    else entries.push(`file ${entry} ${stat.mode} ${(await readFile(path.join(root, entry))).toString("base64")}`);
+  }
+  return entries;
+}
+
+test("doctor writes nothing, on a pristine home or on one full of problems", async () => {
+  await withSandbox(async (sandbox) => {
+    const { home, stateDirectory } = sandbox;
+    await mkdir(path.join(home, "empty-bin"), { recursive: true });
+    const pristine = await snapshot(home);
+    assert.equal((await doctor(home, ["--json"])).code, 0);
+    assert.deepEqual(await snapshot(home), pristine);
+
+    const cache = await registerSource(sandbox);
+    await mkdir(cache, { recursive: true });
+    await mkdir(path.join(sandbox.cacheDirectory, "stale.1.tmp"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "sources.json.lock"), { recursive: true });
+    await writeFile(path.join(stateDirectory, "packages.json"), "{ not json");
+    await mkdir(path.join(stateDirectory, "apps"), { recursive: true });
+    await writeFile(path.join(stateDirectory, "apps", "bad.json"), "{}");
+    await mkdir(path.join(home, ".claude", "skills"), { recursive: true });
+    await symlink(path.join(home, "gone"), path.join(home, ".claude", "skills", "gone"));
+    const { packageRoot } = await npmGlobalInstall(home, false);
+    const populated = await snapshot(home);
+    const result = await doctor(home, [], { packageRoot });
+    assert.equal(result.code, 1);
+    assert.deepEqual(await snapshot(home), populated);
+  });
+});
+
+test("doctor prints findings grouped by area with their next action", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(stateDirectory, { recursive: true });
+    await writeFile(path.join(stateDirectory, "sources.json"), "{ not json");
+    await mkdir(path.join(stateDirectory, "packages.json.lock"), { recursive: true });
+    const result = await doctor(home, []);
+    assert.equal(result.code, 1);
+    assert.deepEqual(result.stderr, []);
+    const lines = result.stdout.join("\n").split("\n");
+    assert.equal(lines[0], "sources:");
+    assert.match(lines[1]!, /^ {2}error sources\.invalid-state: /u);
+    assert.match(lines[2]!, /^ {4}next: Repair or delete /u);
+    assert.equal(lines[3], "packages:");
+    assert.match(lines[4]!, /^ {2}warning packages\.stale-lock: /u);
+    assert.equal((await doctor(home, ["--bogus"])).code, 1);
   });
 });
