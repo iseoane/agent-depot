@@ -3,13 +3,13 @@
 Type: enhancement
 
 ## J001
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Establish why `agent-depot self update --yes` on Windows left the npm global install without its bin shims, with a reproducible observation.
 - Depends on: None
-- Brief: [brief-r1.md](jobs/J001/brief-r1.md)
-- Blocker: Needs a Windows session (operator deferred, 2026-12-01).
-- Next step: Operator start instruction; optional interview on doctor scope (see J003) may run in parallel.
+- Brief: [brief-r2.md](jobs/J001/brief-r2.md)
+- Blocker: None (operator 2026-12-01: run via WSL2 interop with Windows node/npm).
+- Next step: Diagnostician A001 running; consume A001.md.
 
 ### Acceptance
 - Reproduction (or documented failure to reproduce) of `self update` on Windows against a sandboxed npm prefix, with npm's exit code and stderr.
