@@ -25,8 +25,8 @@ None.
 - Objective: Make `self update` never leave a broken global install silently: verify the result after npm, and on failure report the exact manual recovery command.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
-- Blocker: None
-- Next step: Wait for J001 cause.
+- Blocker: Waits for J001 cause (operator decision 2026-12-01: no generic-only J002 before J001).
+- Next step: Run J001 in a Windows session, then finalize J002 brief.
 
 ### Acceptance
 - After a successful npm install, `self update` verifies the installed version and bin shims exist; a mismatch is reported as failure.
