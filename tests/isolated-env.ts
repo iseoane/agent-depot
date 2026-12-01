@@ -22,9 +22,10 @@
 //   `tput lines` synchronously (on Windows about 0.5 s per frame, more under load), which stalls the
 //   event loop and made frame waits time out (#90). On Linux it may instead read the developer's real
 //   terminal from /dev/tty. 80x24 is the size that lookup otherwise falls back to.
-// - TERM and COLORTERM: deleted. Chalk's supports-color caps a forced level 3 at 256 colours when
+// - TERM, COLORTERM and TERM_PROGRAM: deleted. Chalk's supports-color caps a forced level 3 at 256 colours when
 //   TERM ends in -256color, so the truecolor assertions of the TUI colour tests failed in a
-//   developer terminal (TERM=xterm-256color) while passing in CI, which has no TERM.
+//   developer terminal (TERM=xterm-256color) while passing in CI, which has no TERM. A set
+//   TERM_PROGRAM (e.g. Apple_Terminal) caps it the same way.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,6 +35,7 @@ process.env.AGENT_DEPOT_NO_BACKGROUND_REFRESH = "1";
 delete process.env.FORCE_COLOR;
 delete process.env.TERM;
 delete process.env.COLORTERM;
+delete process.env.TERM_PROGRAM;
 process.env.COLUMNS = "80";
 process.env.LINES = "24";
 delete process.env.XDG_STATE_HOME;
