@@ -3,7 +3,9 @@
   "minimumVersion": "3.30.0",
   "entry": [
     "src/cli.ts",
-    "tests/**/*.test.ts"
+    "tests/**/*.test.ts",
+    "scripts/with-dist-build.mjs",
+    "scripts/with-dist-build.test.mjs"
   ],
   "ignorePatterns": [
     "dist/**",
