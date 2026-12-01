@@ -1,11 +1,12 @@
+import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { defaultGitSourceCachePath } from "./git-source.js";
-import { defaultPackageStateDirectory } from "./package-state.js";
+import { defaultPackageStateDirectory, PackageStateError, PackageStateStore, readPackageStateFile } from "./package-state.js";
 import { AGENT_DEPOT_PACKAGE_NAME } from "./project-manifest.js";
-import { defaultSourceStatePath } from "./source-state.js";
+import { defaultSourceStatePath, readSourceStateFile, SourceStateError } from "./source-state.js";
 
 export type DoctorArea = "install" | "sources" | "packages" | "cache" | "skills" | "apps" | "hosts";
 export type DoctorSeverity = "error" | "warning";
@@ -56,7 +57,52 @@ interface DoctorCheck {
   readonly run: (context: DoctorContext) => Promise<readonly DoctorFinding[]>;
 }
 
-const CHECKS: readonly DoctorCheck[] = [];
+function finding(area: DoctorArea, id: string, severity: DoctorSeverity, message: string, action: string): DoctorFinding {
+  return { area, id, severity, message, action };
+}
+
+async function exists(candidate: string): Promise<boolean> {
+  return lstat(candidate).then(() => true, () => false);
+}
+
+/** The state-file lock is a directory; one left behind by a crashed process blocks writers until it is removed. */
+async function staleLockFindings(area: DoctorArea, statePath: string): Promise<readonly DoctorFinding[]> {
+  const lockPath = `${statePath}.lock`;
+  if (!(await exists(lockPath))) return [];
+  return [finding(area, `${area}.stale-lock`, "warning",
+    `The lock ${JSON.stringify(lockPath)} exists; another Agent Depot process may be running, or one stopped without releasing it.`,
+    `If no other agent-depot process is running, remove the directory ${JSON.stringify(lockPath)}.`)];
+}
+
+async function checkSources(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const locks = await staleLockFindings("sources", context.sourceStatePath);
+  try {
+    await readSourceStateFile(context.sourceStatePath);
+  } catch (error) {
+    if (!(error instanceof SourceStateError)) throw error;
+    return [finding("sources", "sources.invalid-state", "error", error.message,
+      `Repair or delete ${JSON.stringify(context.sourceStatePath)}, then re-add your Sources with \`agent-depot source add <url>\`.`), ...locks];
+  }
+  return locks;
+}
+
+async function checkPackages(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const statePath = new PackageStateStore(context.packageStateDirectory).path;
+  const locks = await staleLockFindings("packages", statePath);
+  try {
+    await readPackageStateFile(statePath);
+  } catch (error) {
+    if (!(error instanceof PackageStateError)) throw error;
+    return [finding("packages", "packages.invalid-state", "error", error.message,
+      `Repair or delete ${JSON.stringify(statePath)}; Packages already installed in their Hosts are not changed by removing it.`), ...locks];
+  }
+  return locks;
+}
+
+const CHECKS: readonly DoctorCheck[] = [
+  { area: "sources", run: checkSources },
+  { area: "packages", run: checkPackages },
+];
 
 function resolveContext(options: DoctorOptions): DoctorContext {
   const homeDirectory = path.resolve(options.homeDirectory ?? homedir());
