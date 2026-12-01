@@ -37,7 +37,7 @@ None.
 None.
 
 ## J003
-- Status: in_progress
+- Status: in-progress
 - Size: M
 - Objective: Add a read-only `agent-depot doctor` (CLI, core module) that reports the most common breakage with a clear next action per finding.
 - Depends on: None
