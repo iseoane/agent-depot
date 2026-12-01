@@ -107,6 +107,19 @@ test("a leftover state lock is only a warning, so the exit code stays 0", async 
   });
 });
 
+test("a state read that throws keeps the lock warning next to the check failure", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(path.join(stateDirectory, "sources.json"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "sources.json.lock"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "packages.json"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "packages.json.lock"), { recursive: true });
+    const report = await findings(home);
+    assert.deepEqual(report.findings.map(({ id }) => id), [
+      "sources.stale-lock", "sources.check-failed", "packages.stale-lock", "packages.check-failed",
+    ]);
+  });
+});
+
 const SOURCE_URL = "https://github.com/example/skills.git";
 
 async function registerSource(sandbox: Sandbox): Promise<string> {
@@ -148,6 +161,15 @@ test("doctor warns about interrupted clone leftovers in the cache directory", as
     const report = await findings(sandbox.home);
     assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [["cache.leftover", "warning"]]);
     assert.equal(report.code, 0);
+  });
+});
+
+test("doctor warns about a Source cache lock leftover", async () => {
+  await withSandbox(async (sandbox) => {
+    await mkdir(path.join(sandbox.cacheDirectory, "abc123.lock"), { recursive: true });
+    const report = await findings(sandbox.home);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [["cache.leftover", "warning"]]);
+    assert.match(report.findings[0]!.message, /abc123\.lock/u);
   });
 });
 
@@ -284,6 +306,39 @@ test("doctor warns when different agent-depot executables are on PATH, not when 
   });
 });
 
+test("doctor treats a directory named like the executable on PATH as not an executable", async () => {
+  await withSandbox(async ({ home }) => {
+    const decoy = path.join(home, "bin-a");
+    await mkdir(path.join(decoy, "agent-depot"), { recursive: true });
+    await executable(path.join(home, "bin-b", "agent-depot"));
+    process.env.PATH = [decoy, path.join(home, "bin-b")].join(path.delimiter);
+    assert.deepEqual((await findings(home)).findings, []);
+  });
+});
+
+test("doctor resolves .cmd and .exe suffixes on win32 and counts one executable per directory", async () => {
+  await withSandbox(async ({ home }) => {
+    const first = path.join(home, "bin-a");
+    const second = path.join(home, "bin-b");
+    await mkdir(first, { recursive: true });
+    await mkdir(second, { recursive: true });
+    await writeFile(path.join(first, "agent-depot.cmd"), "@echo off\n");
+    await writeFile(path.join(first, "agent-depot.exe"), "");
+    await writeFile(path.join(second, "agent-depot.exe"), "");
+    const options = {
+      platform: "win32" as const,
+      packageRoot: path.join(home, "checkout"),
+      environment: { PATH: [first, second].join(path.delimiter) },
+      sourceStatePath: path.join(home, "state", "sources.json"),
+      packageStateDirectory: path.join(home, "state"),
+      sourceCachePath: path.join(home, "cache"),
+    };
+    const report = await findings(home, options);
+    assert.deepEqual(report.findings.map(({ id }) => id), ["install.multiple-on-path"]);
+    assert.match(report.findings[0]!.message, /bin-a\/agent-depot\.cmd, .*bin-b\/agent-depot\.exe/u);
+  });
+});
+
 test("doctor warns about a missing Host CLI only for Hosts that are in use", async () => {
   await withSandbox(async ({ home, stateDirectory }) => {
     assert.deepEqual((await findings(home)).findings, []);
@@ -298,6 +353,15 @@ test("doctor warns about a missing Host CLI only for Hosts that are in use", asy
     assert.deepEqual((await findings(home)).findings, []);
 
     await mkdir(stateDirectory, { recursive: true });
+    await writeFile(path.join(stateDirectory, "packages.json"), JSON.stringify({ version: 1, packages: [{
+      selection: { host: "pi", root: "", source: { kind: "external", url: SOURCE_URL }, version: { policy: "latest" } },
+      installId: "install-1",
+      verifiedAt: "2026-01-01T00:00:00.000Z",
+    }] }));
+    await rm(path.join(stateDirectory, "packages.json"));
+    await mkdir(path.join(home, ".pi"), { recursive: true });
+    assert.deepEqual((await findings(home)).findings.map(({ id, message }) => [id, message.includes("\"pi\"")]), [["hosts.cli-missing", true]]);
+    await rm(path.join(home, ".pi"), { recursive: true });
     await writeFile(path.join(stateDirectory, "packages.json"), JSON.stringify({ version: 1, packages: [{
       selection: { host: "pi", root: "", source: { kind: "external", url: SOURCE_URL }, version: { policy: "latest" } },
       installId: "install-1",
