@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { runCli } from "../src/cli.js";
+import { runCli, type CliDependencies } from "../src/cli.js";
 import { sourceIdForUrl } from "../src/git-source.js";
 import { isolateUserState } from "./state-home.js";
 
@@ -29,16 +29,21 @@ async function withSandbox(body: (sandbox: Sandbox) => Promise<void>): Promise<v
   }
 }
 
-async function doctor(home: string, ...args: string[]): Promise<{ code: number; stdout: string[]; stderr: string[] }> {
+async function doctor(home: string, args: string[], doctorOptions?: CliDependencies["doctorOptions"]): Promise<{ code: number; stdout: string[]; stderr: string[] }> {
   const stdout: string[] = [];
   const stderr: string[] = [];
-  const code = await runCli(["doctor", ...args], { homeDirectory: home, stdout: (line) => stdout.push(line), stderr: (line) => stderr.push(line) });
+  const code = await runCli(["doctor", ...args], {
+    homeDirectory: home,
+    ...(doctorOptions === undefined ? {} : { doctorOptions }),
+    stdout: (line) => stdout.push(line),
+    stderr: (line) => stderr.push(line),
+  });
   return { code, stdout, stderr };
 }
 
 test("doctor --json on a pristine home reports ok with no findings", async () => {
   await withSandbox(async ({ home }) => {
-    const result = await doctor(home, "--json");
+    const result = await doctor(home, ["--json"]);
     assert.equal(result.code, 0);
     assert.deepEqual(JSON.parse(result.stdout.join("\n")), { ok: true, findings: [] });
   });
@@ -46,8 +51,8 @@ test("doctor --json on a pristine home reports ok with no findings", async () =>
 
 interface JsonFinding { readonly area: string; readonly id: string; readonly severity: string; readonly message: string; readonly action: string }
 
-async function findings(home: string): Promise<{ code: number; ok: boolean; findings: JsonFinding[] }> {
-  const result = await doctor(home, "--json");
+async function findings(home: string, doctorOptions?: CliDependencies["doctorOptions"]): Promise<{ code: number; ok: boolean; findings: JsonFinding[] }> {
+  const result = await doctor(home, ["--json"], doctorOptions);
   const report = JSON.parse(result.stdout.join("\n")) as { ok: boolean; findings: JsonFinding[] };
   return { code: result.code, ...report };
 }
@@ -196,5 +201,106 @@ test("doctor reports invalid and duplicate App recipes but not valid ones", asyn
     assert.match(report.findings[0]!.message, /bad\.json/u);
     assert.match(report.findings[1]!.message, /Duplicate applicable App name: example/u);
     assert.match(report.findings[0]!.action, /agent-depot app validate /u);
+  });
+});
+
+async function executable(file: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, "#!/bin/sh\n");
+  await chmod(file, 0o755);
+}
+
+/** An npm global layout: <prefix>/lib/node_modules/@iseoane/agent-depot with a bin shim beside it. */
+async function npmGlobalInstall(home: string, withShim: boolean): Promise<{ packageRoot: string; scope: string }> {
+  const prefix = path.join(home, "npm-global");
+  const scope = path.join(prefix, "lib", "node_modules", "@iseoane");
+  const packageRoot = path.join(scope, "agent-depot");
+  await mkdir(packageRoot, { recursive: true });
+  if (withShim) await executable(path.join(prefix, "bin", "agent-depot"));
+  return { packageRoot, scope };
+}
+
+test("doctor errors when the npm global install has no bin shim and warns about staging leftovers", async () => {
+  await withSandbox(async ({ home }) => {
+    const { packageRoot, scope } = await npmGlobalInstall(home, false);
+    await mkdir(path.join(scope, ".agent-depot-Xk2pQ9"), { recursive: true });
+    const report = await findings(home, { packageRoot });
+    assert.equal(report.code, 1);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["install.missing-shim", "error"],
+      ["install.staging-dir", "warning"],
+    ]);
+    assert.match(report.findings[0]!.action, /npm install --global @iseoane\/agent-depot@latest/u);
+    assert.match(report.findings[1]!.message, /\.agent-depot-Xk2pQ9/u);
+  });
+});
+
+test("doctor accepts a complete npm global install and ignores a non-global checkout", async () => {
+  await withSandbox(async ({ home }) => {
+    const { packageRoot } = await npmGlobalInstall(home, true);
+    assert.deepEqual((await findings(home, { packageRoot })).findings, []);
+    assert.deepEqual((await findings(home, { packageRoot: path.join(home, "checkout") })).findings, []);
+  });
+});
+
+test("doctor looks for the Windows cmd shim next to node_modules on win32", async () => {
+  await withSandbox(async ({ home }) => {
+    const prefix = path.join(home, "npm-win");
+    const packageRoot = path.join(prefix, "node_modules", "@iseoane", "agent-depot");
+    await mkdir(packageRoot, { recursive: true });
+    const options = {
+      platform: "win32" as const,
+      packageRoot,
+      sourceStatePath: path.join(home, "state", "sources.json"),
+      packageStateDirectory: path.join(home, "state"),
+      sourceCachePath: path.join(home, "cache"),
+    };
+    assert.deepEqual((await findings(home, options)).findings.map(({ id }) => id), ["install.missing-shim"]);
+    await writeFile(path.join(prefix, "agent-depot.cmd"), "@echo off\n");
+    assert.deepEqual((await findings(home, options)).findings, []);
+  });
+});
+
+test("doctor warns when different agent-depot executables are on PATH, not when they are the same file", async () => {
+  await withSandbox(async ({ home }) => {
+    const first = path.join(home, "bin-a");
+    const second = path.join(home, "bin-b");
+    await executable(path.join(first, "agent-depot"));
+    await mkdir(second, { recursive: true });
+    await symlink(path.join(first, "agent-depot"), path.join(second, "agent-depot"));
+    process.env.PATH = [first, second].join(path.delimiter);
+    assert.deepEqual((await findings(home)).findings, []);
+
+    await rm(path.join(second, "agent-depot"));
+    await executable(path.join(second, "agent-depot"));
+    const report = await findings(home);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [["install.multiple-on-path", "warning"]]);
+    assert.equal(report.code, 0);
+    assert.match(report.findings[0]!.message, /bin-a\/agent-depot/u);
+    assert.match(report.findings[0]!.message, /bin-b\/agent-depot/u);
+  });
+});
+
+test("doctor warns about a missing Host CLI only for Hosts that are in use", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    assert.deepEqual((await findings(home)).findings, []);
+
+    await mkdir(path.join(home, ".claude"), { recursive: true });
+    const claudeOnly = await findings(home);
+    assert.deepEqual(claudeOnly.findings.map(({ id, severity, message }) => [id, severity, message.includes("claude")]), [["hosts.cli-missing", "warning", true]]);
+    assert.equal(claudeOnly.code, 0);
+
+    await executable(path.join(home, "bin", "claude"));
+    process.env.PATH = path.join(home, "bin");
+    assert.deepEqual((await findings(home)).findings, []);
+
+    await mkdir(stateDirectory, { recursive: true });
+    await writeFile(path.join(stateDirectory, "packages.json"), JSON.stringify({ version: 1, packages: [{
+      selection: { host: "pi", root: "", source: { kind: "external", url: SOURCE_URL }, version: { policy: "latest" } },
+      installId: "install-1",
+      verifiedAt: "2026-01-01T00:00:00.000Z",
+    }] }));
+    const withPackage = await findings(home);
+    assert.deepEqual(withPackage.findings.map(({ id, message }) => [id, message.includes("\"pi\"")]), [["hosts.cli-missing", true]]);
   });
 });
