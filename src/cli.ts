@@ -153,7 +153,7 @@ const USAGE = [
   "    --project <path> picks the project directory for --scope project (default: the current directory).",
   "    Apps and Packages run after Skills; --all --scope project skips Apps and Packages.",
   "  agent-depot self update [--yes] (npm global installations only; otherwise prints manual guidance)",
-  "  agent-depot doctor [--json] (read-only diagnosis of installation, state, caches, Skill links and App recipes)",
+  "  agent-depot doctor [--json] [--fix [--yes]] (diagnosis of installation, state, caches, Skill links and App recipes; --fix previews, then removes stale locks and leftovers)",
   "  agent-depot skill remove <id|path>... [--yes]",
   "  agent-depot skill remove <id|path> --host <host>... [--yes]",
   "  agent-depot skill host add <id|path> --host <host>... [--yes] [--confirm-additional-host]",

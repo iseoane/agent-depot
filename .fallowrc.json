@@ -59,6 +59,7 @@
           "src/profile.ts",
           "src/self-update.ts",
           "src/doctor.ts",
+          "src/doctor-fix.ts",
           "src/doctor-cli.ts"
         ]
       },
