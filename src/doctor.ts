@@ -1,4 +1,4 @@
-import { lstat, readdir, stat } from "node:fs/promises";
+import { access, constants, lstat, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,12 +163,87 @@ async function checkAppRecipes(context: DoctorContext): Promise<readonly DoctorF
   ]);
 }
 
+/** Every distinct executable called `name` on the injected PATH, in PATH order. */
+async function findOnPath(name: string, context: DoctorContext): Promise<readonly string[]> {
+  const windows = context.platform === "win32";
+  const suffixes = windows ? [".cmd", ".exe", ""] : [""];
+  const found: string[] = [];
+  const seen = new Set<string>();
+  for (const directory of (context.environment.PATH ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(directory)) continue;
+    for (const suffix of suffixes) {
+      const candidate = path.join(directory, name + suffix);
+      if (await access(candidate, windows ? constants.F_OK : constants.X_OK).then(() => false, () => true)) continue;
+      const identity = await realpath(candidate).catch(() => candidate);
+      if (!seen.has(identity)) {
+        seen.add(identity);
+        found.push(candidate);
+      }
+      break;
+    }
+  }
+  return found;
+}
+
+async function checkInstall(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const findings: DoctorFinding[] = [];
+  const [scope = "", name = ""] = context.packageName.split("/");
+  const scopeDirectory = path.dirname(context.packageRoot);
+  const nodeModules = path.dirname(scopeDirectory);
+  const windows = context.platform === "win32";
+  const libDirectory = path.dirname(nodeModules);
+  const isGlobalInstall = path.basename(context.packageRoot) === name && path.basename(scopeDirectory) === scope
+    && path.basename(nodeModules) === "node_modules" && (windows || path.basename(libDirectory) === "lib");
+  if (isGlobalInstall) {
+    const reinstall = `npm install --global ${context.packageName}@latest`;
+    const shim = windows ? path.join(libDirectory, "agent-depot.cmd") : path.join(path.dirname(libDirectory), "bin", "agent-depot");
+    if (!(await exists(shim))) {
+      findings.push(finding("install", "install.missing-shim", "error",
+        `The global install has no \`agent-depot\` command: ${JSON.stringify(shim)} is missing.`,
+        `Run \`${reinstall}\` (or \`npx ${context.packageName}@latest doctor\` if this command is not available).`));
+    }
+    // npm parks the previous copy in a dot-prefixed sibling while it replaces a package, and an interrupted run leaves it.
+    for (const entry of (await readdir(scopeDirectory).catch((): string[] => [])).filter((candidate) => candidate.startsWith(`.${name}-`))) {
+      const leftover = path.join(scopeDirectory, entry);
+      findings.push(finding("install", "install.staging-dir", "warning",
+        `npm left the staging directory ${JSON.stringify(leftover)} from an interrupted install.`,
+        `Delete ${JSON.stringify(leftover)}, then run \`${reinstall}\` if the command misbehaves.`));
+    }
+  }
+  const onPath = await findOnPath("agent-depot", context);
+  if (onPath.length > 1) {
+    findings.push(finding("install", "install.multiple-on-path", "warning",
+      `Several different \`agent-depot\` executables are on PATH: ${onPath.join(", ")}. The first one wins.`,
+      "Uninstall the copies you do not use, or reorder PATH so the one you want comes first."));
+  }
+  return findings;
+}
+
+/** Hosts whose CLI Package operations delegate to, and the home directory that shows the Host is in use. */
+const HOST_CLIS = [{ host: "pi", directory: ".pi" }, { host: "claude", directory: ".claude" }] as const;
+
+async function checkHostClis(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const recorded = await readPackageStateFile(new PackageStateStore(context.packageStateDirectory).path).catch(() => undefined);
+  const findings: DoctorFinding[] = [];
+  for (const { host, directory } of HOST_CLIS) {
+    const inUse = recorded?.packages.some((record) => record.selection.host === host) === true
+      || await exists(path.join(context.homeDirectory, directory));
+    if (!inUse || (await findOnPath(host, context)).length > 0) continue;
+    findings.push(finding("hosts", "hosts.cli-missing", "warning",
+      `The Host CLI ${JSON.stringify(host)} is not on PATH, but this machine uses that Host.`,
+      `Install the ${host} CLI or add its directory to PATH; Package operations for ${host} need it.`));
+  }
+  return findings;
+}
+
 const CHECKS: readonly DoctorCheck[] = [
+  { area: "install", run: checkInstall },
   { area: "sources", run: checkSources },
   { area: "packages", run: checkPackages },
   { area: "cache", run: checkCache },
   { area: "skills", run: checkSkillLinks },
   { area: "apps", run: checkAppRecipes },
+  { area: "hosts", run: checkHostClis },
 ];
 
 function resolveContext(options: DoctorOptions): DoctorContext {
