@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { runCli, type CliDependencies } from "../src/cli.js";
+import { applyDoctorFix, planDoctorFix, type PlannedRepair } from "../src/doctor-fix.js";
 import { defaultGitSourceCachePath, sourceIdForUrl } from "../src/git-source.js";
 import { directoryLink, skipWithoutFileSymlinks } from "./link-helpers.js";
 import { isolateUserState } from "./state-home.js";
@@ -443,5 +444,220 @@ test("doctor prints findings grouped by area with their next action", async () =
     assert.equal(lines[3], "packages:");
     assert.match(lines[4]!, /^ {2}warning packages\.stale-lock: /u);
     assert.equal((await doctor(home, ["--bogus"])).code, 1);
+  });
+});
+
+interface FixFixture {
+  readonly options: CliDependencies["doctorOptions"];
+  /** Entries `doctor --fix` removes, relative to home, with the finding that names each. */
+  readonly fixable: readonly { readonly id: string; readonly path: string }[];
+}
+
+/** A home with every fixable finding, plus problems and entries that must survive a repair. */
+async function fixFixture(sandbox: Sandbox): Promise<FixFixture> {
+  const { home, stateDirectory, cacheDirectory } = sandbox;
+  const mirror = await registerSource(sandbox);
+  await mkdir(mirror, { recursive: true });
+  await mkdir(path.join(cacheDirectory, "stale.1.tmp"), { recursive: true });
+  await mkdir(path.join(cacheDirectory, "abc.lock"), { recursive: true });
+  await writeFile(path.join(cacheDirectory, "stale.1.tmp", "partial"), "x");
+  await mkdir(path.join(stateDirectory, "sources.json.lock"), { recursive: true });
+  await mkdir(path.join(stateDirectory, "packages.json.lock"), { recursive: true });
+  const claudeSkills = path.join(home, ".claude", "skills");
+  const sharedSkills = path.join(home, ".agents", "skills");
+  await mkdir(path.join(claudeSkills, "real-skill"), { recursive: true });
+  await writeFile(path.join(claudeSkills, "real-skill", "SKILL.md"), "keep");
+  await mkdir(path.join(home, "dev", "live-skill"), { recursive: true });
+  await mkdir(sharedSkills, { recursive: true });
+  await directoryLink(path.join(home, "dev", "live-skill"), path.join(sharedSkills, "live"));
+  await directoryLink(path.join(home, "dev", "gone"), path.join(claudeSkills, "gone"));
+  await mkdir(path.join(home, "elsewhere"), { recursive: true });
+  await directoryLink(path.join(home, "dev", "gone"), path.join(home, "elsewhere", "dangling"));
+  const { packageRoot, scope } = await npmGlobalInstall(home, false);
+  await mkdir(path.join(scope, ".agent-depot-Xk2pQ9"), { recursive: true });
+  // Problems doctor reports but never repairs.
+  await writeFile(path.join(stateDirectory, "packages.json"), "{ not json");
+  await mkdir(path.join(stateDirectory, "apps"), { recursive: true });
+  await writeFile(path.join(stateDirectory, "apps", "bad.json"), "{}");
+  return {
+    // `platform: "linux"` only selects the npm layout; state and cache are pinned to the sandbox because win32 keeps them under APPDATA.
+    options: {
+      packageRoot,
+      platform: "linux",
+      sourceStatePath: path.join(stateDirectory, "sources.json"),
+      packageStateDirectory: stateDirectory,
+      sourceCachePath: cacheDirectory,
+    },
+    fixable: [
+      { id: "install.staging-dir", path: path.join(scope, ".agent-depot-Xk2pQ9") },
+      { id: "sources.stale-lock", path: path.join(stateDirectory, "sources.json.lock") },
+      { id: "packages.stale-lock", path: path.join(stateDirectory, "packages.json.lock") },
+      { id: "cache.corrupt-mirror", path: mirror },
+      { id: "cache.leftover", path: path.join(cacheDirectory, "stale.1.tmp") },
+      { id: "cache.leftover", path: path.join(cacheDirectory, "abc.lock") },
+      { id: "skills.broken-link", path: path.join(claudeSkills, "gone") },
+    ],
+  };
+}
+
+/** The snapshot lines that remain once the given absolute paths are removed. */
+function without(lines: readonly string[], home: string, removed: readonly string[]): string[] {
+  const relatives = removed.map((entry) => path.relative(home, entry));
+  return lines.filter((line) => {
+    // Paths may contain spaces (win32 keeps state under "Agent Depot"); a link or file line continues after its path with a space.
+    const entry = line.slice(line.indexOf(" ") + 1);
+    return !relatives.some((gone) => entry.startsWith(gone + " ") || entry === gone || entry.startsWith(gone + path.sep));
+  });
+}
+
+test("doctor --fix previews exactly the fixable findings and changes nothing without --yes", async () => {
+  await withSandbox(async (sandbox) => {
+    const fixture = await fixFixture(sandbox);
+    const before = await snapshot(sandbox.home);
+    const result = await doctor(sandbox.home, ["--fix"], fixture.options);
+    assert.equal(result.code, 0);
+    assert.deepEqual(result.stderr, []);
+    assert.deepEqual(result.stdout.filter((line) => line.startsWith("  remove ")).sort(),
+      fixture.fixable.map(({ id, path: target }) => `  remove ${id} ${JSON.stringify(target)}`).sort());
+    assert.ok(result.stdout.some((line) => /Nothing was changed/u.test(line) && /--yes/u.test(line)));
+    assert.deepEqual(await snapshot(sandbox.home), before);
+  });
+});
+
+test("doctor --fix --yes removes only the targeted paths and reports what remains", async () => {
+  await withSandbox(async (sandbox) => {
+    const fixture = await fixFixture(sandbox);
+    const before = await snapshot(sandbox.home);
+    const result = await doctor(sandbox.home, ["--fix", "--yes"], fixture.options);
+    assert.deepEqual(await snapshot(sandbox.home), without(before, sandbox.home, fixture.fixable.map(({ path: target }) => target)));
+    const output = result.stdout.join("\n");
+    assert.ok(output.includes("no other agent-depot process is running"));
+    for (const { id, path: target } of fixture.fixable) assert.ok(output.includes(`  removed ${id} ${JSON.stringify(target)}`), id);
+    const remaining = output.slice(output.indexOf("Remaining"));
+    for (const id of ["install.missing-shim", "packages.invalid-state", "apps.invalid-recipe", "hosts.cli-missing"]) assert.ok(remaining.includes(id), id);
+    for (const id of ["stale-lock", "staging-dir", "cache.leftover", "corrupt-mirror", "broken-link"]) assert.ok(!remaining.includes(id), id);
+    assert.equal(result.code, 1);
+    const clean = await doctor(sandbox.home, ["--fix", "--yes"], fixture.options);
+    assert.ok(clean.stdout.join("\n").includes("Nothing to fix automatically"));
+  });
+});
+
+test("doctor --fix --yes on a healthy home changes nothing and exits 0", async () => {
+  await withSandbox(async ({ home }) => {
+    await mkdir(path.join(home, "empty-bin"), { recursive: true });
+    const before = await snapshot(home);
+    const result = await doctor(home, ["--fix", "--yes"]);
+    assert.equal(result.code, 0);
+    assert.deepEqual(await snapshot(home), before);
+  });
+});
+
+test("doctor --fix --json reports the plan, then the repairs, without internal repair data", async () => {
+  await withSandbox(async (sandbox) => {
+    const fixture = await fixFixture(sandbox);
+    const preview = JSON.parse((await doctor(sandbox.home, ["--fix", "--json"], fixture.options)).stdout.join("\n")) as {
+      confirmed: boolean; warning: string; repairs: { id: string; path: string }[]; findings: JsonFinding[];
+    };
+    assert.equal(preview.confirmed, false);
+    assert.match(preview.warning, /no other agent-depot process is running/u);
+    assert.deepEqual(preview.repairs.map(({ id, path: target }) => [id, target]).sort(), fixture.fixable.map(({ id, path: target }) => [id, target]).sort());
+    for (const entry of preview.findings) assert.deepEqual(Object.keys(entry), ["area", "id", "severity", "message", "action"]);
+    const applied = JSON.parse((await doctor(sandbox.home, ["--fix", "--yes", "--json"], fixture.options)).stdout.join("\n")) as {
+      confirmed: boolean; ok: boolean; warning: string; removed: { path: string }[]; findings: JsonFinding[];
+    };
+    assert.equal(applied.confirmed, true);
+    assert.match(applied.warning, /no other agent-depot process is running/u);
+    assert.equal(applied.ok, false);
+    assert.deepEqual(applied.removed.map(({ path: target }) => target).sort(), fixture.fixable.map(({ path: target }) => target).sort());
+    assert.deepEqual(applied.findings.map(({ id }) => id).sort(), ["apps.invalid-recipe", "hosts.cli-missing", "install.missing-shim", "packages.invalid-state"]);
+  });
+});
+
+test("doctor --fix removes a link at a corrupt Source mirror without touching its target", async () => {
+  await withSandbox(async (sandbox) => {
+    const mirror = await registerSource(sandbox);
+    const outside = path.join(sandbox.home, "outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(path.join(outside, "keep.txt"), "keep");
+    await mkdir(sandbox.cacheDirectory, { recursive: true });
+    await directoryLink(outside, mirror);
+    await doctor(sandbox.home, ["--fix", "--yes"]);
+    assert.equal(await lstat(mirror).then(() => true, () => false), false);
+    assert.equal(await readFile(path.join(outside, "keep.txt"), "utf8"), "keep");
+  });
+});
+
+test("doctor --fix usage: --yes needs --fix and flags are not repeated", async () => {
+  await withSandbox(async ({ home }) => {
+    for (const args of [["--yes"], ["--fix", "--fix"], ["--fix", "--yes", "--yes"], ["--fix", "--bogus"]]) {
+      const result = await doctor(home, args);
+      assert.equal(result.code, 1, args.join(" "));
+      assert.match(result.stderr.join("\n"), /Usage: agent-depot doctor/u);
+    }
+  });
+});
+
+async function planFor(sandbox: Sandbox, fixture: FixFixture, id: string, target: string): Promise<{ repair: PlannedRepair; plan: Awaited<ReturnType<typeof planDoctorFix>> }> {
+  const plan = await planDoctorFix({ homeDirectory: sandbox.home, environment: process.env, ...fixture.options });
+  const repair = plan.repairs.find((candidate) => candidate.id === id && candidate.path === target);
+  assert.ok(repair, `${id} ${target} is planned`);
+  return { repair, plan };
+}
+
+test("a repair whose target changed type since the preview is refused and leaves the new entry alone", async () => {
+  await withSandbox(async (sandbox) => {
+    const fixture = await fixFixture(sandbox);
+    const leftover = path.join(sandbox.cacheDirectory, "stale.1.tmp");
+    const { plan } = await planFor(sandbox, fixture, "cache.leftover", leftover);
+    const outside = path.join(sandbox.home, "outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(path.join(outside, "keep.txt"), "keep");
+    await rm(leftover, { recursive: true });
+    await directoryLink(outside, leftover);
+    const result = await applyDoctorFix(plan);
+    assert.deepEqual(result.refused.map(({ path: target }) => target), [leftover]);
+    assert.match(result.refused[0]!.reason, /changed/u);
+    assert.equal((await lstat(leftover)).isSymbolicLink(), true);
+    assert.equal(await readFile(path.join(outside, "keep.txt"), "utf8"), "keep");
+    assert.equal(result.removed.some(({ path: target }) => target === leftover), false);
+    assert.equal(await lstat(path.join(sandbox.cacheDirectory, "abc.lock")).then(() => true, () => false), false);
+  });
+});
+
+test("a dangling Skill link that resolves again before apply is refused", async () => {
+  await withSandbox(async (sandbox) => {
+    const fixture = await fixFixture(sandbox);
+    const link = path.join(sandbox.home, ".claude", "skills", "gone");
+    const { plan } = await planFor(sandbox, fixture, "skills.broken-link", link);
+    await mkdir(path.join(sandbox.home, "dev", "gone"), { recursive: true });
+    const result = await applyDoctorFix(plan);
+    assert.deepEqual(result.refused.map(({ path: target }) => target), [link]);
+    assert.equal((await lstat(link)).isSymbolicLink(), true);
+  });
+});
+
+test("a repair that escapes its root, lexically or through a linked parent, is refused", async () => {
+  await withSandbox(async (sandbox) => {
+    const fixture = await fixFixture(sandbox);
+    const { repair, plan } = await planFor(sandbox, fixture, "cache.leftover", path.join(sandbox.cacheDirectory, "stale.1.tmp"));
+    const outside = path.join(sandbox.home, "outside");
+    await mkdir(path.join(outside, "victim"), { recursive: true });
+    const linked = path.join(sandbox.cacheDirectory, "linked");
+    await directoryLink(outside, linked);
+    // Every target is an existing directory of the planned kind, so only containment can refuse it.
+    const asDirectory = (target: string): PlannedRepair => ({ ...repair, kind: "directory", path: target });
+    const escaping = [
+      asDirectory(path.join(sandbox.cacheDirectory, "..", "outside", "victim")),
+      asDirectory(path.join(linked, "victim")),
+      asDirectory(sandbox.cacheDirectory),
+    ];
+    const result = await applyDoctorFix({ ...plan, repairs: escaping });
+    assert.equal(result.removed.length, 0);
+    assert.equal(result.refused.length, 3);
+    assert.match(result.refused[0]!.reason, /not inside/u);
+    assert.match(result.refused[1]!.reason, /through a link/u);
+    assert.match(result.refused[2]!.reason, /not inside/u);
+    assert.equal((await lstat(path.join(outside, "victim"))).isDirectory(), true);
+    assert.equal((await lstat(sandbox.cacheDirectory)).isDirectory(), true);
   });
 });

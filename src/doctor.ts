@@ -19,6 +19,16 @@ export interface DoctorFinding {
   readonly message: string;
   /** The concrete next step the user can take. */
   readonly action: string;
+  /** Set when `doctor --fix` can repair this finding by removing one path; absent from the JSON report. */
+  readonly repair?: DoctorRepairTarget;
+}
+
+/** A path to remove and the directory it was found under, which bounds the removal. */
+export interface DoctorRepairTarget {
+  readonly root: string;
+  readonly path: string;
+  /** The path is a link whose target is gone; a link that resolves again is left alone. */
+  readonly requireDangling?: true;
 }
 
 export interface DoctorReport {
@@ -58,8 +68,8 @@ interface DoctorCheck {
   readonly run: (context: DoctorContext) => Promise<readonly DoctorFinding[]>;
 }
 
-function finding(area: DoctorArea, id: string, severity: DoctorSeverity, message: string, action: string): DoctorFinding {
-  return { area, id, severity, message, action };
+function finding(area: DoctorArea, id: string, severity: DoctorSeverity, message: string, action: string, repair?: DoctorRepairTarget): DoctorFinding {
+  return repair === undefined ? { area, id, severity, message, action } : { area, id, severity, message, action, repair };
 }
 
 function checkFailedFinding(area: DoctorArea, error: unknown): DoctorFinding {
@@ -78,7 +88,8 @@ async function staleLockFindings(area: DoctorArea, statePath: string): Promise<r
   if (!(await exists(lockPath))) return [];
   return [finding(area, `${area}.stale-lock`, "warning",
     `The lock ${JSON.stringify(lockPath)} exists; another Agent Depot process may be running, or one stopped without releasing it.`,
-    `If no other agent-depot process is running, remove the directory ${JSON.stringify(lockPath)}.`)];
+    `If no other agent-depot process is running, remove the directory ${JSON.stringify(lockPath)}.`,
+    { root: path.dirname(statePath), path: lockPath })];
 }
 
 async function checkSources(context: DoctorContext): Promise<readonly DoctorFinding[]> {
@@ -123,7 +134,8 @@ async function checkCache(context: DoctorContext): Promise<readonly DoctorFindin
     if (!stat.isDirectory() || !(await isGitMirror(cachePath))) {
       findings.push(finding("cache", "cache.corrupt-mirror", "error",
         `The cache of Source ${source.id} at ${JSON.stringify(cachePath)} is not a complete Git mirror.`,
-        `Delete ${JSON.stringify(cachePath)} and run \`agent-depot source refresh ${source.id}\` to clone it again.`));
+        `Delete ${JSON.stringify(cachePath)} and run \`agent-depot source refresh ${source.id}\` to clone it again.`,
+        { root: context.sourceCachePath, path: cachePath }));
     }
   }
   const names = await readdir(context.sourceCachePath).catch((): string[] => []);
@@ -131,7 +143,8 @@ async function checkCache(context: DoctorContext): Promise<readonly DoctorFindin
     const leftover = path.join(context.sourceCachePath, name);
     findings.push(finding("cache", "cache.leftover", "warning",
       `${JSON.stringify(leftover)} was left by a refresh that did not finish, or is still running.`,
-      `If no agent-depot process is running, delete ${JSON.stringify(leftover)}.`));
+      `If no agent-depot process is running, delete ${JSON.stringify(leftover)}.`,
+      { root: context.sourceCachePath, path: leftover }));
   }
   return findings;
 }
@@ -150,7 +163,8 @@ async function checkSkillLinks(context: DoctorContext): Promise<readonly DoctorF
       if (!isLink || (await stat(entry).catch(() => undefined)) !== undefined) continue;
       findings.push(finding("skills", "skills.broken-link", "warning",
         `The Skill link ${JSON.stringify(entry)} points to a path that no longer exists.`,
-        `Remove the link ${JSON.stringify(entry)}, or restore its target and install the Skill again.`));
+        `Remove the link ${JSON.stringify(entry)}, or restore its target and install the Skill again.`,
+        { root: directory, path: entry, requireDangling: true }));
     }
   }
   return findings;
@@ -214,7 +228,8 @@ async function checkInstall(context: DoctorContext): Promise<readonly DoctorFind
       const leftover = path.join(scopeDirectory, entry);
       findings.push(finding("install", "install.staging-dir", "warning",
         `npm left the staging directory ${JSON.stringify(leftover)} from an interrupted install.`,
-        `Delete ${JSON.stringify(leftover)}, then run \`${reinstall}\` if the command misbehaves.`));
+        `Delete ${JSON.stringify(leftover)}, then run \`${reinstall}\` if the command misbehaves.`,
+        { root: scopeDirectory, path: leftover }));
     }
   }
   const onPath = await findOnPath("agent-depot", context);
