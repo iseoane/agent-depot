@@ -87,11 +87,12 @@ npm without a shell, disables package lifecycle scripts, and never requests elev
 privileges or changes npm configuration. If npm fails during installation, the global
 package may be left partially updated; Agent Depot cannot roll back npm's changes.
 
-Diagnose common breakage with the read-only doctor:
+Diagnose common breakage with the doctor, which is read-only unless you ask it to repair:
 
 ```sh
 agent-depot doctor
 agent-depot doctor --json
+agent-depot doctor --fix
 ```
 
 It checks the npm global install (missing `agent-depot` shim, staging directories left by an
@@ -100,7 +101,23 @@ dangling Skill links in `~/.agents/skills` and `~/.claude/skills`, invalid App r
 missing Pi or Claude CLIs. Each finding is an `error` or a `warning` with a next action, grouped
 by area; `--json` prints `{ "ok", "findings": [{ "area", "id", "severity", "message", "action" }] }`.
 It exits 1 when any finding is an error and 0 otherwise. It reads local files only: no network,
-no Source refresh, no Host CLI is run, and nothing is written or repaired.
+no Source refresh and no Host CLI is run.
+
+`agent-depot doctor --fix` previews the repairs it can make and changes nothing until you rerun it
+with `--yes`. Each repair removes one path: a stale Source or Package state lock, an interrupted
+clone left in the Source cache, a corrupt Source mirror (the next `source refresh` clones it again),
+a dangling Skill link in `~/.agents/skills` or `~/.claude/skills`, or an npm staging directory.
+Removals stay inside the directory the finding was found under, never follow links and are refused
+if the path changed after the preview. Stop other `agent-depot` processes before confirming. Invalid
+state files, invalid App recipes, a missing shim, several copies on PATH and missing Host CLIs keep
+their manual next step. After repairing, it diagnoses again and lists what remains.
+
+If the global `agent-depot` command is missing, so you cannot run it, repair from outside:
+
+```sh
+npx @iseoane/agent-depot@latest doctor --fix
+npm install --global @iseoane/agent-depot@latest
+```
 
 A running Agent Depot never downgrades built-in Skills: a Skill installed by a newer
 Agent Depot is reported as not updatable (update Agent Depot first).
