@@ -91,6 +91,22 @@ desactiva los scripts del paquete y no solicita privilegios elevados ni cambia l
 configuración de npm. Si npm falla durante la instalación, el paquete global puede
 quedar actualizado solo en parte; Agent Depot no puede revertir los cambios de npm.
 
+Diagnostica averías habituales con el doctor, que es de solo lectura:
+
+```sh
+agent-depot doctor
+agent-depot doctor --json
+```
+
+Comprueba la instalación global de npm (falta del acceso `agent-depot`, directorios temporales
+que deja una instalación interrumpida, varias copias en el PATH), los archivos de estado de
+Sources y Packages, las cachés de Sources, los enlaces de Skills rotos en `~/.agents/skills` y
+`~/.claude/skills`, las recetas de Apps inválidas y la ausencia de los CLI de Pi o Claude. Cada
+hallazgo es un `error` o un `warning` con la siguiente acción, agrupado por área; `--json`
+imprime `{ "ok", "findings": [{ "area", "id", "severity", "message", "action" }] }`. Termina
+con código 1 si algún hallazgo es un error y con 0 en caso contrario. Solo lee archivos locales:
+sin red, sin refrescar Sources, sin ejecutar CLI de Hosts y sin escribir ni reparar nada.
+
 Un Agent Depot en ejecución nunca degrada los Skills integrados: un Skill instalado
 por un Agent Depot más reciente se notifica como no actualizable (actualiza primero
 Agent Depot).

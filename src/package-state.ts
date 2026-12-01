@@ -311,6 +311,28 @@ export function defaultPackageStateDirectory(
   return pathApi.dirname(defaultSourceStatePath(environment, platform, homeDirectory));
 }
 
+/** Reads and validates `packages.json` without taking the lock or creating anything; a missing file is empty state. */
+export async function readPackageStateFile(statePath: string): Promise<PersistedPackageState> {
+  let contents: string;
+  try {
+    contents = await readFile(statePath, "utf8");
+  } catch (error) {
+    if (isMissingFile(error)) {
+      return EMPTY_STATE;
+    }
+    throw error;
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(contents) as unknown;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "the JSON could not be parsed";
+    throw new PackageStateError(statePath, `malformed JSON (${reason})`);
+  }
+  return parseState(value, statePath);
+}
+
 /** The one writer for `packages.json` and the approval receipts beside it. */
 export class PackageStateStore {
   readonly path: string;
@@ -415,25 +437,8 @@ export class PackageStateStore {
     }
   }
 
-  private async loadUnlocked(): Promise<PersistedPackageState> {
-    let contents: string;
-    try {
-      contents = await readFile(this.path, "utf8");
-    } catch (error) {
-      if (isMissingFile(error)) {
-        return EMPTY_STATE;
-      }
-      throw error;
-    }
-
-    let value: unknown;
-    try {
-      value = JSON.parse(contents) as unknown;
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "the JSON could not be parsed";
-      throw new PackageStateError(this.path, `malformed JSON (${reason})`);
-    }
-    return parseState(value, this.path);
+  private loadUnlocked(): Promise<PersistedPackageState> {
+    return readPackageStateFile(this.path);
   }
 
   private async saveUnlocked(state: PersistedPackageState): Promise<void> {

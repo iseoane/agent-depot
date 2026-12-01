@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { canonicalizeGitSourceUrl, validateGitRef } from "./git-source.js";
 
@@ -11,6 +12,9 @@ export const PROJECT_MANIFEST_FILENAME = "agent-depot.json" as const;
 export const AGENT_DEPOT_PACKAGE_VERSION = readAgentDepotPackageVersion();
 /** The published package name, read from package.json so it is never hard-coded twice. */
 export const AGENT_DEPOT_PACKAGE_NAME = readAgentDepotPackageField("name");
+
+/** Root directory of the running package; this module sits two levels below it (`dist/src`). */
+export const AGENT_DEPOT_PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 export const PROJECT_HOSTS = Object.freeze(["pi", "claude", "codex", "opencode"] as const);
 export type ProjectHost = (typeof PROJECT_HOSTS)[number];

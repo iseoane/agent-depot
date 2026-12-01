@@ -1,0 +1,447 @@
+import assert from "node:assert/strict";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+import { runCli, type CliDependencies } from "../src/cli.js";
+import { defaultGitSourceCachePath, sourceIdForUrl } from "../src/git-source.js";
+import { directoryLink, skipWithoutFileSymlinks } from "./link-helpers.js";
+import { isolateUserState } from "./state-home.js";
+
+interface Sandbox {
+  readonly home: string;
+  readonly stateDirectory: string;
+  readonly cacheDirectory: string;
+}
+
+/** A pristine home with state, cache and PATH pinned inside it, restored afterwards. */
+async function withSandbox(body: (sandbox: Sandbox) => Promise<void>): Promise<void> {
+  const home = await mkdtemp(path.join(tmpdir(), "agent-depot-doctor-"));
+  const { stateDirectory, restore } = isolateUserState(home);
+  const previousPath = process.env.PATH;
+  process.env.PATH = path.join(home, "empty-bin");
+  try {
+    await body({ home, stateDirectory, cacheDirectory: defaultGitSourceCachePath(process.env, process.platform, home) });
+  } finally {
+    process.env.PATH = previousPath;
+    restore();
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+async function doctor(home: string, args: string[], doctorOptions?: CliDependencies["doctorOptions"]): Promise<{ code: number; stdout: string[]; stderr: string[] }> {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const code = await runCli(["doctor", ...args], {
+    homeDirectory: home,
+    ...(doctorOptions === undefined ? {} : { doctorOptions }),
+    stdout: (line) => stdout.push(line),
+    stderr: (line) => stderr.push(line),
+  });
+  return { code, stdout, stderr };
+}
+
+test("doctor --json on a pristine home reports ok with no findings", async () => {
+  await withSandbox(async ({ home }) => {
+    const result = await doctor(home, ["--json"]);
+    assert.equal(result.code, 0);
+    assert.deepEqual(JSON.parse(result.stdout.join("\n")), { ok: true, findings: [] });
+  });
+});
+
+interface JsonFinding { readonly area: string; readonly id: string; readonly severity: string; readonly message: string; readonly action: string }
+
+async function findings(home: string, doctorOptions?: CliDependencies["doctorOptions"]): Promise<{ code: number; ok: boolean; findings: JsonFinding[] }> {
+  const result = await doctor(home, ["--json"], doctorOptions);
+  const report = JSON.parse(result.stdout.join("\n")) as { ok: boolean; findings: JsonFinding[] };
+  return { code: result.code, ...report };
+}
+
+test("doctor reports malformed Source and Package state as errors and exits 1", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(stateDirectory, { recursive: true });
+    await writeFile(path.join(stateDirectory, "sources.json"), "{ not json");
+    await writeFile(path.join(stateDirectory, "packages.json"), JSON.stringify({ version: 2, packages: [] }));
+    const report = await findings(home);
+    assert.equal(report.code, 1);
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.findings.map(({ area, id, severity }) => [area, id, severity]), [
+      ["sources", "sources.invalid-state", "error"],
+      ["packages", "packages.invalid-state", "error"],
+    ]);
+    assert.match(report.findings[0]!.message, /malformed JSON/u);
+    assert.notEqual(report.findings[0]!.action, "");
+  });
+});
+
+test("doctor accepts valid state files without findings", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(stateDirectory, { recursive: true });
+    await writeFile(path.join(stateDirectory, "sources.json"), JSON.stringify({ version: 1, gitSources: [] }));
+    await writeFile(path.join(stateDirectory, "packages.json"), JSON.stringify({ version: 1, packages: [] }));
+    assert.deepEqual((await findings(home)).findings, []);
+  });
+});
+
+test("a check that throws becomes its own finding and the other checks still run", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(path.join(stateDirectory, "sources.json"), { recursive: true });
+    await writeFile(path.join(stateDirectory, "packages.json"), "[]");
+    const report = await findings(home);
+    assert.deepEqual(report.findings.map(({ id }) => id), ["sources.check-failed", "packages.invalid-state"]);
+    assert.equal(report.code, 1);
+  });
+});
+
+test("a check that fails outside its own handling is reported and the other findings survive", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(stateDirectory, { recursive: true });
+    await writeFile(path.join(stateDirectory, "sources.json"), "{ not json");
+    const recipesDirectory = path.join(home, "recipes-are-a-file");
+    await writeFile(recipesDirectory, "");
+    const report = await findings(home, { recipesDirectory });
+    assert.equal(report.code, 1);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["sources.invalid-state", "error"],
+      ["apps.check-failed", "error"],
+    ]);
+  });
+});
+
+test("a leftover state lock is only a warning, so the exit code stays 0", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(path.join(stateDirectory, "sources.json.lock"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "packages.json.lock"), { recursive: true });
+    const report = await findings(home);
+    assert.equal(report.code, 0);
+    assert.equal(report.ok, true);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["sources.stale-lock", "warning"],
+      ["packages.stale-lock", "warning"],
+    ]);
+  });
+});
+
+test("a state read that throws keeps the lock warning next to the check failure", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(path.join(stateDirectory, "sources.json"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "sources.json.lock"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "packages.json"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "packages.json.lock"), { recursive: true });
+    const report = await findings(home);
+    assert.deepEqual(report.findings.map(({ id }) => id), [
+      "sources.stale-lock", "sources.check-failed", "packages.stale-lock", "packages.check-failed",
+    ]);
+  });
+});
+
+const SOURCE_URL = "https://github.com/example/skills.git";
+
+async function registerSource(sandbox: Sandbox): Promise<string> {
+  const id = sourceIdForUrl(SOURCE_URL);
+  await mkdir(sandbox.stateDirectory, { recursive: true });
+  await writeFile(path.join(sandbox.stateDirectory, "sources.json"), JSON.stringify({ version: 1, gitSources: [{ id, kind: "git", url: SOURCE_URL }] }));
+  return path.join(sandbox.cacheDirectory, id.slice("git:".length));
+}
+
+test("doctor accepts a missing Source cache and a complete mirror", async () => {
+  await withSandbox(async (sandbox) => {
+    const cache = await registerSource(sandbox);
+    assert.deepEqual((await findings(sandbox.home)).findings, []);
+    await mkdir(path.join(cache, "objects"), { recursive: true });
+    await mkdir(path.join(cache, "refs"), { recursive: true });
+    await writeFile(path.join(cache, "HEAD"), "ref: refs/heads/main\n");
+    assert.deepEqual((await findings(sandbox.home)).findings, []);
+  });
+});
+
+test("doctor flags a Source cache that is not a Git mirror, or is a link", async () => {
+  await withSandbox(async (sandbox) => {
+    const cache = await registerSource(sandbox);
+    await mkdir(cache, { recursive: true });
+    const broken = await findings(sandbox.home);
+    assert.deepEqual(broken.findings.map(({ id, severity }) => [id, severity]), [["cache.corrupt-mirror", "error"]]);
+    assert.equal(broken.code, 1);
+    assert.match(broken.findings[0]!.action, /agent-depot source refresh git:/u);
+
+    await rm(cache, { recursive: true });
+    await directoryLink(sandbox.home, cache);
+    assert.deepEqual((await findings(sandbox.home)).findings.map(({ id }) => id), ["cache.corrupt-mirror"]);
+  });
+});
+
+test("doctor warns about interrupted clone leftovers in the cache directory", async () => {
+  await withSandbox(async (sandbox) => {
+    await mkdir(path.join(sandbox.cacheDirectory, "abc123.4242.some-uuid.tmp"), { recursive: true });
+    const report = await findings(sandbox.home);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [["cache.leftover", "warning"]]);
+    assert.equal(report.code, 0);
+  });
+});
+
+test("doctor warns about a Source cache lock leftover", async () => {
+  await withSandbox(async (sandbox) => {
+    await mkdir(path.join(sandbox.cacheDirectory, "abc123.lock"), { recursive: true });
+    const report = await findings(sandbox.home);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [["cache.leftover", "warning"]]);
+    assert.match(report.findings[0]!.message, /abc123\.lock/u);
+  });
+});
+
+test("doctor warns about dangling Skill links in the global Skill directories", async () => {
+  await withSandbox(async ({ home }) => {
+    const shared = path.join(home, ".agents", "skills");
+    const claude = path.join(home, ".claude", "skills");
+    await mkdir(path.join(home, "dev", "live-skill"), { recursive: true });
+    await mkdir(shared, { recursive: true });
+    await mkdir(claude, { recursive: true });
+    await directoryLink(path.join(home, "dev", "live-skill"), path.join(shared, "live"));
+    await directoryLink(path.join(home, "dev", "gone-skill"), path.join(shared, "gone"));
+    await directoryLink(path.join("..", "..", ".agents", "skills", "missing"), path.join(claude, "missing"));
+    // The .claude directory marks Claude as in use, so its CLI must resolve for the report to hold only links.
+    await executable(path.join(home, "bin", "claude"));
+    process.env.PATH = path.join(home, "bin");
+    const report = await findings(home);
+    assert.equal(report.code, 0);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["skills.broken-link", "warning"],
+      ["skills.broken-link", "warning"],
+    ]);
+    assert.ok(report.findings[0]!.message.includes(JSON.stringify(path.join(shared, "gone"))));
+    assert.ok(report.findings[1]!.message.includes(JSON.stringify(path.join(claude, "missing"))));
+    assert.match(report.findings[0]!.action, /^Remove the link /u);
+  });
+});
+
+const RECIPE = {
+  name: "example",
+  install: { argv: ["npm", "install", "-g", "example"] },
+  update: { manual: "update it" },
+  uninstall: { manual: "remove it" },
+  version: { argv: ["example", "--version"], pattern: "(\\d+\\.\\d+\\.\\d+)" },
+};
+
+test("doctor reports invalid and duplicate App recipes but not valid ones", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    const apps = path.join(stateDirectory, "apps");
+    await mkdir(apps, { recursive: true });
+    await writeFile(path.join(apps, "good.json"), JSON.stringify({ ...RECIPE, name: "good" }));
+    assert.deepEqual((await findings(home)).findings, []);
+
+    await writeFile(path.join(apps, "bad.json"), JSON.stringify({ name: "bad" }));
+    await writeFile(path.join(apps, "twin-a.json"), JSON.stringify(RECIPE));
+    await writeFile(path.join(apps, "twin-b.json"), JSON.stringify(RECIPE));
+    const report = await findings(home);
+    assert.equal(report.code, 1);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["apps.invalid-recipe", "error"],
+      ["apps.invalid-recipe", "error"],
+      ["apps.invalid-recipe", "error"],
+    ]);
+    assert.match(report.findings[0]!.message, /bad\.json/u);
+    assert.match(report.findings[1]!.message, /Duplicate applicable App name: example/u);
+    assert.match(report.findings[0]!.action, /agent-depot app validate /u);
+  });
+});
+
+async function executable(file: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, "#!/bin/sh\n");
+  await chmod(file, 0o755);
+}
+
+/** An npm global layout: <prefix>/lib/node_modules/@iseoane/agent-depot with a bin shim beside it. Tests using it pin `platform: "linux"`, because doctor looks for the cmd shim elsewhere on win32. */
+async function npmGlobalInstall(home: string, withShim: boolean): Promise<{ packageRoot: string; scope: string }> {
+  const prefix = path.join(home, "npm-global");
+  const scope = path.join(prefix, "lib", "node_modules", "@iseoane");
+  const packageRoot = path.join(scope, "agent-depot");
+  await mkdir(packageRoot, { recursive: true });
+  if (withShim) await executable(path.join(prefix, "bin", "agent-depot"));
+  return { packageRoot, scope };
+}
+
+test("doctor errors when the npm global install has no bin shim and warns about staging leftovers", async () => {
+  await withSandbox(async ({ home }) => {
+    const { packageRoot, scope } = await npmGlobalInstall(home, false);
+    await mkdir(path.join(scope, ".agent-depot-Xk2pQ9"), { recursive: true });
+    const report = await findings(home, { packageRoot, platform: "linux" });
+    assert.equal(report.code, 1);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["install.missing-shim", "error"],
+      ["install.staging-dir", "warning"],
+    ]);
+    assert.match(report.findings[0]!.action, /npm install --global @iseoane\/agent-depot@latest/u);
+    assert.match(report.findings[1]!.message, /\.agent-depot-Xk2pQ9/u);
+  });
+});
+
+test("doctor accepts a complete npm global install and ignores a non-global checkout", async () => {
+  await withSandbox(async ({ home }) => {
+    const { packageRoot } = await npmGlobalInstall(home, true);
+    assert.deepEqual((await findings(home, { packageRoot, platform: "linux" })).findings, []);
+    assert.deepEqual((await findings(home, { packageRoot: path.join(home, "checkout"), platform: "linux" })).findings, []);
+  });
+});
+
+test("doctor looks for the Windows cmd shim next to node_modules on win32", async () => {
+  await withSandbox(async ({ home }) => {
+    const prefix = path.join(home, "npm-win");
+    const packageRoot = path.join(prefix, "node_modules", "@iseoane", "agent-depot");
+    await mkdir(packageRoot, { recursive: true });
+    const options = {
+      platform: "win32" as const,
+      packageRoot,
+      sourceStatePath: path.join(home, "state", "sources.json"),
+      packageStateDirectory: path.join(home, "state"),
+      sourceCachePath: path.join(home, "cache"),
+    };
+    assert.deepEqual((await findings(home, options)).findings.map(({ id }) => id), ["install.missing-shim"]);
+    await writeFile(path.join(prefix, "agent-depot.cmd"), "@echo off\n");
+    assert.deepEqual((await findings(home, options)).findings, []);
+  });
+});
+
+test("doctor does not warn when PATH entries are the same file through a link", async (t) => {
+  if (await skipWithoutFileSymlinks(t)) return;
+  await withSandbox(async ({ home }) => {
+    const first = path.join(home, "bin-a");
+    const second = path.join(home, "bin-b");
+    await executable(path.join(first, "agent-depot"));
+    await mkdir(second, { recursive: true });
+    await symlink(path.join(first, "agent-depot"), path.join(second, "agent-depot"));
+    process.env.PATH = [first, second].join(path.delimiter);
+    assert.deepEqual((await findings(home)).findings, []);
+  });
+});
+
+test("doctor warns when different agent-depot executables are on PATH", async () => {
+  await withSandbox(async ({ home }) => {
+    const first = path.join(home, "bin-a");
+    const second = path.join(home, "bin-b");
+    await executable(path.join(first, "agent-depot"));
+    await executable(path.join(second, "agent-depot"));
+    process.env.PATH = [first, second].join(path.delimiter);
+    const report = await findings(home);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [["install.multiple-on-path", "warning"]]);
+    assert.equal(report.code, 0);
+    assert.ok(report.findings[0]!.message.includes(path.join(first, "agent-depot")));
+    assert.ok(report.findings[0]!.message.includes(path.join(second, "agent-depot")));
+  });
+});
+
+test("doctor treats a directory named like the executable on PATH as not an executable", async () => {
+  await withSandbox(async ({ home }) => {
+    const decoy = path.join(home, "bin-a");
+    await mkdir(path.join(decoy, "agent-depot"), { recursive: true });
+    await executable(path.join(home, "bin-b", "agent-depot"));
+    process.env.PATH = [decoy, path.join(home, "bin-b")].join(path.delimiter);
+    assert.deepEqual((await findings(home)).findings, []);
+  });
+});
+
+test("doctor resolves .cmd and .exe suffixes on win32 and counts one executable per directory", async () => {
+  await withSandbox(async ({ home }) => {
+    const first = path.join(home, "bin-a");
+    const second = path.join(home, "bin-b");
+    await mkdir(first, { recursive: true });
+    await mkdir(second, { recursive: true });
+    await writeFile(path.join(first, "agent-depot.cmd"), "@echo off\n");
+    await writeFile(path.join(first, "agent-depot.exe"), "");
+    await writeFile(path.join(second, "agent-depot.exe"), "");
+    const options = {
+      platform: "win32" as const,
+      packageRoot: path.join(home, "checkout"),
+      environment: { PATH: [first, second].join(path.delimiter) },
+      sourceStatePath: path.join(home, "state", "sources.json"),
+      packageStateDirectory: path.join(home, "state"),
+      sourceCachePath: path.join(home, "cache"),
+    };
+    const report = await findings(home, options);
+    assert.deepEqual(report.findings.map(({ id }) => id), ["install.multiple-on-path"]);
+    assert.ok(report.findings[0]!.message.includes(`${path.join(first, "agent-depot.cmd")}, ${path.join(second, "agent-depot.exe")}`));
+  });
+});
+
+test("doctor warns about a missing Host CLI only for Hosts that are in use", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    assert.deepEqual((await findings(home)).findings, []);
+
+    await mkdir(path.join(home, ".claude"), { recursive: true });
+    const claudeOnly = await findings(home);
+    assert.deepEqual(claudeOnly.findings.map(({ id, severity, message }) => [id, severity, message.includes("claude")]), [["hosts.cli-missing", "warning", true]]);
+    assert.equal(claudeOnly.code, 0);
+
+    await executable(path.join(home, "bin", "claude"));
+    process.env.PATH = path.join(home, "bin");
+    assert.deepEqual((await findings(home)).findings, []);
+
+    await mkdir(stateDirectory, { recursive: true });
+    await mkdir(path.join(home, ".pi"), { recursive: true });
+    assert.deepEqual((await findings(home)).findings.map(({ id, message }) => [id, message.includes("\"pi\"")]), [["hosts.cli-missing", true]]);
+    await rm(path.join(home, ".pi"), { recursive: true });
+    await writeFile(path.join(stateDirectory, "packages.json"), JSON.stringify({ version: 1, packages: [{
+      selection: { host: "pi", root: "", source: { kind: "external", url: SOURCE_URL }, version: { policy: "latest" } },
+      installId: "install-1",
+      verifiedAt: "2026-01-01T00:00:00.000Z",
+    }] }));
+    const withPackage = await findings(home);
+    assert.deepEqual(withPackage.findings.map(({ id, message }) => [id, message.includes("\"pi\"")]), [["hosts.cli-missing", true]]);
+  });
+});
+
+/** Every entry below `root` with its type and contents, so any created, removed or changed path shows up. */
+async function snapshot(root: string, relative = ""): Promise<string[]> {
+  const entries: string[] = [];
+  for (const name of (await readdir(path.join(root, relative))).sort()) {
+    const entry = path.join(relative, name);
+    const stat = await lstat(path.join(root, entry));
+    if (stat.isSymbolicLink()) entries.push(`link ${entry} -> ${await readlink(path.join(root, entry))}`);
+    else if (stat.isDirectory()) entries.push(`dir ${entry}`, ...await snapshot(root, entry));
+    else entries.push(`file ${entry} ${stat.mode} ${(await readFile(path.join(root, entry))).toString("base64")}`);
+  }
+  return entries;
+}
+
+test("doctor writes nothing, on a pristine home or on one full of problems", async () => {
+  await withSandbox(async (sandbox) => {
+    const { home, stateDirectory } = sandbox;
+    await mkdir(path.join(home, "empty-bin"), { recursive: true });
+    const pristine = await snapshot(home);
+    assert.equal((await doctor(home, ["--json"])).code, 0);
+    assert.deepEqual(await snapshot(home), pristine);
+
+    const cache = await registerSource(sandbox);
+    await mkdir(cache, { recursive: true });
+    await mkdir(path.join(sandbox.cacheDirectory, "stale.1.tmp"), { recursive: true });
+    await mkdir(path.join(stateDirectory, "sources.json.lock"), { recursive: true });
+    await writeFile(path.join(stateDirectory, "packages.json"), "{ not json");
+    await mkdir(path.join(stateDirectory, "apps"), { recursive: true });
+    await writeFile(path.join(stateDirectory, "apps", "bad.json"), "{}");
+    await mkdir(path.join(home, ".claude", "skills"), { recursive: true });
+    await directoryLink(path.join(home, "gone"), path.join(home, ".claude", "skills", "gone"));
+    const { packageRoot } = await npmGlobalInstall(home, false);
+    const populated = await snapshot(home);
+    const result = await doctor(home, [], { packageRoot, platform: "linux" });
+    assert.equal(result.code, 1);
+    assert.deepEqual(await snapshot(home), populated);
+  });
+});
+
+test("doctor prints findings grouped by area with their next action", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    await mkdir(stateDirectory, { recursive: true });
+    await writeFile(path.join(stateDirectory, "sources.json"), "{ not json");
+    await mkdir(path.join(stateDirectory, "packages.json.lock"), { recursive: true });
+    const result = await doctor(home, []);
+    assert.equal(result.code, 1);
+    assert.deepEqual(result.stderr, []);
+    const lines = result.stdout.join("\n").split("\n");
+    assert.equal(lines[0], "sources:");
+    assert.match(lines[1]!, /^ {2}error sources\.invalid-state: /u);
+    assert.match(lines[2]!, /^ {4}next: Repair or delete /u);
+    assert.equal(lines[3], "packages:");
+    assert.match(lines[4]!, /^ {2}warning packages\.stale-lock: /u);
+    assert.equal((await doctor(home, ["--bogus"])).code, 1);
+  });
+});
