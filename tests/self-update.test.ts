@@ -408,7 +408,7 @@ test("gives the npm install its own long timeout while keeping quick npm queries
   await operations(setup).apply("0.6.0");
 
   const timeouts = setup.calls.map(({ args, timeoutMs }) => [args[0], timeoutMs]);
-  assert.deepEqual(timeouts, [["root", 30_000], ["root", 30_000], ["install", 600_000]]);
+  assert.deepEqual(timeouts, [["root", 30_000], ["install", 600_000]]);
 });
 
 test("a timed-out install reports that the global install may be incomplete, the recovery command and leftover staging directories", async (t) => {
