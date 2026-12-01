@@ -11,3 +11,6 @@ coverage/
 
 # Subagent git worktrees
 .claude/worktrees/
+
+# Lock held by scripts/with-dist-build.mjs
+.dist-build.lock/
