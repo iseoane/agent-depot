@@ -93,6 +93,8 @@ import {
 import type { TuiEnvironment } from "./tui/environment.js";
 import { describeProjectTarget, resolveProjectRootOption } from "./project-target.js";
 import { CliUsageError } from "./usage-error.js";
+import { runDoctorCommand } from "./doctor-cli.js";
+import type { DoctorOptions } from "./doctor.js";
 import { createSelfUpdateOperations, type SelfUpdateOperations } from "./self-update.js";
 import { selectionWithInstallation } from "./skill-update.js";
 import { applyConfirmedUpdates, describeUpdatePreview, findPathConfirmationProblem, loadUpdates, previewUpdateCandidates } from "./update-flow.js";
@@ -120,6 +122,8 @@ export interface CliDependencies {
   readonly homeDirectory?: string;
   /** Test/embedding seam for Package operations. */
   readonly packageOperations?: PackageOperations;
+  /** Test seam for the doctor checks: locations, environment and platform. */
+  readonly doctorOptions?: DoctorOptions;
   /** Test seam for the self-update flow. */
   readonly selfUpdateOperations?: SelfUpdateOperations;
   /** Test/embedding seam for the interactive TUI; defaults to the Ink renderer. */
@@ -148,6 +152,7 @@ const USAGE = [
   "    --project <path> picks the project directory for --scope project (default: the current directory).",
   "    Apps and Packages run after Skills; --all --scope project skips Apps and Packages.",
   "  agent-depot self update [--yes] (npm global installations only; otherwise prints manual guidance)",
+  "  agent-depot doctor [--json] (read-only diagnosis of installation, state, caches, Skill links and App recipes)",
   "  agent-depot skill remove <id|path>... [--yes]",
   "  agent-depot skill remove <id|path> --host <host>... [--yes]",
   "  agent-depot skill host add <id|path> --host <host>... [--yes] [--confirm-additional-host]",
@@ -232,6 +237,10 @@ const COMMANDS = new Map<string, CommandHandler>([
     return 0;
   }],
   ["update", (values, { operations, dependencies, output, progress }) => runUpdate(values, operations, dependencies, output, progress)],
+  ["doctor", (values, { dependencies, output }) => runDoctorCommand(values, {
+    ...(dependencies.homeDirectory === undefined ? {} : { homeDirectory: dependencies.homeDirectory }),
+    ...dependencies.doctorOptions,
+  }, output)],
   ["self", async (values, { dependencies, output, progress }) => {
     if (values[0] !== "update") throw new CliUsageError("Usage: agent-depot self update [--yes]");
     return runSelfUpdate(values.slice(1), dependencies, output, progress);
