@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
 import { runCli } from "../src/cli.js";
+import { sourceIdForUrl } from "../src/git-source.js";
 import { isolateUserState } from "./state-home.js";
 
 interface Sandbox {
@@ -98,5 +99,49 @@ test("a leftover state lock is only a warning, so the exit code stays 0", async 
       ["sources.stale-lock", "warning"],
       ["packages.stale-lock", "warning"],
     ]);
+  });
+});
+
+const SOURCE_URL = "https://github.com/example/skills.git";
+
+async function registerSource(sandbox: Sandbox): Promise<string> {
+  const id = sourceIdForUrl(SOURCE_URL);
+  await mkdir(sandbox.stateDirectory, { recursive: true });
+  await writeFile(path.join(sandbox.stateDirectory, "sources.json"), JSON.stringify({ version: 1, gitSources: [{ id, kind: "git", url: SOURCE_URL }] }));
+  return path.join(sandbox.cacheDirectory, id.slice("git:".length));
+}
+
+test("doctor accepts a missing Source cache and a complete mirror", async () => {
+  await withSandbox(async (sandbox) => {
+    const cache = await registerSource(sandbox);
+    assert.deepEqual((await findings(sandbox.home)).findings, []);
+    await mkdir(path.join(cache, "objects"), { recursive: true });
+    await mkdir(path.join(cache, "refs"), { recursive: true });
+    await writeFile(path.join(cache, "HEAD"), "ref: refs/heads/main\n");
+    assert.deepEqual((await findings(sandbox.home)).findings, []);
+  });
+});
+
+test("doctor flags a Source cache that is not a Git mirror, or is a link", async () => {
+  await withSandbox(async (sandbox) => {
+    const cache = await registerSource(sandbox);
+    await mkdir(cache, { recursive: true });
+    const broken = await findings(sandbox.home);
+    assert.deepEqual(broken.findings.map(({ id, severity }) => [id, severity]), [["cache.corrupt-mirror", "error"]]);
+    assert.equal(broken.code, 1);
+    assert.match(broken.findings[0]!.action, /agent-depot source refresh git:/u);
+
+    await rm(cache, { recursive: true });
+    await symlink(sandbox.home, cache);
+    assert.deepEqual((await findings(sandbox.home)).findings.map(({ id }) => id), ["cache.corrupt-mirror"]);
+  });
+});
+
+test("doctor warns about interrupted clone leftovers in the cache directory", async () => {
+  await withSandbox(async (sandbox) => {
+    await mkdir(path.join(sandbox.cacheDirectory, "abc123.4242.some-uuid.tmp"), { recursive: true });
+    const report = await findings(sandbox.home);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [["cache.leftover", "warning"]]);
+    assert.equal(report.code, 0);
   });
 });
