@@ -91,11 +91,12 @@ desactiva los scripts del paquete y no solicita privilegios elevados ni cambia l
 configuración de npm. Si npm falla durante la instalación, el paquete global puede
 quedar actualizado solo en parte; Agent Depot no puede revertir los cambios de npm.
 
-Diagnostica averías habituales con el doctor, que es de solo lectura:
+Diagnostica averías habituales con el doctor, que es de solo lectura salvo que pidas reparar:
 
 ```sh
 agent-depot doctor
 agent-depot doctor --json
+agent-depot doctor --fix
 ```
 
 Comprueba la instalación global de npm (falta del acceso `agent-depot`, directorios temporales
@@ -105,7 +106,25 @@ Sources y Packages, las cachés de Sources, los enlaces de Skills rotos en `~/.a
 hallazgo es un `error` o un `warning` con la siguiente acción, agrupado por área; `--json`
 imprime `{ "ok", "findings": [{ "area", "id", "severity", "message", "action" }] }`. Termina
 con código 1 si algún hallazgo es un error y con 0 en caso contrario. Solo lee archivos locales:
-sin red, sin refrescar Sources, sin ejecutar CLI de Hosts y sin escribir ni reparar nada.
+sin red, sin refrescar Sources y sin ejecutar CLI de Hosts.
+
+`agent-depot doctor --fix` muestra las reparaciones que puede hacer y no cambia nada hasta que lo
+repitas con `--yes`. Cada reparación elimina una ruta: un bloqueo obsoleto del estado de Sources o
+Packages, un clon interrumpido en la caché de Sources, un espejo de Source corrupto (el siguiente
+`source refresh` lo clona de nuevo), un enlace de Skill roto en `~/.agents/skills` o
+`~/.claude/skills`, o un directorio temporal de npm. Las eliminaciones se quedan dentro del
+directorio donde se halló el hallazgo, nunca siguen enlaces y se rechazan si la ruta cambió tras la
+vista previa. Detén otros procesos `agent-depot` antes de confirmar. Los archivos de estado
+inválidos, las recetas de Apps inválidas, el acceso ausente, las varias copias en el PATH y los CLI
+de Hosts ausentes conservan su acción manual. Tras reparar, vuelve a diagnosticar y lista lo que
+queda.
+
+Si falta el comando global `agent-depot` y no puedes ejecutarlo, repara desde fuera:
+
+```sh
+npx @iseoane/agent-depot@latest doctor --fix
+npm install --global @iseoane/agent-depot@latest
+```
 
 Un Agent Depot en ejecución nunca degrada los Skills integrados: un Skill instalado
 por un Agent Depot más reciente se notifica como no actualizable (actualiza primero
