@@ -1,6 +1,6 @@
-import { lstat, realpath, rm, stat } from "node:fs/promises";
-import path from "node:path";
+import { lstat, rm, stat } from "node:fs/promises";
 
+import { assertContainedBelow, PathContainmentError } from "./path-safety.js";
 import { runDoctor, type DoctorOptions, type DoctorReport } from "./doctor.js";
 
 export type RepairEntryKind = "directory" | "file" | "link";
@@ -38,15 +38,12 @@ function entryKind(entry: { isDirectory(): boolean; isSymbolicLink(): boolean })
 
 /** Why the removal must not run, or undefined when it is contained and still what was previewed. */
 async function refusalReason(repair: PlannedRepair): Promise<string | undefined> {
-  const relative = path.relative(repair.root, repair.path);
-  if (relative === "" || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    return `it is not inside ${JSON.stringify(repair.root)}`;
+  try {
+    await assertContainedBelow(repair.root, repair.path);
+  } catch (error) {
+    if (error instanceof PathContainmentError) return error.message;
+    throw error;
   }
-  // The entry itself may be a link, which is unlinked and never followed; only its parent chain must be link-free.
-  const realRoot = await realpath(repair.root).catch(() => undefined);
-  const realParent = await realpath(path.dirname(repair.path)).catch(() => undefined);
-  if (realRoot === undefined || realParent === undefined) return "its directory is not available";
-  if (realParent !== path.join(realRoot, path.dirname(relative))) return `it reaches ${JSON.stringify(repair.root)} through a link`;
   const current = await lstat(repair.path).catch(() => undefined);
   if (current === undefined) return "it no longer exists";
   if (entryKind(current) !== repair.kind) return "it changed type since the preview";
