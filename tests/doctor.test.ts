@@ -145,3 +145,56 @@ test("doctor warns about interrupted clone leftovers in the cache directory", as
     assert.equal(report.code, 0);
   });
 });
+
+test("doctor warns about dangling Skill links in the global Skill directories", async () => {
+  await withSandbox(async ({ home }) => {
+    const shared = path.join(home, ".agents", "skills");
+    const claude = path.join(home, ".claude", "skills");
+    await mkdir(path.join(home, "dev", "live-skill"), { recursive: true });
+    await mkdir(shared, { recursive: true });
+    await mkdir(claude, { recursive: true });
+    await symlink(path.join(home, "dev", "live-skill"), path.join(shared, "live"));
+    await symlink(path.join(home, "dev", "gone-skill"), path.join(shared, "gone"));
+    await symlink(path.join("..", "..", ".agents", "skills", "missing"), path.join(claude, "missing"));
+    const report = await findings(home);
+    assert.equal(report.code, 0);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["skills.broken-link", "warning"],
+      ["skills.broken-link", "warning"],
+    ]);
+    assert.match(report.findings[0]!.message, new RegExp(path.join(shared, "gone").replaceAll(".", "\\.")));
+    assert.match(report.findings[1]!.message, /\.claude\/skills\/missing/u);
+    assert.match(report.findings[0]!.action, /^Remove the link /u);
+  });
+});
+
+const RECIPE = {
+  name: "example",
+  install: { argv: ["npm", "install", "-g", "example"] },
+  update: { manual: "update it" },
+  uninstall: { manual: "remove it" },
+  version: { argv: ["example", "--version"], pattern: "(\\d+\\.\\d+\\.\\d+)" },
+};
+
+test("doctor reports invalid and duplicate App recipes but not valid ones", async () => {
+  await withSandbox(async ({ home, stateDirectory }) => {
+    const apps = path.join(stateDirectory, "apps");
+    await mkdir(apps, { recursive: true });
+    await writeFile(path.join(apps, "good.json"), JSON.stringify({ ...RECIPE, name: "good" }));
+    assert.deepEqual((await findings(home)).findings, []);
+
+    await writeFile(path.join(apps, "bad.json"), JSON.stringify({ name: "bad" }));
+    await writeFile(path.join(apps, "twin-a.json"), JSON.stringify(RECIPE));
+    await writeFile(path.join(apps, "twin-b.json"), JSON.stringify(RECIPE));
+    const report = await findings(home);
+    assert.equal(report.code, 1);
+    assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
+      ["apps.invalid-recipe", "error"],
+      ["apps.invalid-recipe", "error"],
+      ["apps.invalid-recipe", "error"],
+    ]);
+    assert.match(report.findings[0]!.message, /bad\.json/u);
+    assert.match(report.findings[1]!.message, /Duplicate applicable App name: example/u);
+    assert.match(report.findings[0]!.action, /agent-depot app validate /u);
+  });
+});
