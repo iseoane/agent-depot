@@ -55,13 +55,13 @@ None.
 - Known limits: Windows install layout simulated only; npm staging-dir pattern not observed on a real interrupted install; S-V3-1, S-V3-2 (V003).
 
 ## J004
-- Status: pending
+- Status: in-progress
 - Size: M
 - Objective: Add `agent-depot doctor --fix` that repairs the safe subset of J003 findings through preview then confirm (`--yes`), plus documented external recovery when the CLI cannot start.
 - Depends on: J003
-- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
+- Brief: [brief-r2.md](jobs/J004/brief-r2.md)
 - Blocker: None
-- Next step: Dispatch after J003 merge.
+- Next step: Worker implementing on feat/i0037-doctor-fix.
 
 ### Acceptance
 - Each fixable finding has a previewed repair using path-safety/atomic-file; unfixable ones keep their manual instruction.
