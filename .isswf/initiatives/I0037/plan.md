@@ -37,13 +37,13 @@ None.
 None.
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Add a read-only `agent-depot doctor` (CLI, core module) that reports the most common breakage with a clear next action per finding.
 - Depends on: None
 - Brief: [brief-r5.md](jobs/J003/brief-r5.md)
 - Blocker: None
-- Next step: Worker implementing on feat/i0037-doctor (operator: all checks in v1, 2026-12-01).
+- Next step: None; merged via PR #142.
 
 ### Acceptance
 - Checks (final list per interview): global install integrity (staging dirs, missing shims, multiple installs on PATH), Source/Package state validity, Source cache integrity, broken Skill links in Hosts, invalid App recipes, missing Host CLIs.
@@ -51,7 +51,8 @@ None.
 - Core logic in a new core module registered in a `.fallowrc.json` zone; CLI only renders.
 
 ### Evidence
-None.
+- PR #142; reviews V001 (inconclusive), V002 (fail, N1), V003 (pass); attempts A001-A004; CI run 46624813894 green incl. windows.
+- Known limits: Windows install layout simulated only; npm staging-dir pattern not observed on a real interrupted install; S-V3-1, S-V3-2 (V003).
 
 ## J004
 - Status: pending
@@ -60,7 +61,7 @@ None.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None
-- Next step: Wait for J003.
+- Next step: Dispatch after J003 merge.
 
 ### Acceptance
 - Each fixable finding has a previewed repair using path-safety/atomic-file; unfixable ones keep their manual instruction.
