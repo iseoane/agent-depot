@@ -1,8 +1,9 @@
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createAppOperations } from "./app-flow.js";
 import { cachePathForSource, defaultGitSourceCachePath } from "./git-source.js";
 import { defaultPackageStateDirectory, PackageStateError, PackageStateStore, readPackageStateFile } from "./package-state.js";
 import { AGENT_DEPOT_PACKAGE_NAME } from "./project-manifest.js";
@@ -129,10 +130,45 @@ async function checkCache(context: DoctorContext): Promise<readonly DoctorFindin
   return findings;
 }
 
+/** The user-global Skill directories Hosts read: the shared `.agents` root and Claude's own. */
+const GLOBAL_SKILL_DIRECTORIES = [[".agents", "skills"], [".claude", "skills"]] as const;
+
+async function checkSkillLinks(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const findings: DoctorFinding[] = [];
+  for (const segments of GLOBAL_SKILL_DIRECTORIES) {
+    const directory = path.join(context.homeDirectory, ...segments);
+    const names = await readdir(directory).catch((): string[] => []);
+    for (const name of names.sort()) {
+      const entry = path.join(directory, name);
+      const isLink = (await lstat(entry).catch(() => undefined))?.isSymbolicLink() === true;
+      if (!isLink || (await stat(entry).catch(() => undefined)) !== undefined) continue;
+      findings.push(finding("skills", "skills.broken-link", "warning",
+        `The Skill link ${JSON.stringify(entry)} points to a path that no longer exists.`,
+        `Remove the link ${JSON.stringify(entry)}, or restore its target and install the Skill again.`));
+    }
+  }
+  return findings;
+}
+
+async function checkAppRecipes(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const apps = createAppOperations({
+    homeDirectory: context.homeDirectory,
+    platform: context.platform,
+    recipesDirectory: context.recipesDirectory,
+  });
+  return (await apps.load()).flatMap((entry) => entry.error === undefined ? [] : [
+    finding("apps", "apps.invalid-recipe", "error",
+      `The App recipe ${JSON.stringify(entry.file)} is invalid: ${entry.error}`,
+      `Fix the recipe and check it with \`agent-depot app validate ${entry.file}\`, or delete the file.`),
+  ]);
+}
+
 const CHECKS: readonly DoctorCheck[] = [
   { area: "sources", run: checkSources },
   { area: "packages", run: checkPackages },
   { area: "cache", run: checkCache },
+  { area: "skills", run: checkSkillLinks },
+  { area: "apps", run: checkAppRecipes },
 ];
 
 function resolveContext(options: DoctorOptions): DoctorContext {
