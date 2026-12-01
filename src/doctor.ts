@@ -1,9 +1,9 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { defaultGitSourceCachePath } from "./git-source.js";
+import { cachePathForSource, defaultGitSourceCachePath } from "./git-source.js";
 import { defaultPackageStateDirectory, PackageStateError, PackageStateStore, readPackageStateFile } from "./package-state.js";
 import { AGENT_DEPOT_PACKAGE_NAME } from "./project-manifest.js";
 import { defaultSourceStatePath, readSourceStateFile, SourceStateError } from "./source-state.js";
@@ -99,9 +99,40 @@ async function checkPackages(context: DoctorContext): Promise<readonly DoctorFin
   return locks;
 }
 
+/** A complete bare mirror, as `git clone --mirror` leaves it. */
+async function isGitMirror(cachePath: string): Promise<boolean> {
+  const entries = await readdir(cachePath).catch((): string[] => []);
+  return ["HEAD", "objects", "refs"].every((name) => entries.includes(name));
+}
+
+async function checkCache(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const findings: DoctorFinding[] = [];
+  // An unreadable Source state is the sources check's finding; there is nothing to match caches against.
+  const state = await readSourceStateFile(context.sourceStatePath).catch(() => undefined);
+  for (const source of state?.gitSources ?? []) {
+    const cachePath = cachePathForSource(context.sourceCachePath, source);
+    const stat = await lstat(cachePath).catch(() => undefined);
+    if (stat === undefined) continue;
+    if (!stat.isDirectory() || !(await isGitMirror(cachePath))) {
+      findings.push(finding("cache", "cache.corrupt-mirror", "error",
+        `The cache of Source ${source.id} at ${JSON.stringify(cachePath)} is not a complete Git mirror.`,
+        `Delete ${JSON.stringify(cachePath)} and run \`agent-depot source refresh ${source.id}\` to clone it again.`));
+    }
+  }
+  const names = await readdir(context.sourceCachePath).catch((): string[] => []);
+  for (const name of names.filter((candidate) => candidate.endsWith(".tmp") || candidate.endsWith(".lock"))) {
+    const leftover = path.join(context.sourceCachePath, name);
+    findings.push(finding("cache", "cache.leftover", "warning",
+      `${JSON.stringify(leftover)} was left by a refresh that did not finish, or is still running.`,
+      `If no agent-depot process is running, delete ${JSON.stringify(leftover)}.`));
+  }
+  return findings;
+}
+
 const CHECKS: readonly DoctorCheck[] = [
   { area: "sources", run: checkSources },
   { area: "packages", run: checkPackages },
+  { area: "cache", run: checkCache },
 ];
 
 function resolveContext(options: DoctorOptions): DoctorContext {
