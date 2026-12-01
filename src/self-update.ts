@@ -1,4 +1,4 @@
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { compareAppVersions } from "./app-version.js";
@@ -9,6 +9,8 @@ const REGISTRY_URL = "https://registry.npmjs.org";
 const MAX_REGISTRY_RESPONSE_BYTES = 8 * 1024;
 const MAX_NPM_STDERR_BYTES = 16 * 1024;
 const COMMAND_TIMEOUT_MS = 30_000;
+// A global install takes over 30 s on slow disks; killing npm mid-reify leaves a half-applied install.
+const INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 export type SelfUpdateStatus =
   | { readonly kind: "unsupported"; readonly reason: string }
@@ -95,13 +97,23 @@ function isNpmCli(target: string | undefined): target is string {
   return target !== undefined && path.basename(target) === "npm-cli.js" && path.basename(path.dirname(target)) === "bin" && path.basename(path.dirname(path.dirname(target))) === "npm";
 }
 
+interface NpmGlobalInstallation {
+  readonly npm: string;
+  readonly globalRoot: string;
+  readonly installedPackagePath: string;
+}
+
+function installRecovery(packageName: string, version: string): string {
+  return `the global install may be incomplete; recover with: npm install -g ${packageName}@${version}`;
+}
+
 export function createSelfUpdateOperations(options: SelfUpdateOptions): SelfUpdateOperations {
   const resolveExecutable = options.resolveExecutable ?? createPortableExecutableResolver();
   const platform = options.platform ?? process.platform;
   const run = options.run ?? runProcess;
   const fetcher = options.fetch ?? globalThis.fetch;
 
-  async function npmGlobalExecutable(): Promise<string | undefined> {
+  async function npmGlobalInstallation(): Promise<NpmGlobalInstallation | undefined> {
     const npm = await resolveExecutable("npm");
     if (npm.blocked || npm.executable === undefined) return undefined;
     // On Windows npm resolves to an `npm.cmd` shim; verify the npm-cli.js that ships next to it instead.
@@ -132,14 +144,49 @@ export function createSelfUpdateOperations(options: SelfUpdateOptions): SelfUpda
     if (installedPackage === undefined || !installedPackage.isDirectory()) return undefined;
     const actualRoot = await realpath(options.packageRoot).catch(() => undefined);
     const reportedRoot = await realpath(installedPackagePath).catch(() => undefined);
-    return actualRoot !== undefined && actualRoot === reportedRoot ? npm.executable : undefined;
+    return actualRoot !== undefined && actualRoot === reportedRoot ? { npm: npm.executable, globalRoot, installedPackagePath } : undefined;
   }
+
+  /** npm's global bin directory is `<prefix>` on Windows and `<prefix>/bin` elsewhere; the global root sits one or two levels below the prefix. */
+  function globalBinDirectory(globalRoot: string): string {
+    return platform === "win32" ? path.dirname(globalRoot) : path.join(path.dirname(path.dirname(globalRoot)), "bin");
+  }
+
+  /** Names what a finished install failed to leave behind, or undefined when the installed package and its bin shims match `version`. */
+  async function installProblem(installation: NpmGlobalInstallation, version: string): Promise<string | undefined> {
+    const problems: string[] = [];
+    const manifest = await readFile(path.join(installation.installedPackagePath, "package.json"), "utf8").catch(() => undefined);
+    let installedVersion: unknown;
+    try {
+      installedVersion = manifest === undefined ? undefined : (JSON.parse(manifest) as { version?: unknown }).version;
+    } catch {
+      installedVersion = undefined;
+    }
+    if (installedVersion !== version) problems.push(`installed version is ${typeof installedVersion === "string" ? installedVersion : "unreadable"}, expected ${version}`);
+    const binDirectory = globalBinDirectory(installation.globalRoot);
+    const shims = platform === "win32" ? ["agent-depot", "agent-depot.cmd", "agent-depot.ps1"] : ["agent-depot"];
+    const missing: string[] = [];
+    for (const shim of shims) {
+      if (await lstat(path.join(binDirectory, shim)).then(() => false, () => true)) missing.push(shim);
+    }
+    if (missing.length > 0) problems.push(`missing bin shims in ${binDirectory}: ${missing.join(", ")}`);
+    return problems.length === 0 ? undefined : problems.join("; ");
+  }
+
+  /** Leftover npm staging directories (`.agent-depot-*`) next to the installed package. */
+  async function stagingDirectories(installedPackagePath: string): Promise<string[]> {
+    const parent = path.dirname(installedPackagePath);
+    const prefix = `.${path.basename(installedPackagePath)}-`;
+    const entries = await readdir(parent).catch(() => [] as string[]);
+    return entries.filter((entry) => entry.startsWith(prefix)).map((entry) => path.join(parent, entry));
+  }
+
 
   return {
     async check(): Promise<SelfUpdateStatus> {
       compareVersions(options.packageVersion, options.packageVersion);
-      const npm = await npmGlobalExecutable();
-      if (npm === undefined) {
+      const installation = await npmGlobalInstallation();
+      if (installation === undefined) {
         return { kind: "unsupported", reason: "this CLI is not verified in npm's global package directory" };
       }
       const latest = await latestVersion(fetcher, options.packageName);
@@ -156,16 +203,24 @@ export function createSelfUpdateOperations(options: SelfUpdateOptions): SelfUpda
         throw new Error(`Refusing invalid Agent Depot version ${JSON.stringify(version)}`);
       }
       if (comparison <= 0) throw new Error(`Refusing to downgrade Agent Depot from ${options.packageVersion} to ${version}`);
-      const npm = await npmGlobalExecutable();
-      if (npm === undefined) throw new Error("this CLI is not verified in npm's global package directory");
-      const result = await run(npm, [
+      const installation = await npmGlobalInstallation();
+      if (installation === undefined) throw new Error("this CLI is not verified in npm's global package directory");
+      const result = await run(installation.npm, [
         "install", "--global", "--no-audit", "--no-fund", "--no-update-notifier", "--logs-max=0", "--ignore-scripts", "--prefer-online",
         "--registry=https://registry.npmjs.org/", `${options.packageName}@${version}`,
-      ], { maxStderrBytes: MAX_NPM_STDERR_BYTES, timeoutMs: COMMAND_TIMEOUT_MS });
+      ], { maxStderrBytes: MAX_NPM_STDERR_BYTES, timeoutMs: INSTALL_TIMEOUT_MS });
+      let failure: string | undefined;
       if (result.code !== 0 || result.signal !== null || result.timedOut || result.outputTooLarge) {
         const detail = result.timedOut ? "timed out" : result.outputTooLarge ? "produced too much output" : result.signal ? `stopped by ${result.signal}` : `exited with code ${result.code ?? "unknown"}`;
-        throw new Error(`npm global update ${detail}${result.stderr ? `: ${result.stderr.trim()}` : ""}`);
+        failure = `npm global update ${detail}${result.stderr ? `: ${result.stderr.trim()}` : ""}`;
+      } else {
+        const problem = await installProblem(installation, version);
+        if (problem !== undefined) failure = `npm global update finished but ${problem}`;
       }
+      if (failure === undefined) return;
+      const leftovers = await stagingDirectories(installation.installedPackagePath);
+      const staging = leftovers.length > 0 ? `\nLeftover npm staging directories (remove them after recovering): ${leftovers.join(", ")}` : "";
+      throw new Error(`${failure}\n${installRecovery(options.packageName, version)}${staging}`);
     },
   };
 }
