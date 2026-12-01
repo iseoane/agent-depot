@@ -23,15 +23,15 @@
     },
     {
       "id": "test",
-      "argv": ["node", "-e", "const {spawnSync:s}=require('node:child_process');const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});let r=s(process.execPath,['node_modules/typescript/bin/tsc'],{stdio:'inherit'});if(r.status)process.exit(r.status??1);r=s(process.execPath,['--test','--import','./dist/tests/isolated-env.js','dist/tests/*.test.js'],{stdio:'inherit'});process.exit(r.status??1)"],
+      "argv": ["node", "scripts/with-dist-build.mjs", "node", "--test", "--import", "./dist/tests/isolated-env.js", "dist/tests/*.test.js"],
       "platforms": ["linux", "win32", "darwin"],
       "cost": "job",
-      "covers": ["src/", "tests/", "resources/", "skills/", "tsconfig.json", "package.json", "pnpm-lock.yaml"],
+      "covers": ["src/", "tests/", "resources/", "skills/", "tsconfig.json", "package.json", "pnpm-lock.yaml", "scripts/with-dist-build.mjs"],
       "timeoutSeconds": 1800
     },
     {
       "id": "script-tests",
-      "argv": ["node", "--test", "scripts/release-artifact.test.mjs", "scripts/release-notes.test.mjs", "scripts/test-single.test.mjs"],
+      "argv": ["node", "--test", "scripts/release-artifact.test.mjs", "scripts/release-notes.test.mjs", "scripts/test-single.test.mjs", "scripts/with-dist-build.test.mjs"],
       "platforms": ["linux", "win32", "darwin"],
       "cost": "job",
       "covers": ["scripts/"],
@@ -47,18 +47,18 @@
     },
     {
       "id": "e2e",
-      "argv": ["node", "--import", "./dist/tests/isolated-env.js", "--test", "--test-timeout=120000", "dist/tests/e2e/*.e2e.test.js"],
+      "argv": ["node", "scripts/with-dist-build.mjs", "node", "--import", "./dist/tests/isolated-env.js", "--test", "--test-timeout=120000", "dist/tests/e2e/*.e2e.test.js"],
       "platforms": ["linux"],
       "cost": "ci",
-      "covers": ["tests/e2e/", "src/tui/"],
+      "covers": ["tests/e2e/", "src/tui/", "scripts/with-dist-build.mjs"],
       "timeoutSeconds": 1800
     },
     {
       "id": "pack",
-      "argv": ["node", "scripts/pack-smoke.mjs"],
+      "argv": ["node", "scripts/with-dist-build.mjs", "node", "scripts/pack-smoke.mjs"],
       "platforms": ["linux", "win32", "darwin"],
       "cost": "ci",
-      "covers": ["package.json", "scripts/pack-smoke.mjs", ".github/workflows/"],
+      "covers": ["package.json", "scripts/pack-smoke.mjs", ".github/workflows/", "scripts/with-dist-build.mjs"],
       "timeoutSeconds": 900
     }
   ]
