@@ -22,6 +22,8 @@ import { readPreview } from "./preview-footer.js";
 const PORTABLE_URL = "https://example.test/packages/pstack.git";
 const PI_IDENTITY = "git:example.test/packages/pstack";
 const ENTER = "\r";
+/** The install clones the fixture with real Git; under a loaded CPU (full suite on Windows) that exceeds the default frame wait. */
+const INSTALL_TIMEOUT_MS = 30_000;
 
 /** Never reads the real cwd manifest. */
 class EmptyManifestStore extends ProjectManifestStore {
@@ -41,7 +43,7 @@ interface Call {
 
 /** The real pstack fixture committed to Git, reached through a URL Git rewrites to the local path. */
 const root = await mkdtemp(path.join(tmpdir(), "agent-depot-tui-journey-"));
-after(() => rm(root, { recursive: true, force: true }));
+after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 const repository = path.join(root, "pstack");
 await cp(path.resolve("tests", "fixtures", "packages", "pstack"), repository, { recursive: true });
@@ -190,7 +192,7 @@ test("a Claude install disappears from Catalog and shows a verified available up
   await waitForFrame(j.view.lastFrame, /\[y\] Install pstack/u);
   await pageToEnd(j.view.lastFrame, j.view.stdin);
   j.view.stdin.write("y");
-  await waitForFrame(j.view.lastFrame, /pstack: installed/u);
+  await waitForFrame(j.view.lastFrame, /pstack: installed/u, INSTALL_TIMEOUT_MS);
 
   assert.deepEqual(j.calls.map((call) => [path.basename(call.command), ...call.args]), [
     ["claude", "plugin", "marketplace", "add", PORTABLE_URL],
@@ -250,7 +252,7 @@ test("n adds a Git Source, refresh discovers its Package, and i installs it thro
   await readPreview(j.view, /install pstack\? y\/n/u);
   assert.equal(j.calls.length, 0, "the approval gate runs no host command");
   j.view.stdin.write("y");
-  await waitForFrame(j.view.lastFrame, /pstack: installed/);
+  await waitForFrame(j.view.lastFrame, /pstack: installed/, INSTALL_TIMEOUT_MS);
 
   assert.deepEqual(j.calls.map((call) => [path.basename(call.command), ...call.args]), [
     ["pi", "install", PI_IDENTITY],
