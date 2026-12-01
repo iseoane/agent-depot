@@ -3,6 +3,8 @@ import { applyDoctorFix, planDoctorFix, type DoctorFixResult, type DoctorRepairP
 import { CliUsageError } from "./usage-error.js";
 
 const USAGE = "Usage: agent-depot doctor [--json] [--fix [--yes]]";
+// Doctor re-checks each path between planning and removal but cannot see another agent-depot process.
+const CONCURRENCY_WARNING = "Doctor cannot detect another agent-depot process; make sure no other agent-depot process is running while it repairs.";
 const FLAGS = new Set(["--json", "--fix", "--yes"]);
 
 /** Renders the doctor report; exit code 1 when any finding is an error. */
@@ -45,6 +47,7 @@ async function runFix(options: DoctorOptions, confirmed: boolean, json: boolean,
     output(JSON.stringify({
       confirmed,
       ok: report.ok,
+      warning: CONCURRENCY_WARNING,
       repairs: plan.repairs.map(({ id, path }) => ({ id, path })),
       removed: (result?.removed ?? []).map(({ id, path }) => ({ id, path })),
       refused: result?.refused ?? plan.refused,
@@ -67,7 +70,7 @@ function renderFixText(plan: DoctorRepairPlan, result: DoctorFixResult | undefin
     output("Repairs doctor can make (each removes only the path shown):");
     for (const { id, path } of plan.repairs) output(`  remove ${id} ${JSON.stringify(path)}`);
     for (const { id, path, reason } of plan.refused) output(`  skipped ${id} ${JSON.stringify(path)}: ${reason}`);
-    output("Make sure no other agent-depot process is running before you confirm.");
+    output(CONCURRENCY_WARNING);
     output("Repair not confirmed; rerun with --yes. Nothing was changed.");
     const manual = plan.report.findings.filter((finding) => finding.repair === undefined);
     if (manual.length > 0) {
@@ -76,6 +79,7 @@ function renderFixText(plan: DoctorRepairPlan, result: DoctorFixResult | undefin
     }
     return;
   }
+  output(CONCURRENCY_WARNING);
   for (const { id, path } of result.removed) output(`  removed ${id} ${JSON.stringify(path)}`);
   for (const { id, path, reason } of result.refused) output(`  skipped ${id} ${JSON.stringify(path)}: ${reason}`);
   renderRemaining(report, output);

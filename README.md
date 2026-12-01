@@ -107,8 +107,10 @@ no Source refresh and no Host CLI is run.
 with `--yes`. Each repair removes one path: a stale Source or Package state lock, an interrupted
 clone left in the Source cache, a corrupt Source mirror (the next `source refresh` clones it again),
 a dangling Skill link in `~/.agents/skills` or `~/.claude/skills`, or an npm staging directory.
-Removals stay inside the directory the finding was found under, never follow links and are refused
-if the path changed after the preview. Stop other `agent-depot` processes before confirming. Invalid
+Each removal is re-checked just before it runs: it must still be inside the directory the finding
+was found under, reached through no link, and of the same type as in the preview, or it is refused;
+links are unlinked, never followed. These checks happen within one run: `doctor` does not detect a
+concurrent `agent-depot` process, so stop other `agent-depot` processes before confirming. Invalid
 state files, invalid App recipes, a missing shim, several copies on PATH and missing Host CLIs keep
 their manual next step. After repairing, it diagnoses again and lists what remains.
 

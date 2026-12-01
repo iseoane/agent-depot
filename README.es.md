@@ -112,9 +112,12 @@ sin red, sin refrescar Sources y sin ejecutar CLI de Hosts.
 repitas con `--yes`. Cada reparación elimina una ruta: un bloqueo obsoleto del estado de Sources o
 Packages, un clon interrumpido en la caché de Sources, un espejo de Source corrupto (el siguiente
 `source refresh` lo clona de nuevo), un enlace de Skill roto en `~/.agents/skills` o
-`~/.claude/skills`, o un directorio temporal de npm. Las eliminaciones se quedan dentro del
-directorio donde se halló el hallazgo, nunca siguen enlaces y se rechazan si la ruta cambió tras la
-vista previa. Detén otros procesos `agent-depot` antes de confirmar. Los archivos de estado
+`~/.claude/skills`, o un directorio temporal de npm. Cada eliminación se
+vuelve a comprobar justo antes de ejecutarse: debe seguir dentro del directorio donde se halló el
+hallazgo, sin enlaces en el camino y del mismo tipo que en la vista previa, o se rechaza; los
+enlaces se desvinculan, nunca se siguen. Estas comprobaciones ocurren dentro de una misma ejecución:
+`doctor` no detecta un proceso `agent-depot` concurrente, así que detén otros procesos
+`agent-depot` antes de confirmar. Los archivos de estado
 inválidos, las recetas de Apps inválidas, el acceso ausente, las varias copias en el PATH y los CLI
 de Hosts ausentes conservan su acción manual. Tras reparar, vuelve a diagnosticar y lista lo que
 queda.
