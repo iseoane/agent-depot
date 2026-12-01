@@ -161,6 +161,9 @@ test("doctor warns about dangling Skill links in the global Skill directories", 
     await symlink(path.join(home, "dev", "live-skill"), path.join(shared, "live"));
     await symlink(path.join(home, "dev", "gone-skill"), path.join(shared, "gone"));
     await symlink(path.join("..", "..", ".agents", "skills", "missing"), path.join(claude, "missing"));
+    // The .claude directory marks Claude as in use, so its CLI must resolve for the report to hold only links.
+    await executable(path.join(home, "bin", "claude"));
+    process.env.PATH = path.join(home, "bin");
     const report = await findings(home);
     assert.equal(report.code, 0);
     assert.deepEqual(report.findings.map(({ id, severity }) => [id, severity]), [
