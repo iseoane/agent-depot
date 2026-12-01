@@ -20,7 +20,7 @@ Type: enhancement
 None.
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Make `self update` never leave a broken global install silently: verify the result after npm, and on failure report the exact manual recovery command.
 - Depends on: J001
@@ -34,7 +34,8 @@ None.
 - Windows-specific mitigation chosen from J001 evidence (e.g. not replacing files held by the running process); regression tests with injected runner/fs.
 
 ### Evidence
-None.
+- PR #144 (merged by operator decision 2026-12-01, medium risk); attempt A001; review V001 (inconclusive -> coordinator accepted after running checks); CI 46651602547 green incl. windows.
+- Known limits: no real Windows `self update` observed; 4 TUI colour tests fail locally on Linux at base and candidate (pass in CI); S1/S2/N1/N2 not material.
 
 ## J003
 - Status: completed
