@@ -41,7 +41,7 @@ None.
 - Size: M
 - Objective: Add a read-only `agent-depot doctor` (CLI, core module) that reports the most common breakage with a clear next action per finding.
 - Depends on: None
-- Brief: [brief-r4.md](jobs/J003/brief-r4.md)
+- Brief: [brief-r5.md](jobs/J003/brief-r5.md)
 - Blocker: None
 - Next step: Worker implementing on feat/i0037-doctor (operator: all checks in v1, 2026-12-01).
 
