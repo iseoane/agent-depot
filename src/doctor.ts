@@ -1,12 +1,12 @@
 import { access, constants, lstat, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { createAppOperations } from "./app-flow.js";
 import { cachePathForSource, defaultGitSourceCachePath } from "./git-source.js";
 import { defaultPackageStateDirectory, PackageStateError, PackageStateStore, readPackageStateFile } from "./package-state.js";
-import { AGENT_DEPOT_PACKAGE_NAME } from "./project-manifest.js";
+import { PACKAGE_HOSTS } from "./package-model.js";
+import { AGENT_DEPOT_PACKAGE_NAME, AGENT_DEPOT_PACKAGE_ROOT, HOST_PROJECT_DIRECTORIES } from "./project-manifest.js";
 import { defaultSourceStatePath, readSourceStateFile, SourceStateError } from "./source-state.js";
 
 export type DoctorArea = "install" | "sources" | "packages" | "cache" | "skills" | "apps" | "hosts";
@@ -62,6 +62,12 @@ function finding(area: DoctorArea, id: string, severity: DoctorSeverity, message
   return { area, id, severity, message, action };
 }
 
+function checkFailedFinding(area: DoctorArea, error: unknown): DoctorFinding {
+  return finding(area, `${area}.check-failed`, "error",
+    `The ${area} check could not complete: ${error instanceof Error ? error.message : String(error)}`,
+    "Fix the cause named above and run `agent-depot doctor` again.");
+}
+
 async function exists(candidate: string): Promise<boolean> {
   return lstat(candidate).then(() => true, () => false);
 }
@@ -80,7 +86,7 @@ async function checkSources(context: DoctorContext): Promise<readonly DoctorFind
   try {
     await readSourceStateFile(context.sourceStatePath);
   } catch (error) {
-    if (!(error instanceof SourceStateError)) throw error;
+    if (!(error instanceof SourceStateError)) return [...locks, checkFailedFinding("sources", error)];
     return [finding("sources", "sources.invalid-state", "error", error.message,
       `Repair or delete ${JSON.stringify(context.sourceStatePath)}, then re-add your Sources with \`agent-depot source add <url>\`.`), ...locks];
   }
@@ -93,7 +99,7 @@ async function checkPackages(context: DoctorContext): Promise<readonly DoctorFin
   try {
     await readPackageStateFile(statePath);
   } catch (error) {
-    if (!(error instanceof PackageStateError)) throw error;
+    if (!(error instanceof PackageStateError)) return [...locks, checkFailedFinding("packages", error)];
     return [finding("packages", "packages.invalid-state", "error", error.message,
       `Repair or delete ${JSON.stringify(statePath)}; Packages already installed in their Hosts are not changed by removing it.`), ...locks];
   }
@@ -131,7 +137,7 @@ async function checkCache(context: DoctorContext): Promise<readonly DoctorFindin
 }
 
 /** The user-global Skill directories Hosts read: the shared `.agents` root and Claude's own. */
-const GLOBAL_SKILL_DIRECTORIES = [[".agents", "skills"], [".claude", "skills"]] as const;
+const GLOBAL_SKILL_DIRECTORIES = [[".agents", "skills"], [HOST_PROJECT_DIRECTORIES.claude, "skills"]] as const;
 
 async function checkSkillLinks(context: DoctorContext): Promise<readonly DoctorFinding[]> {
   const findings: DoctorFinding[] = [];
@@ -173,7 +179,8 @@ async function findOnPath(name: string, context: DoctorContext): Promise<readonl
     if (!path.isAbsolute(directory)) continue;
     for (const suffix of suffixes) {
       const candidate = path.join(directory, name + suffix);
-      if (await access(candidate, windows ? constants.F_OK : constants.X_OK).then(() => false, () => true)) continue;
+      if (!(await stat(candidate).then((entry) => entry.isFile(), () => false))) continue;
+      if (!windows && await access(candidate, constants.X_OK).then(() => false, () => true)) continue;
       const identity = await realpath(candidate).catch(() => candidate);
       if (!seen.has(identity)) {
         seen.add(identity);
@@ -219,13 +226,11 @@ async function checkInstall(context: DoctorContext): Promise<readonly DoctorFind
   return findings;
 }
 
-/** Hosts whose CLI Package operations delegate to, and the home directory that shows the Host is in use. */
-const HOST_CLIS = [{ host: "pi", directory: ".pi" }, { host: "claude", directory: ".claude" }] as const;
-
 async function checkHostClis(context: DoctorContext): Promise<readonly DoctorFinding[]> {
   const recorded = await readPackageStateFile(new PackageStateStore(context.packageStateDirectory).path).catch(() => undefined);
   const findings: DoctorFinding[] = [];
-  for (const { host, directory } of HOST_CLIS) {
+  for (const host of PACKAGE_HOSTS) {
+    const directory = HOST_PROJECT_DIRECTORIES[host];
     const inUse = recorded?.packages.some((record) => record.selection.host === host) === true
       || await exists(path.join(context.homeDirectory, directory));
     if (!inUse || (await findOnPath(host, context)).length > 0) continue;
@@ -255,8 +260,8 @@ function resolveContext(options: DoctorOptions): DoctorContext {
     homeDirectory,
     environment,
     platform,
-    packageName: options.packageName ?? AGENT_DEPOT_PACKAGE_NAME ?? "@iseoane/agent-depot",
-    packageRoot: options.packageRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."),
+    packageName: options.packageName ?? AGENT_DEPOT_PACKAGE_NAME ?? "",
+    packageRoot: options.packageRoot ?? AGENT_DEPOT_PACKAGE_ROOT,
     sourceStatePath,
     packageStateDirectory: options.packageStateDirectory ?? defaultPackageStateDirectory(environment, platform, homeDirectory),
     sourceCachePath: options.sourceCachePath ?? defaultGitSourceCachePath(environment, platform, homeDirectory),
@@ -274,13 +279,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<DoctorRepo
     try {
       return await check.run(context);
     } catch (error) {
-      return [{
-        area: check.area,
-        id: `${check.area}.check-failed`,
-        severity: "error",
-        message: `The ${check.area} check could not complete: ${error instanceof Error ? error.message : String(error)}`,
-        action: "Fix the cause named above and run `agent-depot doctor` again.",
-      }];
+      return [checkFailedFinding(check.area, error)];
     }
   }));
   const findings = results.flat();
