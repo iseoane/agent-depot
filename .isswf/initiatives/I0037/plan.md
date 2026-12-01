@@ -3,13 +3,13 @@
 Type: enhancement
 
 ## J001
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Establish why `agent-depot self update --yes` on Windows left the npm global install without its bin shims, with a reproducible observation.
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
-- Blocker: None (operator 2026-12-01: run via WSL2 interop with Windows node/npm).
-- Next step: Diagnostician A001 running; consume A001.md.
+- Blocker: None
+- Next step: None; verify end-to-end self update on Windows after the next release with J002.
 
 ### Acceptance
 - Reproduction (or documented failure to reproduce) of `self update` on Windows against a sandboxed npm prefix, with npm's exit code and stderr.
@@ -17,7 +17,8 @@ Type: enhancement
 - Recommendation for J002 with evidence; no product code change.
 
 ### Evidence
-None.
+- A001 (WSL interop): 30 s timeout kills npm mid-reify; control with 300 s timeout succeeds (no EBUSY). A002 (native Windows, 2026-12-01): reproduced, npm install -g takes 46-48 s, timeout at 34 s, staging dir leaked (shims survived this time); direct npm control exit 0.
+- Known limits: J002 fix not yet exercised end-to-end on Windows (needs a published release).
 
 ## J002
 - Status: completed
