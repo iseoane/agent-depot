@@ -59,7 +59,7 @@ None.
 - Size: M
 - Objective: Add `agent-depot doctor --fix` that repairs the safe subset of J003 findings through preview then confirm (`--yes`), plus documented external recovery when the CLI cannot start.
 - Depends on: J003
-- Brief: [brief-r2.md](jobs/J004/brief-r2.md)
+- Brief: [brief-r3.md](jobs/J004/brief-r3.md)
 - Blocker: None
 - Next step: Worker implementing on feat/i0037-doctor-fix.
 
