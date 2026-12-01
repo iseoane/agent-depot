@@ -87,6 +87,21 @@ npm without a shell, disables package lifecycle scripts, and never requests elev
 privileges or changes npm configuration. If npm fails during installation, the global
 package may be left partially updated; Agent Depot cannot roll back npm's changes.
 
+Diagnose common breakage with the read-only doctor:
+
+```sh
+agent-depot doctor
+agent-depot doctor --json
+```
+
+It checks the npm global install (missing `agent-depot` shim, staging directories left by an
+interrupted install, several copies on PATH), Source and Package state files, Source caches,
+dangling Skill links in `~/.agents/skills` and `~/.claude/skills`, invalid App recipes, and
+missing Pi or Claude CLIs. Each finding is an `error` or a `warning` with a next action, grouped
+by area; `--json` prints `{ "ok", "findings": [{ "area", "id", "severity", "message", "action" }] }`.
+It exits 1 when any finding is an error and 0 otherwise. It reads local files only: no network,
+no Source refresh, no Host CLI is run, and nothing is written or repaired.
+
 A running Agent Depot never downgrades built-in Skills: a Skill installed by a newer
 Agent Depot is reported as not updatable (update Agent Depot first).
 

@@ -166,6 +166,29 @@ export function defaultSourceStatePath(
   );
 }
 
+/** Reads and validates the state file without taking the lock or creating anything; a missing file is empty state. */
+export async function readSourceStateFile(statePath: string): Promise<PersistedSourceState> {
+  let contents: string;
+  try {
+    contents = await readFile(statePath, "utf8");
+  } catch (error) {
+    if (isMissingFile(error)) {
+      return EMPTY_STATE;
+    }
+    throw error;
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(contents) as unknown;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "the JSON could not be parsed";
+    throw new SourceStateError(statePath, `malformed JSON (${reason})`);
+  }
+
+  return parseState(value, statePath);
+}
+
 export class SourceStateStore {
   readonly path: string;
 
@@ -220,26 +243,8 @@ export class SourceStateStore {
     }
   }
 
-  private async loadUnlocked(): Promise<PersistedSourceState> {
-    let contents: string;
-    try {
-      contents = await readFile(this.path, "utf8");
-    } catch (error) {
-      if (isMissingFile(error)) {
-        return EMPTY_STATE;
-      }
-      throw error;
-    }
-
-    let value: unknown;
-    try {
-      value = JSON.parse(contents) as unknown;
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : "the JSON could not be parsed";
-      throw new SourceStateError(this.path, `malformed JSON (${reason})`);
-    }
-
-    return parseState(value, this.path);
+  private loadUnlocked(): Promise<PersistedSourceState> {
+    return readSourceStateFile(this.path);
   }
 
   private async saveUnlocked(state: PersistedSourceState): Promise<void> {
