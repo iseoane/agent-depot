@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.18] - 2026-12-01
+
+### Added
+
+- `agent-depot doctor [--json]` reports common breakage (interrupted global install, stale state locks, Source cache leftovers, broken Skill links, invalid App recipes, missing Host CLIs) with a next action per finding, without writing anything (#142).
+- `agent-depot doctor --fix` repairs the safe subset of findings after a preview (`--yes` to confirm); the READMEs describe recovery when the CLI cannot start (#143).
+
+### Fixed
+
+- `self update` no longer breaks the global install on Windows: `npm install --global` gets its own 10-minute bound instead of being killed after 30 s mid-install, the installed version and bin shims are verified afterwards, and a failure names the recovery command (#144).
+
 ## [0.6.17] - 2026-11-30
 
 ### Changed
