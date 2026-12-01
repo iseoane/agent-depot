@@ -20,11 +20,11 @@ Type: enhancement
 None.
 
 ## J002
-- Status: pending
+- Status: in-progress
 - Size: M
 - Objective: Make `self update` never leave a broken global install silently: verify the result after npm, and on failure report the exact manual recovery command.
 - Depends on: J001
-- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: Waits for J001 cause (operator decision 2026-12-01: no generic-only J002 before J001).
 - Next step: Run J001 in a Windows session, then finalize J002 brief.
 
