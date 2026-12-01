@@ -569,6 +569,26 @@ test("uses portable cache locations separate from the Source state location", ()
   );
 });
 
+test("accepts selected Skill trees with several hundred files", async () => {
+  assert.equal(SKILL_TREE_LIMITS.maxFiles, 1024);
+  await withCache(async (cachePath) => {
+    const source = {
+      id: sourceIdForUrl("https://github.com/example/skills.git"),
+      kind: "git" as const,
+      url: "https://github.com/example/skills.git",
+    };
+    await mkdir(path.join(cachePath, source.id.slice(4)), { recursive: true });
+    const objectId = "a".repeat(40);
+    const entry = (relativePath: string) => `100644 blob ${objectId}	${relativePath} `;
+    const tree = [entry("selected/SKILL.md"), ...Array.from({ length: 299 }, (_, index) => entry(`selected/file-${index}.md`))].join("");
+    const snapshot = await new GitSourceSnapshotAccess({
+      cachePath,
+      runner: new FakeSelectedSnapshotRunner(tree, new Map([[objectId, "x"]])),
+    }).readSkillTree(source, "selected");
+    assert.equal(snapshot.length, 300);
+  });
+});
+
 test("rejects malformed, unsafe, excessive, and incomplete selected Skill trees", async () => {
   await withCache(async (cachePath) => {
     const source = {
