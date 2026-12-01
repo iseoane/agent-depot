@@ -1,1 +1,5 @@
 docs/pi-agents-panel-pstack-adapter.patch -whitespace
+# Files hashed in .isswf/verification.json `derivedFrom`: keep LF in every checkout so the
+# recorded sha256 matches on Windows (core.autocrlf) and Linux alike.
+package.json text eol=lf
+.github/workflows/ci.yml text eol=lf
