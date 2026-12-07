@@ -1,6 +1,7 @@
 # I0042: Retirar del repositorio público toda huella de la cuenta de GitHub de empresa
 
 Type: maintenance
+Integration: per-job-pr
 
 Objetivo (operador, 2026-12-07): que el repositorio público `iseoane/agent-depot` no contenga ninguna referencia a la cuenta de GitHub de empresa del operador (ni a su correo), sin modificar ni borrar esa cuenta. Solución elegida por el operador: crear un repositorio nuevo con el historial reescrito y retirar el antiguo, e impedir que esa cuenta vuelva a escribir commits, abrir PRs o fusionar (sí puede abrir issues).
 
