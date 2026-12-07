@@ -76,13 +76,13 @@ None.
 - Rewritten repo at /home/iseoane/Work/agent-depot-rewrite; from here records are committed there.
 
 ## J004
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Retirar el repo antiguo como privado y publicar el nuevo `iseoane/agent-depot` con el historial reescrito, releases, ajustes y protecciones de GitHub.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None
-- Next step: Coordinator retires the old repo and publishes the rewritten one.
+- Next step: None.
 
 ### Acceptance
 - Repo antiguo renombrado a `agent-depot-legacy`, privado y sin la cuenta de empresa como colaboradora.
@@ -92,16 +92,19 @@ None.
 - CI en verde en el repo nuevo.
 
 ### Evidence
-None.
+- 2026-12-07: company account removed as collaborator; old repo renamed to iseoane/agent-depot-legacy and made private (only collaborator: iseoane).
+- New public iseoane/agent-depot: Actions disabled during the push; main and 24 tags pushed by explicit refs from the rewritten clone; 24 releases recreated with names and notes (latest v0.6.19, no assets in the originals); Actions re-enabled.
+- Old repo had no description, topics, secrets, variables, environments, rulesets or branch protection; new repo keeps defaults, merge commits only.
+- Ruleset `main`: PR required (merge method merge), required checks `identities` and `check`, no deletion or force push; bypass only for the repository admin (records-only direct pushes). Collaborators: iseoane only. Interaction limits to collaborators are temporary in GitHub, so the pull-request-authors workflow closes PRs from unlisted authors instead.
 
 ## J005
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Verificar el resultado en GitHub y npm, reconciliar los clones del operador y cerrar retirando el legacy.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None
-- Next step: Esperar J004.
+- Next step: Verify GitHub contributors and npm trusted publisher; operator reconciles the other machine.
 
 ### Acceptance
 - API de contribuidores (con anónimos) del repo nuevo muestra solo la cuenta personal; búsqueda de commits por la cuenta de empresa vacía.
