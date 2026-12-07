@@ -42,5 +42,5 @@ jobs:
             echo "The author check failed without a verdict (exit $status); not closing the pull request" >&2
             exit "$status"
           fi
-          gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "This repository only accepts pull requests from the accounts listed in \`.github/allowed-identities.json\`. Closing automatically."
           gh pr close "$PR_NUMBER" --repo "$REPOSITORY"
+          gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "This repository only accepts pull requests from the accounts listed in \`.github/allowed-identities.json\`. Closed automatically." || true
