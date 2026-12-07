@@ -58,13 +58,13 @@ None.
 - PR #155 merged; CI check/identities/windows/pack green on 7ef18fc; review V001-V003, code Spec pass, records closed by mechanical check (V003 override)
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Reescribir el historial en una copia aparte sustituyendo los correos e identidad de empresa por la identidad personal, sin cambiar ningún árbol de ficheros.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None
-- Next step: Coordinator rewrites a fresh clone of main and tags with git filter-repo (installed; operator 2026-12-07).
+- Next step: None.
 
 ### Acceptance
 - Cero apariciones de la cuenta o el correo de empresa en autor, committer, tagger y mensajes de `main` y los 24 tags.
@@ -72,16 +72,17 @@ None.
 - Mismo número de commits alcanzables desde `main` y los tags.
 
 ### Evidence
-None.
+- 2026-12-07: fresh clone of main b244436 and 24 tags rewritten with git filter-repo --mailmap (mailmap kept outside the repo). main and all 24 tags keep identical ^{tree}; 943 commits before and after; 0 occurrences of the company account or email in author, committer, tagger, messages or file contents; remaining emails: personal, GitHub noreply of iseoane, noreply@github.com.
+- Rewritten repo at /home/iseoane/Work/agent-depot-rewrite; from here records are committed there.
 
 ## J004
-- Status: pending
+- Status: in-progress
 - Size: M
 - Objective: Retirar el repo antiguo como privado y publicar el nuevo `iseoane/agent-depot` con el historial reescrito, releases, ajustes y protecciones de GitHub.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None
-- Next step: Esperar J003; cada paso irreversible pide aprobación al operador.
+- Next step: Coordinator retires the old repo and publishes the rewritten one.
 
 ### Acceptance
 - Repo antiguo renombrado a `agent-depot-legacy`, privado y sin la cuenta de empresa como colaboradora.
