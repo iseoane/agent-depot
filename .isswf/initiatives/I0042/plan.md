@@ -58,13 +58,13 @@ None.
 - PR #155 merged; CI check/identities/windows/pack green on 7ef18fc; review V001-V003, code Spec pass, records closed by mechanical check (V003 override)
 
 ## J003
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Reescribir el historial en una copia aparte sustituyendo los correos e identidad de empresa por la identidad personal, sin cambiar ningún árbol de ficheros.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None
-- Next step: Esperar J002; pedir aprobación para instalar git-filter-repo.
+- Next step: Coordinator rewrites a fresh clone of main and tags with git filter-repo (installed; operator 2026-12-07).
 
 ### Acceptance
 - Cero apariciones de la cuenta o el correo de empresa en autor, committer, tagger y mensajes de `main` y los 24 tags.
