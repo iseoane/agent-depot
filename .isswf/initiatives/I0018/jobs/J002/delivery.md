@@ -3,7 +3,7 @@
 ## Exact publication
 - Repository: iseoane/agent-depot (public), origin https://github.com/iseoane/agent-depot.git.
 - Branch perf/source-snapshot-loading; pushed normally, no force.
-- PR76 https://github.com/iseoane/agent-depot/pull/76, OPEN/non-draft.
+- PR #76 (repo anterior), OPEN/non-draft.
 - Headc7cedc6754053f21094f8e00192f969f627d6959; basemain2ec4b38058c87a03510c2d69424588535cc64399.
 - Remote main still equals original accepted baseline; no changed base/rebase.
 - Readback verifies exact body equals .isswf/initiatives/I0018/performance-pr.md, plus repository/base/head/state. Public description includes mandatory medium-risk assessment, actual tests and adverse full-suite evidence, measuredcdc6ad4 vs finalc7cedc6 provenance and limitations. No raw user data, Host paths or private logs uploaded.

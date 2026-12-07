@@ -51,7 +51,7 @@ The resolver now only accepts PATHEXT candidates. Batch files run through `cmd.e
 
 - Technical closure: closed on Linux evidence; real-Windows behavior unverified.
 - Operator product acceptance: pending.
-- Publication state: PR https://github.com/iseoane/agent-depot/pull/42, OPEN, head d1c1bef, base main.
+- Publication state: PR #42 (repo anterior), OPEN, head d1c1bef, base main.
 - Human decision: verify on Windows (install `isswf-pi-resources` from the TUI) and decide whether to merge PR #42.
 - Integration boundary: awaiting-human; no merge or auto-merge.
 

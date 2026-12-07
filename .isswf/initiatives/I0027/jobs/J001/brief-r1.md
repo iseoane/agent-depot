@@ -2,7 +2,7 @@
 
 ## Identity and authorization
 
-- Source: https://github.com/iseoane/agent-depot/issues/93
+- Source: issue #93 (repo anterior)
 - Observed source fingerprint: dc7123af1e8aecfe4a1ae907866d618b9363a1de209bc5de2bb80b9944464634
 - Trusted prepare-only reference: Operator 2026-11-07 in Claude Code session: «hazle ya el triage» (issue #93)
 - Project: /home/iseoane/Work/agent-depot

@@ -24,7 +24,7 @@ This coordinator-owned plan records reported progress, not execution permission 
 
 ### Evidence
 
-- PR https://github.com/iseoane/agent-depot/pull/42 head d1c1bef6ba9ccec549d0c65741f715a670d3958e
+- PR #42 (repo anterior) head d1c1bef6ba9ccec549d0c65741f715a670d3958e
 - CI run 40753279943: check pass (after rerun of an unrelated flaky test), pack pass
 - Reviews V001 (approve) and V002 (approve after correction round 1)
 - jobs/J001/delivery.md
