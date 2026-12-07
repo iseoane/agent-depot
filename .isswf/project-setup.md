@@ -1,6 +1,6 @@
 # isSWF project setup
 
-Host: Claude Code 2.1.319 (Windows 11), host-native delegation; plugin isswf 1.11.2 (observed 2026-11-30). No legacy runtime, pin or factory store.
+Host: Claude Code (Linux), host-native delegation; plugin isswf 1.12.0 (observed 2026-12-07; previously 1.11.2 on Windows 11). No legacy runtime, pin or factory store.
 
 ## Tracking
 
@@ -90,3 +90,17 @@ Before dispatching a writer, the planner (or the coordinator when there is no pl
 - AGENTS.md check rule from `isswf-verify --table`: to be compared with the existing Commands section after the manifest is committed.
 - Manual `workflow_dispatch` close-suite workflow: not yet written.
 - `audit:all` is not in the manifest (uses `npx`, refused by the runner); still covered by CI.
+
+## Pi researcher and worker (2026-12-07, isswf 1.12.0)
+
+The operator authorized the researcher and the worker to run on Pi (1.8.0, Linux)
+through `tools/isswf-pi-launch.mjs` (the operator-authorized Pi launch route of the
+Claude Code host guide), selection in `.isswf/dispatch-selection.json` under `pi`:
+
+| Role | Model | Effort |
+| --- | --- | --- |
+| isswf-worker | nan/deepseek-v4-flash | medium |
+| isswf-researcher | nan/deepseek-v4-flash | high |
+
+Planner and reviewer stay native Claude. The Pi worker is outside Claude's permission
+system (unattended `bash`, `edit`, `write`; only the isSWF record/command guards apply).

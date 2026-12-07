@@ -9,7 +9,7 @@ Type: enhancement
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None
-- Next step: None; verify end-to-end self update on Windows after the next release with J002.
+- Next step: None.
 
 ### Acceptance
 - Reproduction (or documented failure to reproduce) of `self update` on Windows against a sandboxed npm prefix, with npm's exit code and stderr.
@@ -18,7 +18,7 @@ Type: enhancement
 
 ### Evidence
 - A001 (WSL interop): 30 s timeout kills npm mid-reify; control with 300 s timeout succeeds (no EBUSY). A002 (native Windows, 2026-12-01): reproduced, npm install -g takes 46-48 s, timeout at 34 s, staging dir leaked (shims survived this time); direct npm control exit 0.
-- Known limits: J002 fix not yet exercised end-to-end on Windows (needs a published release).
+- End-to-end: operator confirmed 2026-12-06 that `self update` works on Windows with the published release.
 
 ## J002
 - Status: completed
@@ -26,8 +26,8 @@ Type: enhancement
 - Objective: Make `self update` never leave a broken global install silently: verify the result after npm, and on failure report the exact manual recovery command.
 - Depends on: J001
 - Brief: [brief-r2.md](jobs/J002/brief-r2.md)
-- Blocker: Waits for J001 cause (operator decision 2026-12-01: no generic-only J002 before J001).
-- Next step: Run J001 in a Windows session, then finalize J002 brief.
+- Blocker: None
+- Next step: None; verified end-to-end on Windows by the operator (2026-12-06).
 
 ### Acceptance
 - After a successful npm install, `self update` verifies the installed version and bin shims exist; a mismatch is reported as failure.
