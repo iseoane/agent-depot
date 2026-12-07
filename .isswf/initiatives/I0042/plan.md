@@ -17,13 +17,13 @@ Hallazgos de partida (2026-12-07, base e627c0a): 37 commits con autor de la cuen
 Riesgo residual aceptado: copias fuera de GitHub (GH Archive, Software Heritage, registro de provenance de npm) no se pueden reescribir; Software Heritage admite solicitudes de retirada. Los merges firmados por GitHub pierden el distintivo Verified.
 
 ## J001
-- Status: pending
+- Status: completed
 - Size: S
 - Objective: Preparar la migración sin riesgo: copia de seguridad completa, trabajo pendiente integrado y enlaces a PRs/issues del repo antiguo convertidos a texto.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None
-- Next step: Esperar la orden de inicio del operador.
+- Next step: None.
 
 ### Acceptance
 - Mirror clone y exportación JSON de issues, PRs, comentarios y releases guardados fuera del repo, con ruta registrada.
@@ -31,7 +31,10 @@ Riesgo residual aceptado: copias fuera de GitHub (GH Archive, Software Heritage,
 - Ninguna URL `github.com/iseoane/agent-depot/(pull|issues)/N` en ficheros versionados; quedan como texto "PR #N (repo anterior)".
 
 ### Evidence
-None.
+- Backup (2026-12-07) en /home/iseoane/Work/agent-depot-backup-2026-12-07: mirror `agent-depot.git` (164 refs) y `api/*.jsonl` (153 issues, 134 PRs, 26 comentarios, 24 releases; 0 reviews, comprobado en la API).
+- Registros `.isswf` pendientes integrados por push directo de solo registros b6b4109 (permitido por el setup) en vez de PR.
+- URLs al repo antiguo convertidas en texto: PR #154 (fusionado, CI verde); `git grep` vacío.
+- Operador (2026-12-07): pasos de J003–J005 preautorizados; git-filter-repo ya instalado.
 
 ## J002
 - Status: pending
@@ -40,7 +43,7 @@ None.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None
-- Next step: Esperar J001.
+- Next step: Dispatch worker.
 
 ### Acceptance
 - Un único fichero versionado de permitidos (correos de autor/committer y cuentas autoras de PR); ningún fichero nombra la cuenta o el dominio de empresa.
