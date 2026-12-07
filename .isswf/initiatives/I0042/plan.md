@@ -38,13 +38,13 @@ Riesgo residual aceptado: copias fuera de GitHub (GH Archive, Software Heritage,
 - Operador (2026-12-07): pasos de J003–J005 preautorizados; git-filter-repo ya instalado.
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Añadir al repo las protecciones contra commits, PRs y merges de cuentas o correos no permitidos, basadas en una lista de permitidos versionada.
 - Depends on: J001
 - Brief: [brief-r2.md](jobs/J002/brief-r2.md)
-- Blocker: None
-- Next step: Worker (Pi, nan/deepseek-v4-flash) implementing; then review.
+- Blocker: None.
+- Next step: None.
 
 ### Acceptance
 - Un único fichero versionado de permitidos (correos de autor/committer y cuentas autoras de PR); ningún fichero nombra la cuenta o el dominio de empresa.
@@ -55,6 +55,7 @@ Riesgo residual aceptado: copias fuera de GitHub (GH Archive, Software Heritage,
 
 ### Evidence
 None.
+- PR #155 merged; CI check/identities/windows/pack green on 7ef18fc; review V001-V003, code Spec pass, records closed by mechanical check (V003 override)
 
 ## J003
 - Status: pending
