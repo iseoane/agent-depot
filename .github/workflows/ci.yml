@@ -35,6 +35,30 @@ jobs:
       - run: node --test scripts/release-notes.test.mjs
       - run: node --test scripts/test-single.test.mjs
 
+  identities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base commit of a pull request is only reachable with the full history.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check the identities of the pushed commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          # A new branch or a manual run has no earlier commit to compare against, so only the
+          # head commit is checked instead of the whole history.
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            node scripts/check-identities.mjs commits "$HEAD^!"
+          else
+            node scripts/check-identities.mjs commits "$BASE..$HEAD"
+          fi
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 30

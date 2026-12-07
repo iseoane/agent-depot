@@ -3,3 +3,5 @@ docs/pi-agents-panel-pstack-adapter.patch -whitespace
 # recorded sha256 matches on Windows (core.autocrlf) and Linux alike.
 package.json text eol=lf
 .github/workflows/ci.yml text eol=lf
+# Git for Windows runs the hooks through sh, which rejects a CRLF shebang line.
+.githooks/* text eol=lf

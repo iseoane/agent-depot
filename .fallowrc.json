@@ -4,6 +4,8 @@
   "entry": [
     "src/cli.ts",
     "tests/**/*.test.ts",
+    "scripts/check-identities.mjs",
+    "scripts/install-git-hooks.mjs",
     "scripts/with-dist-build.mjs",
     "scripts/with-dist-build.test.mjs"
   ],

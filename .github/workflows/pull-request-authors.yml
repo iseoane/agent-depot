@@ -1,0 +1,46 @@
+name: Pull request authors
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+# pull_request_target runs this file from the base branch, so the workflow and the allowlist it
+# reads are trusted code. Nothing checks out or runs the pull request's own code.
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  close-unlisted-author:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The allowlist comes from the base commit; the pull request head is never checked out.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Close the pull request when its author is not listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          status=0
+          node scripts/check-identities.mjs account "$PR_AUTHOR" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "The pull request author is listed in .github/allowed-identities.json"
+            exit 0
+          fi
+          # A rejected author is the only case that closes the pull request; any other failure is a
+          # broken check and must be fixed, not turned into a closed pull request.
+          if [ "$status" -ne 1 ]; then
+            echo "The author check failed without a verdict (exit $status); not closing the pull request" >&2
+            exit "$status"
+          fi
+          gh pr comment "$PR_NUMBER" --repo "$REPOSITORY" --body "This repository only accepts pull requests from the accounts listed in \`.github/allowed-identities.json\`. Closing automatically."
+          gh pr close "$PR_NUMBER" --repo "$REPOSITORY"
