@@ -98,13 +98,13 @@ None.
 - Ruleset `main`: PR required (merge method merge), required checks `identities` and `check`, no deletion or force push; bypass only for the repository admin (records-only direct pushes). Collaborators: iseoane only. Interaction limits to collaborators are temporary in GitHub, so the pull-request-authors workflow closes PRs from unlisted authors instead.
 
 ## J005
-- Status: in-progress
+- Status: awaiting-human
 - Size: S
 - Objective: Verificar el resultado en GitHub y npm, reconciliar los clones del operador y cerrar retirando el legacy.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
-- Blocker: None
-- Next step: Verify GitHub contributors and npm trusted publisher; operator reconciles the other machine.
+- Blocker: Operator actions: npm trusted publisher check, other machine reconciliation, then legacy deletion after the grace period.
+- Next step: Operator confirms npm trusted publisher (iseoane/agent-depot, publish.yml) and the other machine (user.email personal, gh on personal account, fresh clone); then the coordinator deletes agent-depot-legacy.
 
 ### Acceptance
 - API de contribuidores (con anónimos) del repo nuevo muestra solo la cuenta personal; búsqueda de commits por la cuenta de empresa vacía.
@@ -113,4 +113,6 @@ None.
 - Tras el periodo de gracia y con aprobación, `agent-depot-legacy` borrado.
 
 ### Evidence
-None.
+- 2026-12-07: contributors API (anon=1) of the new repo lists only iseoane (945); commit search for the company account: 0.
+- First CI on the new repo (run 47934951997 at 643cc69): check, audit, identities, windows, pack success.
+- Primary checkout reset to the new history, reflog expired and gc run: 0 company identities in local objects.
