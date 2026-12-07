@@ -1,0 +1,5 @@
+#!/bin/sh
+# Checks the commits this push uploads and, when gh is installed, the signed-in account.
+set -e
+node scripts/check-identities.mjs push
+node scripts/check-identities.mjs gh-account

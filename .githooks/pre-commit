@@ -1,0 +1,3 @@
+#!/bin/sh
+# Rejects a commit whose author or committer email is not in .github/allowed-identities.json.
+exec node scripts/check-identities.mjs ident
