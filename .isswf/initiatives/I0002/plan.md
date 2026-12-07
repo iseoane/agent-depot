@@ -32,7 +32,7 @@ This coordinator-owned plan records reported progress, not execution permission 
 - Coordinator checks on 06408d2: typecheck, lint, test 1076/1076, e2e 11/11
 - Reviews V001 (changes required, dispositioned) and V002 (pass)
 - jobs/J001/delivery.md
-- PR https://github.com/iseoane/agent-depot/pull/43 head ca0db1d063ec3fc32d3efb35900b3a937023e702; CI run 40766075428 check and pack pass
+- PR #43 (repo anterior) head ca0db1d063ec3fc32d3efb35900b3a937023e702; CI run 40766075428 check and pack pass
 
 ## J002
 
@@ -56,4 +56,4 @@ This coordinator-owned plan records reported progress, not execution permission 
 - jobs/J002/A001.md
 - Commit db8c1bf; coordinator e2e animated 12/12
 - e2e 12/12 default and animated on d20016c (coordinator)
-- PR https://github.com/iseoane/agent-depot/pull/43
+- PR #43 (repo anterior)

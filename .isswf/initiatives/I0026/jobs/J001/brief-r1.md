@@ -2,7 +2,7 @@
 
 ## Identity and authorization
 
-- Source: https://github.com/iseoane/agent-depot/issues/90
+- Source: issue #90 (repo anterior)
 - Observed source fingerprint: e96080dabc2b89b85293ba37f1565a39fe1941369ea3673d489969a88c57800a
 - Trusted prepare-only reference: Operator 2026-11-07 in Claude Code session: «coordinador haz el triage de las issues que agent-depot» (open issues #90, #91, #92)
 - Project: C:\0-BackupVF\WorkSpace\agent-depot

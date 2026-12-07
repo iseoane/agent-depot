@@ -16,7 +16,7 @@ PR76 MERGED using matchheadc7cedc6754053f21094f8e00192f969f627d6959 after exactC
 
 Created release/0.6.9 from that main. Candidateaffccab863325910cf86241ed6e931ecf8f29fda changes exactly package.json version0.6.8->0.6.9 and inserts dated0.6.9heading in CHANGELOG, moving existingUnreleasedentry unchanged. Only3additions1deletion across2files, no runtime/tests/scripts/dependencies/locks/CI changes. Tracked/index clean after scoped commit; all unrelated untracked files preserved.
 
-PR77 https://github.com/iseoane/agent-depot/pull/77 OPEN, head affccab863325910cf86241ed6e931ecf8f29fda base e9bac638e0925278f2cf5485cee0e75323c643a0 verified. Pushed normally withoutforce. Body .isswf/initiatives/I0018/release-pr.md includes low-risk metadata assessment, irreversibility/recoverylimits of publicnpm and provenance of inherited runtime review. Original mediumriskruntime review remains fromPR76 unchangedproduction; no new independent metadata verdict claimed.
+PR #77 (repo anterior) OPEN, head affccab863325910cf86241ed6e931ecf8f29fda base e9bac638e0925278f2cf5485cee0e75323c643a0 verified. Pushed normally withoutforce. Body .isswf/initiatives/I0018/release-pr.md includes low-risk metadata assessment, irreversibility/recoverylimits of publicnpm and provenance of inherited runtime review. Original mediumriskruntime review remains fromPR76 unchangedproduction; no new independent metadata verdict claimed.
 
 ## Checks and stop condition
 - Typecheck/lint/build PASS.

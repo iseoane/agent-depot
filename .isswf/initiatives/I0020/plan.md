@@ -30,5 +30,5 @@ Type: bug
 - Blocker: correction budget 1/1 spent; F1 fix needs operator authorization for one more correction cycle.
 - Operator authorized one more correction cycle for F1+F3: «si». Correction 2/2 sent to the same worker.
 - Correction 2/2: RED f9fe02f (2 failing deepEqual: b/tool collapsed), GREEN ec54386 (whole-directory digest via readSkillTree for same name+SKILL.md candidates; F3 consts private). Coordinator at ec54386: build/typecheck/lint pass; skill-discovery, tui-catalog-labels/-view/-packages, package-bundles, cli, tui-installations-view, user-global-skill-inventory, skill-install: 197 pass, 0 fail, 14 skipped.
-- Risk classified low (reviewer: "low once F1 fixed and F2 green"; both satisfied, coordinator-verified; no second review call). PR #80 https://github.com/iseoane/agent-depot/pull/80 opened at ec54386; merge under operator low-risk grant after green exact-head CI.
+- Risk classified low (reviewer: "low once F1 fixed and F2 green"; both satisfied, coordinator-verified; no second review call). PR #80 (repo anterior) opened at ec54386; merge under operator low-risk grant after green exact-head CI.
 - CI 42067613177 on ec54386: check/windows/pack SUCCESS, audit SKIPPED. Merged with matching head into main as 7c69a0a2d8f07241d4711d1ae21020f9fbe0bf82 (PR #80 MERGED, origin/main verified). Initiative closed.

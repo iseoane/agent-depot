@@ -25,7 +25,7 @@ Labels and evidence comments applied to #44-#48 and #50 (operator approved).
 - #42 real-Windows check: partly covered by the #50 report (Pi install runs on Windows); systematic coverage is #46.
 - #43 residual: real-terminal visual check, and braille spinner rendering on Windows, not verified. Not tracked in an issue.
 - #44 excluded live child-process streaming; a separate issue was suggested but never created.
-- Created follow-ups: https://github.com/iseoane/agent-depot/issues/51 (spinner real-terminal/Windows check), https://github.com/iseoane/agent-depot/issues/52 (child-process streaming).
+- Created follow-ups: issue #51 (repo anterior) (spinner real-terminal/Windows check), issue #52 (repo anterior) (child-process streaming).
 - Operator 2026-10-29: low-risk PRs may be merged into main without asking, after passing review and green CI.
 - Operator 2026-10-29: accepts Windows CI cost for #46 → ready-for-agent. Queue: #44 → #46 → #47.
 - Operator 2026-10-29: #54 and #52 ready-for-agent (#52 = tail of last lines); #51 left pending in needs-triage. Queue: #46 + #47 (parallel) → #54 → #52.
