@@ -494,7 +494,7 @@ test("recognizes a mise npm-backend install, also through its latest symlink, an
   t.after(() => rm(setup.root, { recursive: true, force: true }));
   const { versionRoot, packageRoot } = await miseInstall(path.join(setup.root, ".local", "share", "mise"));
   const latest = path.join(path.dirname(versionRoot), "latest");
-  await symlink(versionRoot, latest, "dir");
+  await symlink(versionRoot, latest, process.platform === "win32" ? "junction" : "dir");
   const viaLatest = path.join(latest, "node_modules", "@iseoane", "agent-depot");
 
   for (const root of [packageRoot, viaLatest]) {
@@ -519,6 +519,17 @@ test("recognizes a mise install under MISE_DATA_DIR and leaves unrelated install
     resolveExecutable: async () => ({ executable: undefined, blocked: false }),
   });
   assert.deepEqual(await custom.check(), { kind: "unsupported", reason: MISE_REASON, installer: "mise" });
+
+  const link = path.join(setup.root, "data-link");
+  await symlink(dataDir, link, process.platform === "win32" ? "junction" : "dir");
+  const linked = createSelfUpdateOperations({
+    packageName: "@iseoane/agent-depot",
+    packageVersion: "0.5.1",
+    packageRoot,
+    env: { MISE_DATA_DIR: link },
+    resolveExecutable: async () => ({ executable: undefined, blocked: false }),
+  });
+  assert.deepEqual(await linked.check(), { kind: "unsupported", reason: MISE_REASON, installer: "mise" });
 
   const unset = createSelfUpdateOperations({
     packageName: "@iseoane/agent-depot",
