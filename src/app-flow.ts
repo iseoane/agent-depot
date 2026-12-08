@@ -6,7 +6,7 @@ import path from "node:path";
 import { compareAppVersions, sameAppVersion } from "./app-version.js";
 import { fetchAppLatest } from "./app-latest.js";
 import { writeFileAtomically } from "./atomic-file.js";
-import { parseAppRecipe, type AppRecipe, type AppStep } from "./app-recipes.js";
+import { parseAppRecipe, type AppCommand, type AppRecipe, type AppStep } from "./app-recipes.js";
 import { createPortableExecutableResolver } from "./executable-resolution.js";
 import { PROJECT_HOSTS, type ProjectHost } from "./project-manifest.js";
 import { runProcess } from "./process-runner.js";
@@ -58,7 +58,15 @@ export interface AppEnvironment {
   readonly resolveExecutable?: (name: string) => Promise<string | undefined>;
 }
 
+/** A `then` command frozen with the executable and warning its preview showed. */
+export interface AppThenPlan extends AppCommand {
+  readonly step: string;
+  readonly executable?: string;
+  readonly warning?: string;
+}
+
 export interface AppLifecyclePlan extends AppStep {
+  readonly then?: readonly AppThenPlan[];
   readonly entry: AppEntry;
   readonly action: "install" | "update" | "uninstall" | "setup" | "teardown";
   readonly host?: ProjectHost;
@@ -86,6 +94,10 @@ export interface AppLifecycleResult {
 }
 
 const APP_OUTPUT_LIMIT = 1024 * 1024;
+
+function sameCommand(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {
+  return left?.length === right?.length && left?.every((arg, index) => arg === right?.[index]) !== false;
+}
 const DIAGNOSTIC_BYTES = 4096;
 
 const WINDOWS_EXECUTABLE_WARNING = "will not run (Windows executable on WSL)";
@@ -178,7 +190,11 @@ export function createAppOperations(environment: AppEnvironment = {}) {
       ...Object.entries(recipe.setup ?? {}).map(([host, step]) => [`setup.${host}`, step] as const),
       ...Object.entries(recipe.teardown ?? {}).map(([host, step]) => [`teardown.${host}`, step] as const),
     ];
-    return Promise.all(steps.map(async ([step, value]) => {
+    const expanded = steps.flatMap(([step, value]) => [
+      [step, value] as const,
+      ...("then" in value && value.then ? value.then.map((command, index) => [`${step}.then[${index + 1}]`, command] as const) : []),
+    ]);
+    return Promise.all(expanded.map(async ([step, value]) => {
       const resolution = "argv" in value && value.argv ? await resolve(value.argv[0]) : undefined;
       return {
         step,
@@ -396,7 +412,14 @@ export function createAppOperations(environment: AppEnvironment = {}) {
     const step = hostAction ? (host ? entry.recipe![action]?.[host] : undefined) : entry.recipe![action];
     if (!step || (host && !hostAction)) throw new Error("No declared App step for the requested Host/action");
     const resolution = step.argv ? await resolve(step.argv[0]) : undefined;
-    return Object.freeze({ entry, action, host, ...step, executable: resolution?.executable,
+    const label = host ? `${action}.${host}` : action;
+    const { then: declaredThen, ...main } = step;
+    const then = declaredThen ? await Promise.all(declaredThen.map(async (command, index) => {
+      const resolved = await resolve(command.argv[0]);
+      return Object.freeze({ step: `${label}.then[${index + 1}]`, argv: command.argv, executable: resolved.executable,
+        warning: resolved.blocked ? WINDOWS_EXECUTABLE_WARNING : undefined });
+    })) : undefined;
+    return Object.freeze({ entry, action, host, ...main, ...(then ? { then } : {}), executable: resolution?.executable,
       warning: resolution?.blocked ? WINDOWS_EXECUTABLE_WARNING : undefined,
       cwd: home, environment: isWsl ? "linux (WSL)" : platform });
   }
@@ -416,9 +439,14 @@ export function createAppOperations(environment: AppEnvironment = {}) {
 
   async function recheckPlan(plan: AppLifecyclePlan): Promise<void> {
     const current = await planStep(plan.entry, plan.action, plan.host);
-    const sameArgv = current.argv?.length === plan.argv?.length
-      && current.argv?.every((arg, index) => arg === plan.argv?.[index]) !== false;
-    if (!sameArgv || current.executable !== plan.executable || current.warning !== plan.warning
+    const sameArgv = sameCommand(current.argv, plan.argv);
+    const sameThen = (current.then?.length ?? 0) === (plan.then?.length ?? 0)
+      && (current.then ?? []).every((command, index) => {
+        const planned = plan.then![index]!;
+        return sameCommand(command.argv, planned.argv) && command.executable === planned.executable
+          && command.warning === planned.warning;
+      });
+    if (!sameArgv || !sameThen || current.executable !== plan.executable || current.warning !== plan.warning
       || current.manual !== plan.manual || current.entry.hash !== plan.entry.hash
       || current.cwd !== plan.cwd || current.environment !== plan.environment) {
       throw new Error("App step changed; review the preview again");
@@ -461,27 +489,50 @@ export function createAppOperations(environment: AppEnvironment = {}) {
     if (!plan.argv) return manualFallback(plan, `The ${plan.action} step requires manual completion`);
     if (plan.warning) return manualFallback(plan, `Cannot run ${JSON.stringify(plan.argv[0])}: ${plan.warning}`);
     if (!plan.executable) return manualFallback(plan, missingExecutableReason(plan.argv[0], plan.action));
-    let result;
+    const result = await spawnStep(plan.executable, plan.argv);
+    if ("spawnError" in result) {
+      const { code, detail } = result.spawnError;
+      return manualFallback(plan, code === "ENOENT"
+        ? `${missingExecutableReason(plan.argv[0], plan.action)} (${detail})`
+        : `Cannot run ${JSON.stringify(plan.argv[0])} for ${plan.action} (${code}): ${detail}. Check the executable's permissions and runtime.`);
+    }
+    const failure = commandFailure(result);
+    if (failure) return failure;
+    for (const command of plan.then ?? []) {
+      // The main argv already ran, so a then command that cannot start fails the step instead of offering manual completion.
+      if (command.warning) return { status: "failed", reason: `${command.step}: cannot run ${JSON.stringify(command.argv[0])}: ${command.warning}` };
+      if (!command.executable) return { status: "failed", reason: `${command.step}: ${missingExecutableReason(command.argv[0], plan.action)}` };
+      const next = await spawnStep(command.executable, command.argv);
+      if ("spawnError" in next) {
+        const { code, detail } = next.spawnError;
+        return { status: "failed", reason: `${command.step}: cannot run ${JSON.stringify(command.argv[0])} for ${plan.action} (${code}): ${detail}` };
+      }
+      const failed = commandFailure(next, command.step);
+      if (failed) return failed;
+    }
+    return recordOutcome(plan);
+  }
+
+  /** Runs one step command; a start failure the user can fix (missing, not executable) is returned, others are thrown. */
+  async function spawnStep(executable: string, argv: readonly [string, ...string[]]) {
     try {
-      result = await runner(plan.executable, plan.argv.slice(1), {
+      return await runner(executable, argv.slice(1), {
         cwd: home, captureStdout: true, streamStdout: true, maxOutputBytes: APP_OUTPUT_LIMIT, maxStderrBytes: APP_OUTPUT_LIMIT,
       });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (!code || !["ENOENT", "EACCES", "ENOEXEC", "EPERM", "EINVAL"].includes(code)) throw error;
-      const detail = error instanceof Error ? error.message : String(error);
-      return manualFallback(plan, code === "ENOENT"
-        ? `${missingExecutableReason(plan.argv[0], plan.action)} (${detail})`
-        : `Cannot run ${JSON.stringify(plan.argv[0])} for ${plan.action} (${code}): ${detail}. Check the executable's permissions and runtime.`);
+      return { spawnError: { code, detail: error instanceof Error ? error.message : String(error) } };
     }
-    if (result.code !== 0 || result.signal || result.outputTooLarge) {
-      const reason = result.outputTooLarge ? `output exceeded ${APP_OUTPUT_LIMIT} bytes`
-        : `exit ${result.code}, signal ${result.signal}`;
-      const stdout = result.stdout.subarray(-DIAGNOSTIC_BYTES).toString("utf8");
-      const stderr = Buffer.from(result.stderr).subarray(-DIAGNOSTIC_BYTES).toString("utf8");
-      return { status: "failed", reason: `App step failed (${reason}): ${stdout} ${stderr}` };
-    }
-    return recordOutcome(plan);
+  }
+
+  function commandFailure(result: Awaited<ReturnType<typeof runner>>, step?: string): AppLifecycleResult | undefined {
+    if (result.code === 0 && !result.signal && !result.outputTooLarge) return undefined;
+    const reason = result.outputTooLarge ? `output exceeded ${APP_OUTPUT_LIMIT} bytes`
+      : `exit ${result.code}, signal ${result.signal}`;
+    const stdout = result.stdout.subarray(-DIAGNOSTIC_BYTES).toString("utf8");
+    const stderr = Buffer.from(result.stderr).subarray(-DIAGNOSTIC_BYTES).toString("utf8");
+    return { status: "failed", reason: `App step failed (${step ? `${step}: ` : ""}${reason}): ${stdout} ${stderr}` };
   }
 
   const pendingUpdates = path.join(path.dirname(directory), "app-pending-updates");

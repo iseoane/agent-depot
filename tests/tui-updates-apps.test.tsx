@@ -14,13 +14,23 @@ import { confirmAtEnd, panelRows, PREVIEW_SIZES, resizeTerminal } from "./previe
 
 /** `now` drives the view's clock; while `versionGate.promise` is set, reading the App version waits for it. */
 async function fixture(t: TestContext, manual: boolean | "spawn" = false, brokenSkills = false,
-  extra: { readonly now?: () => number; readonly versionGate?: { promise?: Promise<void> } } = {}) {
+  extra: {
+    readonly now?: () => number;
+    readonly versionGate?: { promise?: Promise<void> };
+    readonly thenCommands?: readonly (readonly string[])[];
+  } = {}) {
   const home = await mkdtemp(path.join(tmpdir(), "updates-apps-"));
   const recipesDirectory = path.join(home, "state", "apps");
   await mkdir(recipesDirectory, { recursive: true });
   await writeFile(path.join(recipesDirectory, "demo.json"), JSON.stringify({
     name: "demo", install: { manual: "install demo" }, uninstall: { manual: "remove demo" },
-    update: manual === true ? { manual: "upgrade demo yourself" } : { argv: ["demo", "update"], ...(manual === "spawn" ? { manual: "upgrade demo yourself" } : {}) },
+    update: manual === true
+      ? { manual: "upgrade demo yourself" }
+      : {
+          argv: ["demo", "update"],
+          ...(manual === "spawn" ? { manual: "upgrade demo yourself" } : {}),
+          ...(extra.thenCommands === undefined ? {} : { then: extra.thenCommands.map(argv => ({ argv })) }),
+        },
     version: { argv: ["demo", "version"], pattern: "(\\S+)" }, latest: { npm: "demo" },
   }));
   let version = "1.0.0";
@@ -59,6 +69,22 @@ test("App updates preview the loaded check and apply verified versions", async t
   f.view.stdin.write("y");
   await waitForFrame(f.view.lastFrame, frame => frame.includes("Update summary: 1 updated, 0 failed"));
   assert.equal((await f.apps.trackedApps())[0]?.installedVersion, "2.0.0");
+});
+
+test("an App update preview lists the step's then commands in order", async t => {
+  const f = await fixture(t, false, false, { thenCommands: [["demo", "configure"], ["demo", "wire"]] });
+  await expandList(f.view.lastFrame, f.view.stdin, frame => frame.includes("1.0.0 -> 2.0.0"));
+  f.view.stdin.write("a");
+  await waitForFrame(f.view.lastFrame, frame => frame.includes("1 selected"));
+  f.view.stdin.write("\r");
+  const frame = await waitForFrame(f.view.lastFrame, frame => frame.includes("Apply 1 update? y/n"));
+  const commands = ["$ demo update", "$ demo configure", "$ demo wire"];
+  for (const [index, command] of commands.entries()) {
+    assert.ok(frame.includes(command), `${command} is missing from:\n${frame}`);
+    if (index > 0) assert.ok(frame.indexOf(commands[index - 1]!) < frame.indexOf(command), frame);
+  }
+  assert.match(frame, /runs 3 commands/u);
+  assert.ok(!f.commands.includes("update"));
 });
 
 test("checking a manual App update keeps the clock of the whole update", async t => {

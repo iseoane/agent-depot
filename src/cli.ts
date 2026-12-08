@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { checkAppUpdates, createAppOperations, type AppOperations, type AppUpdateCheck } from "./app-flow.js";
-import { describeAppResult, describeManualCompletion, runAppCommand } from "./app-cli.js";
+import { appThenLines, describeAppResult, describeManualCompletion, runAppCommand } from "./app-cli.js";
 import { createPackageOperations, type PackageOperations } from "./package-flow.js";
 import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, runPackageCommand } from "./package-cli.js";
 import { formatPackageSelection, selectionKey, type PackageSelection, type PackageUpdateCheck } from "./package-model.js";
@@ -1179,6 +1179,7 @@ async function runUpdate(
       const plan = await apps.planLifecycle(item.entry, "update", undefined, item);
       output(`Preview: update App ${item.entry.recipe!.name}: ${JSON.stringify(plan.argv ?? [])}; executable ${plan.executable ?? "unresolved"}; cwd ${plan.cwd}; environment ${plan.environment}`);
       if (plan.warning) output(plan.warning);
+      for (const line of appThenLines(plan)) output(line);
       if (plan.manual) output(`Manual (never executed): ${plan.manual}`);
       appPlans.push(plan);
     } catch (error) {

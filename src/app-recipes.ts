@@ -7,9 +7,15 @@ export const APP_NPM_PATTERN = "^(?:@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9
 
 export const APP_SKILL_PATTERN = "^(?!\\*+$)(?!\\s*$)[^/\\\\\\u0000]+$";
 
+/** A command run after its step's main argv succeeds, in declaration order. */
+export interface AppCommand {
+  readonly argv: readonly [string, ...string[]];
+}
+
 export interface AppStep {
   readonly argv?: readonly [string, ...string[]];
   readonly manual?: string;
+  readonly then?: readonly AppCommand[];
 }
 
 export interface AppVersion {
@@ -50,14 +56,27 @@ function argv(value: unknown, field: string): readonly [string, ...string[]] {
   return parsePortableInstallationMethod({ kind: "command", argv: value }, { label: `${field}:` }).argv;
 }
 
+function then(value: unknown, field: string): readonly AppCommand[] {
+  if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
+  if (value.length === 0) throw new Error(`${field}: expected at least one command`);
+  return value.map((entry, index) => {
+    const label = `${field}[${index + 1}]`;
+    const item = object(entry, ["argv"], label);
+    if (item.argv === undefined) throw new Error(`${label}: command needs argv`);
+    return { argv: argv(item.argv, `${label}.argv`) };
+  });
+}
+
 function step(value: unknown, field: string): AppStep {
-  const item = object(value, ["argv", "manual"], field);
+  const item = object(value, ["argv", "manual", "then"], field);
   if (item.argv === undefined && item.manual === undefined) {
     throw new Error(`${field}: step needs argv or manual`);
   }
+  if (item.then !== undefined && item.argv === undefined) throw new Error(`${field}.then: requires ${field}.argv`);
   return {
     ...(item.argv === undefined ? {} : { argv: argv(item.argv, `${field}.argv`) }),
     ...(item.manual === undefined ? {} : { manual: text(item.manual, `${field}.manual`) }),
+    ...(item.then === undefined ? {} : { then: then(item.then, `${field}.then`) }),
   };
 }
 

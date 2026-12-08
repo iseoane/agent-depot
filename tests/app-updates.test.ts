@@ -492,3 +492,24 @@ test("CLI App inventory failure reports its error without hiding or blocking Ski
     assert.ok(lines.some(line => line.includes("Updated Skill")), lines.join("\n"));
   } finally { await rm(f.home, { recursive: true, force: true }); }
 });
+
+test("CLI update batch preview lists the update step's then commands before confirmation", async () => {
+  const f = await fixture({ npm: "example" }, async () => new Response(JSON.stringify({ "dist-tags": { latest: "2.0.0" } })));
+  try {
+    const { runCli } = await import("../src/cli.js");
+    const { createSourceOperations } = await import("../src/sources.js");
+    await writeFile(f.entry.file, JSON.stringify({ ...f.entry.recipe,
+      update: { argv: ["example", "update"], then: [{ argv: ["example", "configure"] }, { argv: ["example", "wire"] }] } }));
+    const [entry] = await f.apps.load();
+    await f.apps.approve(entry!);
+    const lines: string[] = [];
+    const deps = { appOperations: f.apps, homeDirectory: f.home,
+      operations: createSourceOperations({ statePath: path.join(f.home, "sources.json") }),
+      stdout: (line: string) => lines.push(line), stderr: (line: string) => lines.push(line) };
+    assert.equal(await runCli(["update", "apply", "--scope", "user-global", "--app", "example"], deps), 1);
+    const first = lines.findIndex(line => line.includes('update.then[1]: ["example","configure"]') && line.includes("/bin/example"));
+    const second = lines.findIndex(line => line.includes('update.then[2]: ["example","wire"]'));
+    assert.ok(first >= 0 && second > first, lines.join("\n"));
+    assert.deepEqual(await f.apps.trackedApps(), []);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});

@@ -70,6 +70,34 @@ test("capture counting handles noncapturing, named, lookbehind, escaped and clas
   }
 });
 
+test("then sequences accept ordered commands on every lifecycle step and reject invalid sequences", () => {
+  const sequence = [{ argv: ["example", "configure"] }, { argv: ["example", "wire", "--yes"] }];
+  for (const field of ["install", "update", "uninstall"] as const) {
+    const parsed = JSON.parse(JSON.stringify(parseAppRecipe({ ...recipe, [field]: { argv: ["example", "run"], then: sequence } })));
+    assert.deepEqual(parsed[field], { argv: ["example", "run"], then: sequence });
+  }
+  for (const host of PROJECT_HOSTS) {
+    for (const field of ["setup", "teardown"] as const) {
+      const parsed = JSON.parse(JSON.stringify(parseAppRecipe({ ...recipe, [field]: { [host]: { argv: ["example", "run"], then: sequence } } })));
+      assert.deepEqual(parsed[field][host], { argv: ["example", "run"], then: sequence });
+    }
+  }
+  assert.equal("then" in parseAppRecipe(recipe).install, false);
+  for (const [value, message] of [
+    [{ manual: "install it", then: sequence }, /install\.then: requires install\.argv$/u],
+    [{ argv: ["example"], then: { argv: ["example"] } }, /install\.then: expected an array$/u],
+    [{ argv: ["example"], then: [] }, /install\.then: expected at least one command$/u],
+    [{ argv: ["example"], then: [{}] }, /install\.then\[1\]: command needs argv$/u],
+    [{ argv: ["example"], then: [{ manual: "do it" }] }, /install\.then\[1\]\.manual: unsupported recipe field$/u],
+    [{ argv: ["example"], then: [{ argv: ["example"], then: sequence }] }, /install\.then\[1\]\.then: unsupported recipe field$/u],
+    [{ argv: ["example"], then: [{ argv: ["sh", "-c", "x"] }] }, /install\.then\[1\]\.argv: /u],
+    [{ argv: ["example"], then: [{ argv: ["npm", "--token", "secret"] }] }, /install\.then\[1\]\.argv: /u],
+    [{ argv: ["example"], then: [{ argv: ["npm", "a|b"] }] }, /install\.then\[1\]\.argv: /u],
+  ] as const) {
+    assert.throws(() => parseAppRecipe({ ...recipe, install: value }), message);
+  }
+});
+
 test("validation errors identify the failing recipe field", () => {
   assert.throws(() => parseAppRecipe({
     ...recipe,
@@ -114,8 +142,16 @@ test("schema and parser agree on hosts, required fields, steps and latest varian
     assert.throws(() => parseAppRecipe(incomplete));
   }
   for (const field of ["install", "update", "uninstall"] as const) {
-    assert.deepEqual(Object.keys(schema.properties[field].properties), ["argv", "manual"]);
-    assert.deepEqual(schema.properties[field].anyOf, [{ required: ["argv"] }, { required: ["manual"] }]);
+    const published = JSON.parse(JSON.stringify(APP_RECIPE_SCHEMA)).properties[field];
+    assert.deepEqual(Object.keys(published.properties), ["argv", "manual", "then"]);
+    assert.deepEqual(published.anyOf, [
+      { required: ["argv"] },
+      { required: ["manual"], not: { required: ["then"] } },
+    ]);
+    assert.equal(published.properties.then.minItems, 1);
+    assert.deepEqual(Object.keys(published.properties.then.items.properties), ["argv"]);
+    assert.deepEqual(published.properties.then.items.required, ["argv"]);
+    assert.equal(published.properties.then.items.additionalProperties, false);
     for (const value of [{ argv: ["example", "run"] }, { manual: "do it" }, {
       argv: ["example"],
       manual: "fallback"
