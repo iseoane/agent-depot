@@ -650,3 +650,25 @@ test("approval repairs permissions on an existing approval directory", {
     await rm(fixture, { recursive: true, force: true });
   }
 });
+
+test("approval preview lists every then command after its step, with host labels and resolution", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "app-then-preview-"));
+  try {
+    await writeFile(path.join(root, "example.json"), JSON.stringify({ ...recipe,
+      install: { argv: ["example", "install"], then: [{ argv: ["example", "configure"] }, { argv: ["wire", "on"] }] },
+      setup: { pi: { argv: ["example", "setup"], then: [{ argv: ["example", "link"] }] } } }));
+    const apps = createAppOperations({ recipesDirectory: root, homeDirectory: root, isWsl: true,
+      resolveExecutable: async name => name === "wire" ? "/mnt/c/tools/wire.exe" : "/usr/bin/example",
+      runner: async () => assert.fail("preview must not run commands") });
+    const [entry] = await apps.load();
+    const steps = await apps.preview(entry!);
+    const labels = steps.map(step => step.step);
+    assert.deepEqual(labels.slice(labels.indexOf("install"), labels.indexOf("install") + 3),
+      ["install", "install.then[1]", "install.then[2]"]);
+    assert.deepEqual(labels.slice(labels.indexOf("setup.pi"), labels.indexOf("setup.pi") + 2), ["setup.pi", "setup.pi.then[1]"]);
+    const configure = steps.find(step => step.step === "install.then[1]")!;
+    assert.deepEqual(configure.argv, ["example", "configure"]);
+    assert.equal(configure.executable, "/usr/bin/example");
+    assert.match(steps.find(step => step.step === "install.then[2]")!.warning ?? "", /Windows/u);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

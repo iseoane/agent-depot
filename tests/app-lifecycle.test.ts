@@ -110,7 +110,7 @@ test("a failing then command stops before version and leaves tracking unchanged"
   } finally { await rm(f.home, { recursive: true, force: true }); }
 });
 
-test("a then command made unavailable after the preview fails instead of offering manual completion", async () => {
+test("a then command whose executable is not found fails the step instead of offering manual completion", async () => {
   const calls: string[][] = [];
   const f = await fixture(async (_command, args) => {
     calls.push([...args]);
@@ -375,5 +375,39 @@ test("manual-only steps explain manual completion rather than a missing executab
     assert.equal(outcome.status, "manual required");
     assert.match(outcome.reason!, /install step requires manual completion/u);
     assert.equal(outcome.manual, "Install CodeGraph yourself, then check its version");
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
+
+test("a WSL-blocked then command fails the step instead of offering manual completion", async () => {
+  const calls: string[][] = [];
+  const f = await fixture(async (_command, args) => { calls.push([...args]); return result(); }, { ...recipe, install: {
+    argv: ["example", "install"], manual: "install yourself", then: [{ argv: ["wire", "on"] }],
+  } });
+  try {
+    const apps = createAppOperations({ ...f.environment, isWsl: true,
+      resolveExecutable: async name => name === "wire" ? "/mnt/c/tools/wire.exe" : "/usr/bin/example" });
+    const failure = await apps.executeLifecycle(await apps.planLifecycle(f.entry, "install"), true);
+    assert.equal(failure.status, "failed");
+    assert.match(failure.reason!, /install\.then\[1\][\s\S]*Windows/u);
+    assert.deepEqual(calls, [["install"]]);
+    assert.deepEqual(await apps.trackedApps(), []);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
+
+test("a then command that cannot be spawned fails the step instead of offering manual completion", async () => {
+  const calls: string[][] = [];
+  const f = await fixture(async (_command, args) => {
+    calls.push([...args]);
+    if (args[0] === "configure") throw Object.assign(new Error("spawn EACCES"), { code: "EACCES" });
+    return result();
+  }, { ...recipe, install: {
+    argv: ["example", "install"], manual: "install yourself", then: [{ argv: ["example", "configure"] }],
+  } });
+  try {
+    const failure = await f.apps.executeLifecycle(await f.apps.planLifecycle(f.entry, "install"), true);
+    assert.equal(failure.status, "failed");
+    assert.match(failure.reason!, /install\.then\[1\][\s\S]*EACCES/u);
+    assert.deepEqual(calls, [["install"], ["configure"]]);
+    assert.deepEqual(await f.apps.trackedApps(), []);
   } finally { await rm(f.home, { recursive: true, force: true }); }
 });
