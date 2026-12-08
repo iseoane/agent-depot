@@ -6,16 +6,44 @@ Integration: per-job-pr
 Decisión del operador (2026-12-06): permitir que una receta de App ejecute comandos adicionales (p. ej. pasos posteriores a la instalación).
 
 ## J001
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Research sobre `src/app-recipes.ts` y `src/app-flow.ts`: modelo de pasos, preview y confirmación (los comandos delegados van por `process-runner.ts` y quedan fuera de la garantía de preview), plataforma y desinstalación; después, plan.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None.
-- Next step: Run the Pi researcher on brief-r1.
+- Next step: None.
 
 ### Acceptance
 - Research report with evidence (files and lines) and a recommended plan for the following jobs.
 
+### Evidence
+- [research-r1.md](jobs/J001/research-r1.md) (Pi researcher, session 01a2544f-2fa6-7597-ba9b-21e78322e118, base 275ad60e0fad165883d338f62bf11db69e3eaff4; report truncated after §9 R1; claims spot-checked by the coordinator in src/app-recipes.ts and src/app-schema.ts).
+
+## J002
+- Status: in-progress
+- Size: M
+- Objective: Campo `then` en los pasos de receta: formato, validación, esquema, preview (aprobación, CLI, TUI, Updates), plan, recheck y ejecución en orden con parada al primer fallo.
+- Depends on: J001
+- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Blocker: None.
+- Next step: Dispatch the Pi worker on brief-r1.
+
+### Acceptance
+- Criterios 1-9 de research-r1.md §7 J002.
+
+## J003
+- Status: pending
+- Size: S
+- Objective: README, skill agent-depot-apprecipe, ADR 0007, CHANGELOG 0.6.20 y bump; después, patch release 0.6.20 según docs/releasing.md.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief after J002 integrates.
+
+### Acceptance
+- Criterios 1-5 de research-r1.md §7 J003 y versión 0.6.20 publicada en npm.
+
 ## Decisions
 - Operator 2026-12-08: initiative start ("la más pequeña y la atacamos, con patch release incluida"); grants all jobs, integration and the patch release.
+- Operator 2026-12-08: question "¿Acepto este diseño?" (research-r1 §6 D1-D7: campo `then` dentro del paso, uniforme en las cinco acciones, solo user-global con cwd = home, fallo = paso fallido sin version ni tracking, solo argv, --manual-done no ejecuta extras, release 0.6.20). Answer: "Sí, tal cual". Optional J004 (e2e journey) not planned: the e2e ci tier already runs on code changes.
