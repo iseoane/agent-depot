@@ -39,28 +39,29 @@ Decisión del operador (2026-12-06): permitir que una receta de App ejecute coma
 ## J003
 - Status: in-progress
 - Size: S
-- Objective: README, skill agent-depot-apprecipe, ADR 0007, CHANGELOG 0.6.20 y bump; después, patch release 0.6.20 según docs/releasing.md.
+- Objective: README, skill agent-depot-apprecipe, ADR 0007, CHANGELOG 0.6.20 y bump. La publicación pasa a J004 (decisión del operador 2026-12-08).
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
 - Next step: Coordinator writes the docs and release change on feat/i0039-j003-docs-release.
 
 ### Acceptance
-- Criterios 1-5 de research-r1.md §7 J003 y versión 0.6.20 publicada en npm.
+- Criterios 1-5 de research-r1.md §7 J003.
 
 ## J004
 - Status: pending
 - Size: S
-- Objective: Revisar README.md completo: estructura según la guía de documentación de isSWF (isswf-writing) y textos claros para quien lo lee por primera vez (isswf-understanding).
+- Objective: Revisar README.md completo: estructura según la guía de documentación de isSWF (isswf-writing) y textos claros para quien lo lee por primera vez (isswf-understanding); después, publicar la patch release 0.6.20 según docs/releasing.md.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
 - Blocker: None.
 - Next step: Prepare the brief after J003 updates README.
 
 ### Acceptance
-- README reorganizado según isswf-writing y con textos revisados con isswf-understanding; sin cambiar el comportamiento descrito; pnpm test:skills y enlaces internos válidos.
+- README reorganizado según isswf-writing y con textos revisados con isswf-understanding; sin cambiar el comportamiento descrito; pnpm test:skills y enlaces internos válidos; 0.6.20 publicada en npm con tag y GitHub release.
 
 ## Decisions
 - Operator 2026-12-08: initiative start ("la más pequeña y la atacamos, con patch release incluida"); grants all jobs, integration and the patch release.
 - Operator 2026-12-08: question "¿Acepto este diseño?" (research-r1 §6 D1-D7: campo `then` dentro del paso, uniforme en las cinco acciones, solo user-global con cwd = home, fallo = paso fallido sin version ni tracking, solo argv, --manual-done no ejecuta extras, release 0.6.20). Answer: "Sí, tal cual". Optional J004 (e2e journey) not planned: the e2e ci tier already runs on code changes.
 - Operator 2026-12-08: add a job to review README.md, structure based on isSWF and texts with isswf-understanding so they are clear (J004, after J003, which edits README).
+- Operator 2026-12-08: question "¿quieres la revisión del README (J004) dentro de la 0.6.20?". Answer: "Así dentro". J003 merges docs and version without publishing; J004 ends with the 0.6.20 publication.
