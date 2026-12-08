@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.21] - 2026-12-08
+
 ### Changed
 
-- `agent-depot self update` recognizes an installation made with mise's npm backend and prints the mise command that updates it, instead of the npm, pnpm and npx alternatives.
+- `agent-depot self update` recognizes an installation made with mise's npm backend and prints the mise command that updates it, instead of the npm, pnpm and npx alternatives (#4).
 
 ## [0.6.20] - 2026-12-08
 
