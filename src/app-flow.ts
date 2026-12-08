@@ -489,15 +489,9 @@ export function createAppOperations(environment: AppEnvironment = {}) {
     if (!plan.argv) return manualFallback(plan, `The ${plan.action} step requires manual completion`);
     if (plan.warning) return manualFallback(plan, `Cannot run ${JSON.stringify(plan.argv[0])}: ${plan.warning}`);
     if (!plan.executable) return manualFallback(plan, missingExecutableReason(plan.argv[0], plan.action));
-    let result;
-    try {
-      result = await runner(plan.executable, plan.argv.slice(1), {
-        cwd: home, captureStdout: true, streamStdout: true, maxOutputBytes: APP_OUTPUT_LIMIT, maxStderrBytes: APP_OUTPUT_LIMIT,
-      });
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      if (!code || !["ENOENT", "EACCES", "ENOEXEC", "EPERM", "EINVAL"].includes(code)) throw error;
-      const detail = error instanceof Error ? error.message : String(error);
+    const result = await spawnStep(plan.executable, plan.argv);
+    if ("spawnError" in result) {
+      const { code, detail } = result.spawnError;
       return manualFallback(plan, code === "ENOENT"
         ? `${missingExecutableReason(plan.argv[0], plan.action)} (${detail})`
         : `Cannot run ${JSON.stringify(plan.argv[0])} for ${plan.action} (${code}): ${detail}. Check the executable's permissions and runtime.`);
@@ -508,21 +502,28 @@ export function createAppOperations(environment: AppEnvironment = {}) {
       // The main argv already ran, so a then command that cannot start fails the step instead of offering manual completion.
       if (command.warning) return { status: "failed", reason: `${command.step}: cannot run ${JSON.stringify(command.argv[0])}: ${command.warning}` };
       if (!command.executable) return { status: "failed", reason: `${command.step}: ${missingExecutableReason(command.argv[0], plan.action)}` };
-      let next;
-      try {
-        next = await runner(command.executable, command.argv.slice(1), {
-          cwd: home, captureStdout: true, streamStdout: true, maxOutputBytes: APP_OUTPUT_LIMIT, maxStderrBytes: APP_OUTPUT_LIMIT,
-        });
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException | null)?.code;
-        if (!code || !["ENOENT", "EACCES", "ENOEXEC", "EPERM", "EINVAL"].includes(code)) throw error;
-        const detail = error instanceof Error ? error.message : String(error);
+      const next = await spawnStep(command.executable, command.argv);
+      if ("spawnError" in next) {
+        const { code, detail } = next.spawnError;
         return { status: "failed", reason: `${command.step}: cannot run ${JSON.stringify(command.argv[0])} for ${plan.action} (${code}): ${detail}` };
       }
       const failed = commandFailure(next, command.step);
       if (failed) return failed;
     }
     return recordOutcome(plan);
+  }
+
+  /** Runs one step command; a start failure the user can fix (missing, not executable) is returned, others are thrown. */
+  async function spawnStep(executable: string, argv: readonly [string, ...string[]]) {
+    try {
+      return await runner(executable, argv.slice(1), {
+        cwd: home, captureStdout: true, streamStdout: true, maxOutputBytes: APP_OUTPUT_LIMIT, maxStderrBytes: APP_OUTPUT_LIMIT,
+      });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (!code || !["ENOENT", "EACCES", "ENOEXEC", "EPERM", "EINVAL"].includes(code)) throw error;
+      return { spawnError: { code, detail: error instanceof Error ? error.message : String(error) } };
+    }
   }
 
   function commandFailure(result: Awaited<ReturnType<typeof runner>>, step?: string): AppLifecycleResult | undefined {

@@ -145,10 +145,7 @@ async function runLifecycle(
   function showPlan(plan: AppLifecyclePlan) {
     output(`App ${name} ${action}${plan.host ? ` (${plan.host})` : ""}: ${plan.argv ? JSON.stringify(plan.argv) : "manual only"}\t${plan.executable ?? "unresolved"}\tcwd: ${plan.cwd}\tenvironment: ${plan.environment}`);
     if (plan.warning) output(plan.warning);
-    for (const command of plan.then ?? []) {
-      output(`${command.step}: ${JSON.stringify(command.argv)}\t${command.executable ?? "unresolved"}`);
-      if (command.warning) output(command.warning);
-    }
+    for (const line of appThenLines(plan)) output(line);
     if (plan.manual) output(`Manual (never executed): ${plan.manual}`);
   }
 
@@ -180,6 +177,14 @@ function quoteAppName(name: string): string {
 }
 
 /** Copyable completion command for the platform's documented shell. */
+/** One line per `then` command of the plan, with its warning when it cannot run, in execution order. */
+export function appThenLines(plan: AppLifecyclePlan): readonly string[] {
+  return (plan.then ?? []).flatMap((command) => [
+    `${command.step}: ${JSON.stringify(command.argv)}\t${command.executable ?? "unresolved"}`,
+    ...(command.warning ? [command.warning] : []),
+  ]);
+}
+
 export function describeManualCompletion(plan: AppLifecyclePlan): string {
   const name = plan.entry.recipe!.name;
   const quotedName = quoteAppName(name);
