@@ -21,16 +21,20 @@ Decisión del operador (2026-12-06): permitir que una receta de App ejecute coma
 - [research-r1.md](jobs/J001/research-r1.md) (Pi researcher, session 01a2544f-2fa6-7597-ba9b-21e78322e118, base 275ad60e0fad165883d338f62bf11db69e3eaff4; report truncated after §9 R1; claims spot-checked by the coordinator in src/app-recipes.ts and src/app-schema.ts).
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: Campo `then` en los pasos de receta: formato, validación, esquema, preview (aprobación, CLI, TUI, Updates), plan, recheck y ejecución en orden con parada al primer fallo.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Dispatch the Pi worker on brief-r1.
+- Next step: None.
 
 ### Acceptance
 - Criterios 1-9 de research-r1.md §7 J002.
+
+### Evidence
+
+- V002 pass at 9ace377; PR #1 CI check, identities, pack, windows green at cc08554; operator initiative start 2026-12-08
 
 ## J003
 - Status: pending
