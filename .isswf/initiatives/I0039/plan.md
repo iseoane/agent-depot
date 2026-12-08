@@ -44,6 +44,19 @@ Decisión del operador (2026-12-06): permitir que una receta de App ejecute coma
 ### Acceptance
 - Criterios 1-5 de research-r1.md §7 J003 y versión 0.6.20 publicada en npm.
 
+## J004
+- Status: pending
+- Size: S
+- Objective: Revisar README.md completo: estructura según la guía de documentación de isSWF (isswf-writing) y textos claros para quien lo lee por primera vez (isswf-understanding).
+- Depends on: J003
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief after J003 updates README.
+
+### Acceptance
+- README reorganizado según isswf-writing y con textos revisados con isswf-understanding; sin cambiar el comportamiento descrito; pnpm test:skills y enlaces internos válidos.
+
 ## Decisions
 - Operator 2026-12-08: initiative start ("la más pequeña y la atacamos, con patch release incluida"); grants all jobs, integration and the patch release.
 - Operator 2026-12-08: question "¿Acepto este diseño?" (research-r1 §6 D1-D7: campo `then` dentro del paso, uniforme en las cinco acciones, solo user-global con cwd = home, fallo = paso fallido sin version ni tracking, solo argv, --manual-done no ejecuta extras, release 0.6.20). Answer: "Sí, tal cual". Optional J004 (e2e journey) not planned: the e2e ci tier already runs on code changes.
+- Operator 2026-12-08: add a job to review README.md, structure based on isSWF and texts with isswf-understanding so they are clear (J004, after J003, which edits README).
