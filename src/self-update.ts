@@ -137,7 +137,9 @@ export function createSelfUpdateOperations(options: SelfUpdateOptions): SelfUpda
 
   async function unsupportedReason(): Promise<SelfUpdateStatus & { readonly kind: "unsupported" }> {
     const realRoot = await realpath(options.packageRoot).catch(() => undefined);
-    return realRoot !== undefined && isMiseInstall(realRoot, env.MISE_DATA_DIR, platform)
+    // Canonicalize MISE_DATA_DIR like the package root, so links and Windows short names compare equal.
+    const dataDir = env.MISE_DATA_DIR ? await realpath(env.MISE_DATA_DIR).catch(() => env.MISE_DATA_DIR) : undefined;
+    return realRoot !== undefined && isMiseInstall(realRoot, dataDir, platform)
       ? { kind: "unsupported", reason: MISE_INSTALL, installer: "mise" }
       : { kind: "unsupported", reason: NOT_NPM_GLOBAL };
   }
