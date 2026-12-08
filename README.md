@@ -270,7 +270,8 @@ agent-depot source refresh git:<source-id> --yes
 - An explicit fixed-version ref overrides the URL ref and keeps the directory scope.
 
 **Refresh.** A refresh needs network access. It first prints the registered URL as a
-preview, and without `--yes` it stops before any network access. With `--yes`, Agent
+preview. Without `--yes` it exits with an error before any network access and
+asks you to rerun with `--yes`. With `--yes`, Agent
 Depot runs Git with argument arrays and no shell. It creates or fetches a bare mirror,
 synchronizes all refs and prunes deleted refs. It does not check out files, install
 Skills or choose Sources for you. The package-owned `builtin:agent-depot` Source is
@@ -1277,12 +1278,13 @@ the application supplies another start directory.
 
 1. Press `e` in the Profile view to build and open the export checklist. Its
    collapsed **Sources** group contains nested Source, Skill, App, and Package
-   choices. **Installed replicas** and **Export notes** are separate groups.
+   choices; resource rows show their Source identities. **Installed replicas** and
+   **Export notes** are separate groups.
    Expand or collapse a group with `Enter` or the arrow keys. `Enter` on an
    export note opens its details; it never starts an export.
 2. Use `j`/`k` or the arrows to navigate, `space` to toggle a selectable row,
    and `a` to select all or clear all. Excluded items and informational rows
-   cannot be selected. Press `e` to export the selected rows. If no portable
+   cannot be selected. Press `e` on any row to export the whole marked selection. If no portable
    resource is selected, nothing is written. Press `Esc` to leave the checklist.
 3. Choose a destination folder. Move with `j`/`k` or the arrows, press `Enter`
    to open a folder, or select **Use this folder** to choose the current one.

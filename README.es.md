@@ -281,7 +281,8 @@ agent-depot source refresh git:<source-id> --yes
   directorio.
 
 **Refresco.** Un refresco necesita acceso a la red. Primero imprime la URL registrada
-como previsualización, y sin `--yes` se detiene antes de cualquier acceso a la red. Con
+como previsualización. Sin `--yes` termina con un error antes de cualquier acceso a la
+red y pide que lo repitas con `--yes`. Con
 `--yes`, Agent Depot ejecuta Git con matrices de argumentos y sin shell. Crea u obtiene
 un espejo bare, sincroniza todas las refs y poda las refs eliminadas. No hace checkout
 de archivos, no instala Skills ni elige Sources por ti. La Source `builtin:agent-depot`,
@@ -987,7 +988,7 @@ Un Package es un bundle nativo del Host que Agent Depot encuentra dentro de una 
 registrada. Existen dos tipos:
 
 - **Un paquete de Pi**: un `package.json` con una clave `pi` o la palabra clave
-  `pi-package`, o un repositorio con un directorio específico de Pi, como `extensions/`
+  `pi-package`, o un repositorio con un directorio específico de Pi (`extensions/`
   o `prompts/`.
 - **Un plugin de Claude Code**: un `.claude-plugin/plugin.json` vinculado por un
   `.claude-plugin/marketplace.json` dentro del repositorio.
@@ -1359,14 +1360,15 @@ la raíz del proyecto, salvo que la aplicación indique otro directorio inicial.
 
 1. Pulsa `e` en la vista Profile para crear y abrir la lista de exportación.
    El grupo **Sources**, contraído al inicio, contiene grupos anidados para
-   Sources, Skills, Apps y Packages. **Installed replicas** y **Export notes**
+   Sources, Skills, Apps y Packages; las filas de recursos muestran la identidad
+   de su Source. **Installed replicas** y **Export notes**
    son grupos separados. Pulsa `Enter` o las flechas para expandir o contraer un
    grupo. `Enter` sobre una nota de exportación muestra sus detalles; nunca
    inicia la exportación.
 2. Usa `j`/`k` o las flechas para moverte, `space` para alternar una fila
    seleccionable y `a` para seleccionar todo o borrar la selección. Los
    elementos excluidos y las filas informativas no se pueden seleccionar.
-   Pulsa `e` para exportar las filas seleccionadas. Si no hay ningún recurso
+   Pulsa `e` en cualquier fila para exportar toda la selección marcada. Si no hay ningún recurso
    portable seleccionado, no se escribe nada. Pulsa `Esc` para salir de la
    lista.
 3. Elige una carpeta de destino. Muévete con `j`/`k` o las flechas; pulsa
@@ -1414,13 +1416,13 @@ la raíz del proyecto, salvo que la aplicación indique otro directorio inicial.
    volver a la lista de importación. Se informa del resultado de cada elemento;
    un fallo no detiene las demás adiciones.
 
-Las recetas importadas siguen sin aprobarse. La importación no instala Apps ni
+Las recipes importadas siguen sin aprobarse. La importación no instala Apps ni
 Packages ni ejecuta comandos del Host. Las réplicas solo describen identidades
 en la máquina de origen; no transfieren aprobaciones ni estado de instalación.
 
 ### Previsualizaciones
 
-Las demás previsualizaciones desplazables de la TUI muestran todas las declaraciones y los términos de ejecución. Usa `j`/`k` para avanzar una fila o las flechas y `PageUp`/`PageDown` para avanzar una página visible. Las previsualizaciones de Apps, recetas, actualización de Sources y Updates solo aceptan `y` después de mostrar cada fila física; si cambias el tamaño del terminal, revisa las filas que aún no se han mostrado. Los paneles de Packages y las confirmaciones de Perfil muestran la misma ventana de filas y aceptan `y`/`n` desde cualquier página.
+Las demás previsualizaciones desplazables de la TUI muestran todas las declaraciones y los términos de ejecución. Usa `j`/`k` para avanzar una fila o las flechas y `PageUp`/`PageDown` para avanzar una página visible. Las previsualizaciones de Apps, recipes, actualización de Sources y Updates solo aceptan `y` después de mostrar cada fila física; si cambias el tamaño del terminal, revisa las filas que aún no se han mostrado. Los paneles de Packages y las confirmaciones de Profile muestran la misma ventana de filas y aceptan `y`/`n` desde cualquier página.
 
 
 ### Modelo de seguridad en la TUI
