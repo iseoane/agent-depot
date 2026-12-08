@@ -103,7 +103,7 @@ None.
 - Objective: Verificar el resultado en GitHub y npm, reconciliar los clones del operador y cerrar retirando el legacy.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
-- Blocker: Operator actions: npm trusted publisher check, other machine reconciliation, then legacy deletion after the grace period.
+- Blocker: Operator actions: npm trusted publisher must be re-added (2026-12-08 publish of 0.6.20 failed with ENEEDAUTH, run 48016521030), other machine reconciliation, then legacy deletion after the grace period.
 - Next step: Operator confirms npm trusted publisher (iseoane/agent-depot, publish.yml) and the other machine (user.email personal, gh on personal account, fresh clone); then the coordinator deletes agent-depot-legacy.
 
 ### Acceptance
