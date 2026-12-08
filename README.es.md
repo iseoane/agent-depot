@@ -2,11 +2,12 @@
 
 [English](README.md) · **Español**
 
-Agent Depot es un gestor multiplataforma de los recursos reutilizables que usan los
-agentes de programación. Descubre Skills a partir de Sources de Git, las instala en
-uno o varios Hosts (Pi, Claude Code, Codex y OpenCode), gestiona Apps globales de
-usuario y Packages nativos del Host, registra lo que ha instalado y lo actualiza de
-forma segura, todo desde una CLI o una TUI interactiva.
+Agent Depot es una CLI multiplataforma y una TUI interactiva que instala y registra
+los recursos reutilizables que usan los agentes de programación. Encuentra Skills en
+repositorios Git (Sources), los instala en uno o varios Hosts (Pi, Claude Code, Codex
+y OpenCode) y los actualiza de forma segura. También gestiona Apps globales de usuario
+mediante recipes que escribes tú, y Packages nativos del Host mediante la CLI de cada
+Host. [Conceptos](#conceptos) define estos términos.
 
 Qué hace:
 
@@ -15,39 +16,43 @@ Qué hace:
 - **Instalar Skills** a nivel global de usuario o por proyecto, en varios Hosts a la
   vez, fijados a una versión o siguiendo la última. Un manifiesto de proyecto permite
   que un checkout nuevo reinstale los mismos Skills.
-- **Actualizaciones**: comprueba y aplica actualizaciones por lotes; cada cambio se
+- **Actualizaciones**: comprueba y aplica actualizaciones por lotes. Cada cambio se
   previsualiza antes y requiere confirmación explícita.
 - **Instalaciones existentes**: informa de los Skills no gestionados que ya hay en
   disco, adopta los que coinciden exactamente con una Source o los elimina mediante
   una ruta explícita.
 - **Apps**: gestiona aplicaciones globales de usuario mediante App recipes escritas
-  por el usuario. Aprobar una receta autoriza sus comandos, pero no instala la App;
+  por el usuario. Aprobar una recipe autoriza sus comandos, pero no instala la App;
   la instalación tiene su propia previsualización y confirmación.
 - **Packages**: instala, actualiza y desinstala bundles nativos del Host (paquetes de
-  Pi y plugins de Claude Code) delegando el ciclo de vida en la CLI de cada Host y
-  leyendo evidencia de instalación y versión propiedad del Host. Un bundle
-  reserva sus Skills solo mientras lo hayas seleccionado o un Host demuestre que está
+  Pi y plugins de Claude Code). Agent Depot delega el ciclo de vida en la CLI de cada
+  Host y lee la evidencia de instalación y versión del propio Host. Un bundle reserva
+  sus Skills solo mientras lo hayas seleccionado o un Host demuestre que está
   instalado, así que los Skills de un bundle no seleccionado siguen siendo instalables
   por separado.
 - **Profiles**: exporta tus Sources, selecciones de Skills, App recipes y selecciones
-  de Packages globales de usuario a un archivo portable e impórtalos, solo añadiendo,
-  en otra máquina.
+  de Packages globales de usuario a un archivo portable, e impórtalos en otra máquina.
+  La importación solo añade; nunca reemplaza.
 
-Agent Depot previsualiza y confirma los cambios del sistema de archivos que
-gestiona. Esta garantía no cubre los efectos de comandos delegados. Los métodos de
-Skill proporcionados por el usuario, las App recipes aprobadas y los comandos de
-Host aprobados para Packages se ejecutan como procesos hijos. Agent Depot no puede
-previsualizar por completo ni revertir los efectos que queden fuera de sus propios
-cambios gestionados. Agent Depot rechaza rutas y enlaces inseguros en sus
-operaciones gestionadas del sistema de archivos.
+Requiere Node.js >= 24 (Active LTS). La [TUI interactiva](#tui-interactiva) necesita un
+terminal interactivo.
 
-Requiere Node.js >= 24 (Active LTS). La [TUI interactiva](#tui-interactiva)
-necesita un terminal interactivo.
+## Garantía de seguridad
 
-## Instalación
+Agent Depot previsualiza cada cambio del sistema de archivos que gestiona y pide
+confirmación explícita (`--yes` en la línea de comandos). Rechaza rutas y enlaces
+inseguros en sus operaciones gestionadas del sistema de archivos.
 
-Agent Depot se publica como el paquete con ámbito `@iseoane/agent-depot` y expone el
-comando `agent-depot`. Requiere Node.js >= 24.
+La garantía tiene un límite: los comandos delegados. Los métodos de Skill
+proporcionados por el usuario, las App recipes aprobadas y los comandos de Host
+aprobados para Packages se ejecutan como procesos hijos. Agent Depot no puede
+previsualizar por completo ni revertir lo que cambian fuera de sus propios cambios
+gestionados.
+
+## Instalar y actualizar Agent Depot
+
+Agent Depot se publica como el paquete con ámbito `@iseoane/agent-depot` y ofrece el
+comando `agent-depot`.
 
 ```sh
 # Ejecutar sin instalar
@@ -61,10 +66,10 @@ pnpm add --global @iseoane/agent-depot
 agent-depot --version
 ```
 
-Los ejemplos siguientes usan el comando `agent-depot`; `npx @iseoane/agent-depot <args>`
-funciona igual sin instalación global.
+Los ejemplos de este documento usan el comando `agent-depot`. Sin instalación global,
+`npx @iseoane/agent-depot <args>` funciona igual.
 
-### Actualización
+### Actualizar con npx o pnpm dlx
 
 `npx` puede reutilizar una copia en caché de una versión anterior. Añade `@latest`
 para forzar la versión más reciente:
@@ -74,72 +79,93 @@ npx @iseoane/agent-depot@latest tui
 pnpm dlx @iseoane/agent-depot@latest tui
 ```
 
-Comprueba y actualiza una instalación global de npm con Agent Depot:
+### Actualizar una instalación global de npm
 
 ```sh
 agent-depot self update
 agent-depot self update --yes
 ```
 
-El primer comando consulta el registro público de npm y previsualiza una versión más
-reciente sin actualizar. El segundo repite la comprobación, previsualiza el destino
-exacto y lo instala. Agent Depot solo admite este flujo si la ruta del paquete cargado
-coincide con el directorio global que informa npm. Para las demás instalaciones,
-incluidas las de pnpm, npx, locales de proyecto, mediante enlace o de procedencia
-desconocida, muestra instrucciones manuales. La actualización invoca npm sin shell,
-desactiva los scripts del paquete y no solicita privilegios elevados ni cambia la
-configuración de npm. Si npm falla durante la instalación, el paquete global puede
-quedar actualizado solo en parte; Agent Depot no puede revertir los cambios de npm.
+1. El primer comando consulta el registro público de npm y previsualiza una versión más
+   reciente. No actualiza.
+2. El segundo comando repite la comprobación, previsualiza el destino exacto y aplica
+   la actualización.
 
-Diagnostica averías habituales con el doctor, que es de solo lectura salvo que pidas reparar:
+Agent Depot solo admite este flujo si la ruta del paquete cargado coincide con el
+directorio global que informa npm. Para cualquier otra instalación (pnpm, npx, local de
+proyecto, mediante enlace o de procedencia desconocida) muestra instrucciones manuales.
+La actualización invoca npm sin shell, desactiva los scripts del paquete y no solicita
+privilegios elevados ni cambia la configuración de npm. Si npm falla durante la
+instalación, el paquete global puede quedar actualizado solo en parte; Agent Depot no
+puede revertir los cambios de npm.
+
+Un Agent Depot en ejecución nunca degrada los Skills integrados. Cuando un Agent Depot
+más reciente instaló un Skill integrado, el más antiguo lo notifica como no
+actualizable; actualiza primero Agent Depot.
+
+## Inicio rápido
+
+Este recorrido instala un Skill integrado para Pi y después abre la TUI. Usa la Source
+integrada.
+
+1. Lista las Sources registradas. La Source integrada es `builtin:agent-depot`:
+
+   ```sh
+   agent-depot source list
+   ```
+
+2. Descubre sus Skills. El descubrimiento solo lista candidatos; no instala nada:
+
+   ```sh
+   agent-depot discover builtin:agent-depot
+   ```
+
+3. Previsualiza la instalación. Sin `--yes`, el comando imprime la previsualización y no
+   cambia nada:
+
+   ```sh
+   agent-depot install --scope user-global --source builtin:agent-depot \
+     --skill agent-depot-apprecipe --host pi --version latest --portable-v1
+   ```
+
+4. Repite el comando con `--yes` para confirmar e instalar.
+5. Abre la TUI para explorar, instalar, actualizar y eliminar con las mismas
+   previsualizaciones:
+
+   ```sh
+   agent-depot tui
+   ```
+
+Para usar tus propios Skills, registra antes una Source de Git: consulta
+[Sources](#sources).
+
+### Nociones básicas de la línea de comandos
+
+`agent-depot --help` (también `-h` o `help`) imprime el uso y termina con código 0.
+Ejecutar `agent-depot` sin argumentos, o con un comando desconocido, es un error de uso
+y termina con código 1.
+
+Mientras un comando ejecuta un paso largo, el progreso va a stderr y stdout nunca
+cambia:
+
+- En un terminal, un indicador giratorio muestra el paso y, debajo, las últimas tres
+  líneas que imprimen los procesos hijos del paso (npm, pi, git, comandos de Apps).
+  Ambos se borran al terminar el paso, y un fallo sigue imprimiendo la salida
+  capturada.
+- Los pasos que pueden pedir datos (por ejemplo `git` pidiendo credenciales) se quedan
+  en una línea estática.
+- Añade `--verbose` en cualquier parte de la línea de comandos para transmitir a stderr
+  la salida completa de los procesos hijos línea a línea, con líneas de paso simples y
+  sin indicador giratorio.
+- Sin terminal, o con `AGENT_DEPOT_NO_ANIMATION=1`, solo se imprime la línea de paso
+  simple.
+
+### Resumen de comandos
+
+Cada comando se explica en la sección que indica su comentario.
 
 ```sh
-agent-depot doctor
-agent-depot doctor --json
-agent-depot doctor --fix
-```
-
-Comprueba la instalación global de npm (falta del acceso `agent-depot`, directorios temporales
-que deja una instalación interrumpida, varias copias en el PATH), los archivos de estado de
-Sources y Packages, las cachés de Sources, los enlaces de Skills rotos en `~/.agents/skills` y
-`~/.claude/skills`, las recetas de Apps inválidas y la ausencia de los CLI de Pi o Claude. Cada
-hallazgo es un `error` o un `warning` con la siguiente acción, agrupado por área; `--json`
-imprime `{ "ok", "findings": [{ "area", "id", "severity", "message", "action" }] }`. Termina
-con código 1 si algún hallazgo es un error y con 0 en caso contrario. Solo lee archivos locales:
-sin red, sin refrescar Sources y sin ejecutar CLI de Hosts.
-
-`agent-depot doctor --fix` muestra las reparaciones que puede hacer y no cambia nada hasta que lo
-repitas con `--yes`. Cada reparación elimina una ruta: un bloqueo obsoleto del estado de Sources o
-Packages, un clon interrumpido en la caché de Sources, un espejo de Source corrupto (el siguiente
-`source refresh` lo clona de nuevo), un enlace de Skill roto en `~/.agents/skills` o
-`~/.claude/skills`, o un directorio temporal de npm. Cada eliminación se
-vuelve a comprobar justo antes de ejecutarse: debe seguir dentro del directorio donde se halló el
-hallazgo, sin enlaces en el camino y del mismo tipo que en la vista previa, o se rechaza; los
-enlaces se desvinculan, nunca se siguen. Estas comprobaciones ocurren dentro de una misma ejecución:
-`doctor` no detecta un proceso `agent-depot` concurrente, así que detén otros procesos
-`agent-depot` antes de confirmar. Los archivos de estado
-inválidos, las recetas de Apps inválidas, el acceso ausente, las varias copias en el PATH y los CLI
-de Hosts ausentes conservan su acción manual. Tras reparar, vuelve a diagnosticar y lista lo que
-queda.
-
-Si falta el comando global `agent-depot` y no puedes ejecutarlo, repara desde fuera:
-
-```sh
-npx @iseoane/agent-depot@latest doctor --fix
-npm install --global @iseoane/agent-depot@latest
-```
-
-Un Agent Depot en ejecución nunca degrada los Skills integrados: un Skill instalado
-por un Agent Depot más reciente se notifica como no actualizable (actualiza primero
-Agent Depot).
-
-## Uso
-
-Con el paquete instalado (o mediante `npx @iseoane/agent-depot`). `agent-depot --help`
-(también `-h` o `help`) muestra el uso y termina con código 0; ejecutarlo sin
-argumentos o con un comando desconocido es un error de uso y termina con código 1.
-
-```sh
+# Skills: Sources
 agent-depot source list
 agent-depot source add https://github.com/example/skills.git
 agent-depot source refresh git:<source-id>
@@ -148,14 +174,15 @@ agent-depot source remove git:<source-id> --yes
 agent-depot source remove git:<source-id> --skill <id|path> --yes
 agent-depot source migrate git:<old-source-id> git:<new-source-id> --skill <path> --yes
 agent-depot discover builtin:agent-depot git:<source-id>
+
+# Skills: instalar
 agent-depot install --scope project --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --yes
 agent-depot install --scope user-global --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --yes
-# Only for an explicitly reviewed, untracked real-directory conflict:
+# Solo para un conflicto de directorio real sin seguimiento que hayas revisado explícitamente:
 agent-depot install --scope project --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
 agent-depot install --scope project --manifest --portable-v1 --yes
-agent-depot update check --scope project
-agent-depot update apply --scope project --all --yes
-agent-depot update apply --scope user-global --skill 0 --yes
+
+# Skills: gestionar y eliminar
 agent-depot skill remove <id|path>... --yes
 agent-depot skill remove <id|path> --host <host>... --yes
 agent-depot skill host add <id|path> --host <host>... --yes --confirm-additional-host
@@ -163,222 +190,328 @@ agent-depot uninstall --cli
 agent-depot uninstall --skills --yes
 agent-depot uninstall --unmanaged-skill <exact-global-path> --yes
 agent-depot uninstall --data --yes
+
+# Actualizaciones
+agent-depot update check --scope project
+agent-depot update apply --scope project --all --yes
+agent-depot update apply --scope user-global --skill 0 --yes
+agent-depot update check --scope user-global --package <selection>
+
+# Apps
 agent-depot app list
 agent-depot app approve <name> --yes
 agent-depot app install <name> --yes
+
+# Packages
 agent-depot package list
 agent-depot package discover <source-id>
 agent-depot package inspect <source-id>::<bundle-path> --host <host>
 agent-depot package approve <source-id>::<bundle-path> --host <host> --action install
 agent-depot package install <source-id>::<bundle-path> --host <host> --yes
 agent-depot package forget <source-id>::<bundle-path> --host <host> --yes
-agent-depot update check --scope user-global --package <selection>
+
+# Profiles, TUI, versión
 agent-depot export --out profile.json
 agent-depot import profile.json --yes
 agent-depot tui
 agent-depot --version
 ```
 
-También se admiten URLs de directorios de GitHub, como
-`https://github.com/cursor/plugins/tree/main/pstack`: Agent Depot clona el
-repositorio, lee la referencia de la URL y solo descubre Skills dentro de ese
-directorio. Las rutas de los Skills siguen siendo relativas al repositorio.
-La URL completa conserva la identidad de la Source; si ya está registrada,
-basta con refrescarla. La referencia ocupa un segmento de la URL: codifica los
-`/` del nombre de una rama como `%2F` (por ejemplo `tree/release%2Fstable/pstack`).
-Una referencia explícita de versión fija sustituye la de la URL, pero mantiene
-el directorio seleccionado.
+## Conceptos
 
-Los grupos del Catálogo muestran nombres de repositorios en lugar de IDs Git.
-Catálogo e Installations empiezan con todos los grupos contraídos; usa Enter o
-la flecha derecha para abrirlos. Un filtro del Catálogo expande automáticamente
-las Sources con coincidencias.
+Agent Depot usa estos términos en todo el documento. [CONTEXT.md](https://github.com/iseoane/agent-depot/blob/main/CONTEXT.md)
+es el glosario completo, y [docs/adr](https://github.com/iseoane/agent-depot/tree/main/docs/adr)
+recoge las decisiones de diseño.
 
-El Catálogo de la TUI avisa por cada Source no disponible y permite seguir
-navegando por las demás. Para crear una caché ausente, ve a Sources (`1`) y
-refresca con `r`; abrir el Catálogo no inicia acceso a la red.
+| Término | Significado |
+| --- | --- |
+| Source | Un origen de Skills (y Packages): un repositorio Git registrado, o la Source integrada `builtin:agent-depot` que se distribuye con Agent Depot. |
+| Catálogo | Tu colección de Sources disponibles y de recursos gestionados seleccionados o instalados. |
+| Host | Un entorno de agente de programación que usa los recursos: Pi, Claude Code, Codex u OpenCode. |
+| Skill | Una capacidad reutilizable, basada sobre todo en instrucciones, que se distribuye como un directorio con un archivo `SKILL.md` (metadatos `name` y `description` obligatorios) y, opcionalmente, referencias, scripts y recursos. |
+| App | Una aplicación global de usuario. Su instalación, actualización, desinstalación y el setup y teardown opcionales por Host son comandos declarados en una App recipe. Agent Depot registra la versión instalada de la App, no los archivos que crea. |
+| App recipe | Un archivo JSON que escribes tú y que declara los comandos del ciclo de vida de una App y su comprobación de versión. Nunca lo proporciona una Source. |
+| Package | Un bundle nativo del Host que se encuentra en una Source registrada: un paquete de Pi o un plugin de Claude Code. La CLI del propio Host lo instala y los archivos de estado del propio Host indican si está instalado. |
+| Profile | Un archivo portable con tus elecciones globales de usuario (Sources, selecciones de Skills, App recipes, selecciones de Packages). Transporta elecciones, nunca estado instalado ni aprobaciones. |
+| Recurso gestionado | Un Skill, App o Package que Agent Depot registra. |
+| Skill no gestionado | Un directorio de Skill en una ubicación global de usuario de Skills para el que Agent Depot no tiene registro de instalación. Agent Depot lo notifica y nunca lo actualiza. Puedes adoptarlo o eliminarlo por ruta. |
+| Adopción | Poner bajo seguimiento, en su sitio, una instalación de Skill existente cuando su contenido coincide exactamente con la Source seleccionada. |
 
-`refresh` primero muestra como previsualización la URL registrada. Requiere
-confirmación explícita con `--yes` antes de cualquier acceso a la red y, en caso
-contrario, falla de forma cerrada. La Source `builtin:agent-depot`, propiedad del
-paquete, se lista como de solo lectura y no puede refrescarse.
+### Ámbitos de instalación
 
-La eliminación de una Source es solo global de usuario y nunca lee manifiestos de
-proyecto ni borra cachés de Sources. Previsualiza todos los Skills globales de
-usuario dependientes y mantiene todos ellos registrados por defecto. Pasa
-`--skill <id|path>` para un subconjunto seleccionado o `--all` para todos los Skills
-dependientes. Se aceptan índices numéricos para la lista de dependientes, pero una
-ruta de Skill literal compuesta solo por dígitos tiene prioridad sobre su índice
-numérico. El borrado de Skills siempre requiere `--yes`; el contenido adoptado y el
-contenido modificado localmente (o que carece de una línea base de confianza)
-reciben advertencias.
-La comprobación previa rechaza rutas inseguras, enlaces inesperados, instalaciones
-inexistentes, destinos seleccionados que se solapan y otros fallos de inspección
-antes de cambiar el estado de la Source o de borrar ningún Skill. Una segunda
-comprobación previa compara el resumen del contenido de cada destino, el indicador
-de adopción y el estado de modificación antes del primer borrado.
+Cada instalación de un Skill tiene un ámbito. Los dos ámbitos son independientes: el
+mismo Skill puede estar instalado en ambos con versiones distintas.
 
-`skill remove <id|path>...` elimina los Skills gestionados globales de usuario
-seleccionados sin tocar su Source. Cada `<id|path>` es la ruta exacta del Skill o su
-último segmento de ruta cuando es único; las selecciones desconocidas o ambiguas
-fallan antes de cambiar nada. Previsualiza cada borrado (con advertencias de
-adoptado/modificado), requiere `--yes`, vuelve a comprobar los destinos y después
-borra los archivos y sus registros de instalación. Es solo global de usuario: las
-instalaciones y manifiestos de proyecto nunca se leen ni se modifican, y la caché de
-Git se conserva.
+| Ámbito | Dónde van los Skills | Dónde se registra | Eliminación |
+| --- | --- | --- | --- |
+| `user-global` | `~/.agents/skills/<skill>` (la ubicación canónica, compartida por Pi, Codex y OpenCode). Claude Code recibe un enlace de directorio gestionado en `~/.claude/skills/<skill>`. | El archivo de estado `sources.json` de cada usuario. | Admitida. |
+| `project` | El directorio del proyecto, en `.agents/skills/<skill>` (y un enlace de Claude). | `agent-depot.json` en la raíz del proyecto. | No admitida: las instalaciones de proyecto solo se pueden listar y actualizar. |
 
-`skill host add <id|path> --host <host>... [--yes] [--confirm-additional-host]`
-expone un Skill global de usuario ya instalado a más Hosts sin cambiar su contenido
-ni su versión, y después registra los nuevos Hosts. Los Hosts distintos de Claude
-comparten la ubicación canónica `~/.agents/skills/<skill>` y Claude es un enlace
-simbólico a ella, por lo que solo se crea, como mucho, el enlace simbólico de Claude
-que falte. La previsualización lista las nuevas ubicaciones; como expone el Skill a
-más Hosts, necesita tanto `--yes` como `--confirm-additional-host`. Rechaza una
-ubicación de Claude que ya contenga algo distinto del enlace simbólico gestionado, y
-un Skill que no esté instalado en la ubicación canónica (exponerlo requeriría
-copiarlo).
+Las Apps y los Packages son solo globales de usuario. Una política de versión es
+`latest` o `fixed:<value>`; consulta
+[Instalar Skills en un proyecto](#instalar-skills-en-un-proyecto).
 
-`skill remove <id|path> --host <host>... [--yes]` elimina únicamente esos Hosts. Por
-esta vía solo se puede borrar el enlace simbólico gestionado de Claude; el
-directorio canónico respalda a todos los Hosts restantes (incluido el enlace
-simbólico de Claude) y permanece hasta que se elimina el último Host. Eliminar todos
-los Hosts registrados es una eliminación completa con las advertencias habituales de
-adoptado/modificado. Los destinos se vuelven a comprobar antes de borrar y el
-registro se actualiza después. Las instalaciones de proyecto no se ven afectadas.
+## Skills
 
-Para sustituir la URL de una Source, registra primero la nueva Source Git y después
-migra explícitamente las identidades globales de usuario con `source migrate <old-id> <new-id> (--skill <path>... |
---all) [--yes]`. La migración reescribe solo los registros globales de usuario
-seleccionados: nunca mueve instalaciones físicas ni reescribe manifiestos de
-proyecto. Las colisiones de identidad se rechazan. Las políticas de versión fija se
-conservan solo cuando la Source de reemplazo aporta evidencia de commit coincidente;
-en caso contrario se elimina la evidencia de la Source resuelta anterior. Las líneas
-base de contenido siguen ligadas a la instalación sin cambios, y los métodos
-proporcionados por el usuario se conservan para su revisión en lugar de reescribirse.
+### Sources
 
-## Opciones de desinstalación
-
-La desinstalación es solo global de usuario y nunca lee ni cambia manifiestos de
-proyecto. Las opciones son independientes: `--skills` elimina todos los Skills
-gestionados globales de usuario, `--unmanaged-skill <exact-global-path>` elimina
-únicamente directorios reales no gestionados seleccionados explícitamente bajo
-`~/.agents/skills` o `~/.claude/skills`, `--data` elimina el archivo de estado de
-catálogo/configuración y `--cli` muestra el traspaso al gestor de paquetes para
-eliminar la CLI persistente. La eliminación de no gestionados nunca busca ni infiere
-una Source, rechaza enlaces simbólicos, rutas transitorias/de copia de seguridad,
-árboles inválidos, rutas gestionadas y solapamientos, y solo borra de forma
-permanente después de mover el árbol sin cambios a un área de preparación del mismo
-directorio padre. Los Skills y los datos del catálogo se conservan cuando se omiten
-sus indicadores. Eliminar Skills reconcilia sus registros de instalación; eliminar
-los datos conservando los Skills deja esos Skills sin registrar. Todo borrado del
-sistema de archivos requiere `--yes` tras la previsualización completa, y la
-previsualización de no gestionados advierte de que Agent Depot no puede garantizar la
-recuperación sin una Source resoluble. Inmediatamente antes de cada eliminación
-destructiva, Agent Depot vuelve a leer los registros de instalación gestionados y
-falla de forma cerrada si han cambiado o si ahora reclaman la ruta seleccionada. El
-almacén de estado de las Sources serializa las actualizaciones cooperantes, pero un
-proceso no cooperante aún puede provocar una condición de carrera entre la última
-comprobación y el renombrado/borrado en el sistema de archivos; los fallos de
-preparación restauran la ruta original cuando se conoce el resultado y, en caso
-contrario, conservan la ruta de preparación con un error de estado incierto. Agent
-Depot nunca invoca ni infiere un gestor de paquetes, y las cachés de las Sources Git
-se conservan. `uninstall --cli` muestra los comandos exactos
-(`npm uninstall --global @iseoane/agent-depot`, `pnpm remove --global @iseoane/agent-depot`);
-las ejecuciones con `npx`/`pnpm dlx` no necesitan desinstalación, solo dejan una
-entrada de caché.
-
-## Actualizaciones por lotes
-
-Comprueba cualquiera de los dos ámbitos de instalación independientes antes de
-aplicar actualizaciones:
+Una Source es un repositorio Git que contiene Skills (o Packages). Registra una,
+refresca su espejo local y después descubre qué contiene:
 
 ```sh
-agent-depot update check --scope project
-agent-depot update check --scope user-global
+agent-depot source list
+agent-depot source add https://github.com/example/skills.git
+agent-depot source refresh git:<source-id>
+agent-depot source refresh git:<source-id> --yes
 ```
 
-La comprobación informa por separado de los Skills gestionados `Updateable`,
-`Current` y `Unknown`. `Unknown` significa que una selección gestionada registrada
-no pudo evaluarse de forma segura (por ejemplo, porque no está disponible la
-evidencia de su Source o de su versión); sigue siendo gestionada, pero no es
-actualizable. Solo para `--scope user-global`, la comprobación también informa de los
-directorios de Skill reales `Unmanaged` encontrados en ubicaciones absolutas exactas
-bajo las raíces globales de usuario admitidas. Estos no son candidatos a
-actualización, no se incluyen en los recuentos de estado de los gestionados y nunca
-se buscan a través de una Source. Las comprobaciones de proyecto no examinan ni
-informan de directorios no gestionados.
+`source list` imprime los ID de las Sources registradas.
 
-Las entradas globales omitidas o inseguras se muestran por separado con
-orientaciones y no son entradas Unmanaged ni candidatas a eliminación. Pueden ser
-enlaces simbólicos, raíces o archivos de Skill inseguros, o rutas transitorias de
-Agent Depot; inspecciónalas manualmente. El flujo posterior de eliminación de no
-gestionados requiere su propia previsualización de ruta exacta y confirmación
-explícita.
+**URL admitidas.** Agent Depot solo acepta URL de repositorios Git que usen `git:`,
+`http:`, `https:` o `ssh:`. También funcionan las URL de directorios de GitHub, como
+`https://github.com/cursor/plugins/tree/main/pstack`:
 
-Aplica todos los Skills actualizables o selecciona uno o varios por su ID de
-actualización impreso, su índice numérico o una ruta de Skill inequívoca:
+- Agent Depot clona el repositorio, lee la ref de la URL y descubre Skills solo dentro
+  de ese directorio. Las rutas de los Skills siguen siendo relativas al repositorio.
+- La URL completa es la identidad de la Source, así que puedes refrescar una URL de
+  directorio ya registrada.
+- La ref ocupa un único segmento de la URL. Codifica cualquier `/` de un nombre de rama
+  como `%2F`, por ejemplo `tree/release%2Fstable/pstack`.
+- Una ref de versión fija explícita anula la ref de la URL y mantiene el ámbito del
+  directorio.
 
-```sh
-agent-depot update apply --scope project --all --yes
-agent-depot update apply --scope user-global --skill 0 --yes
-agent-depot update apply --scope user-global --package git:<source-id>::pi:. --yes
-```
+**Refresco.** Un refresco necesita acceso a la red. Primero imprime la URL registrada
+como previsualización. Sin `--yes` termina con un error antes de cualquier acceso a la
+red y pide que lo repitas con `--yes`. Con
+`--yes`, Agent Depot ejecuta Git con matrices de argumentos y sin shell. Crea u obtiene
+un espejo bare, sincroniza todas las refs y poda las refs eliminadas. No hace checkout
+de archivos, no instala Skills ni elige Sources por ti. La Source `builtin:agent-depot`,
+que pertenece al paquete, es de solo lectura y no puede refrescarse.
 
-Solo para `--scope user-global`, la comprobación también evalúa cada Package
-registrado y `update apply` acepta `--package <selection>` repetible o incluye los
-Packages actualizables con `--all`. Un Package con estado de versión `unknown`
-nunca se ofrece como actualización. Los Packages se ejecutan después de los Skills
-y las Apps, cada Package seleccionado previsualiza su plan congelado y se aprueba
-mediante `package approve --action update` el recibo de actualización que falte antes de ejecutar desde la CLI. El ámbito de proyecto nunca lee ni
-selecciona un Package.
-
-Un Skill registrado en una ruta de proyecto no canónica (fuera de
-`.agents/skills/<name>` y `.claude/skills/<name>`) está controlado por el
-repositorio, por lo que `--yes` por sí solo no lo actualiza. La previsualización
-imprime la ruta relativa; repite el comando con `--confirm-path` (una vez por cada
-ruta de ese tipo):
-
-```sh
-agent-depot update apply --scope project --all --yes --confirm-path vendor/alpha
-```
-
-Aplicar siempre previsualiza primero cada candidato seleccionado. `--yes` es
-obligatorio y confirma cada candidato de forma independiente; sin él no se cambian
-archivos ni estado. Las instalaciones modificadas se señalan y nunca se sobrescriben
-sin esa confirmación explícita. Los comandos de actualización externos muestran su
-vector de argumentos exacto, el directorio de trabajo, el destino, los cambios
-declarados y una advertencia de que los efectos secundarios no pueden verificarse ni
-revertirse. Los Skills de versión desconocida se notifican pero no pueden
-seleccionarse para su aplicación, y los fallos independientes se resumen después de
-que terminen los candidatos restantes.
-
-`discover` requiere uno o más ID de Source en cada invocación. Usa `source list` para
-encontrar los ID registrados. Lee el HEAD actual del espejo Git en caché sin
-refrescarlo, así que ejecuta primero `source refresh <id> --yes` cuando un espejo no
-esté disponible o esté obsoleto. Imprime una línea `Candidate:` separada por
-tabuladores por cada Skill reconocido con este formato:
+**Descubrimiento.** `discover` necesita uno o más ID de Source en cada invocación; usa
+`source list` para encontrarlos. Lee el HEAD actual del espejo en caché sin
+refrescarlo, así que ejecuta antes `source refresh <id> --yes` cuando un espejo falte o
+esté desactualizado. Imprime una línea separada por tabuladores por cada Skill
+reconocido:
 
 ```text
 Candidate: <source-id>\t<skill-path>\t<name>\t<description>
 ```
 
-El descubrimiento solo presenta candidatos. No persiste la selección de Sources, no
-selecciona candidatos ni instala nada automáticamente.
+El descubrimiento solo lista candidatos. No guarda una selección de Source, no
+selecciona candidatos ni instala nada.
 
-## Instalación global de usuario
+#### Eliminar una Source
 
-Las instalaciones globales de usuario usan las mismas ubicaciones canónicas de Host
-bajo el directorio personal del usuario (`.agents/skills/<skill>` y, cuando se
-solicita, un enlace simbólico de Claude en `.claude/skills/<skill>`). Son
-independientes de los manifiestos de proyecto y se registran en el estado compartido
-de Sources por usuario, de modo que distintas invocaciones de la CLI reutilizan los
-mismos registros de instalación. La Source, el Skill, los Hosts y la ubicación real
-adoptada o instalada seleccionados se previsualizan antes de la confirmación con
-`--yes`.
+La eliminación de una Source es solo global de usuario. Nunca lee manifiestos de
+proyecto y nunca borra cachés de Sources.
 
-Una instalación directa de proyecto o global de usuario puede configurar su método de
-instalación antes de la primera instalación con `--method <json>`. El valor debe ser
-un único objeto de método JSON estricto, por ejemplo:
+1. La previsualización lista cada Skill global de usuario que depende de la Source. Por
+   defecto, todos siguen bajo seguimiento.
+2. Para borrar también Skills, pasa `--skill <id|path>` (repetible) para un subconjunto
+   o `--all` para todos los Skills dependientes. También puedes seleccionar por el
+   índice numérico de la lista de dependientes; una ruta de Skill formada solo por
+   dígitos que exista literalmente tiene prioridad sobre el índice.
+3. Borrar un Skill siempre requiere `--yes`. El contenido adoptado, y el contenido
+   modificado localmente o sin una línea base de confianza, recibe una advertencia.
+
+Antes de cambiar el estado de la Source o borrar cualquier Skill, una comprobación
+previa rechaza rutas inseguras, enlaces inesperados, instalaciones ausentes, destinos
+solapados y otros fallos de inspección. Una segunda comprobación previa compara el
+digest del contenido de cada destino, el indicador de adopción y el estado de
+modificación antes del primer borrado.
+
+#### Reemplazar la URL de una Source
+
+Registra primero la nueva Source Git y después migra las identidades globales de usuario
+de forma explícita:
+
+```sh
+agent-depot source migrate <old-id> <new-id> --skill <path> --yes
+agent-depot source migrate <old-id> <new-id> --all --yes
+```
+
+- La migración reescribe solo los registros globales de usuario seleccionados. Nunca
+  mueve instalaciones físicas ni reescribe manifiestos de proyecto.
+- Rechaza las colisiones de identidad.
+- Una política de versión fija se conserva solo cuando la Source de reemplazo aporta
+  evidencia de commit coincidente. En caso contrario se elimina la evidencia de la
+  Source anterior ya resuelta.
+- Las líneas base de contenido siguen vinculadas a la instalación sin cambios.
+- Los métodos proporcionados por el usuario se conservan para tu revisión, no se
+  reescriben.
+
+### Instalar Skills a nivel global de usuario
+
+Las instalaciones globales de usuario usan las ubicaciones canónicas de Host bajo tu
+directorio personal: `.agents/skills/<skill>` y, cuando pides Claude, un enlace de
+directorio en `.claude/skills/<skill>` (enlace simbólico relativo en POSIX, junction de
+destino absoluto en Windows). Son independientes de los manifiestos de proyecto. Agent
+Depot las registra en el estado compartido de Sources de cada usuario, así que las
+distintas invocaciones de la CLI reutilizan los mismos registros.
+
+Antes de confirmar con `--yes`, la previsualización muestra la Source, el Skill, los
+Hosts y la ubicación real adoptada o instalada.
+
+```sh
+agent-depot install --scope user-global --source builtin:agent-depot \
+  --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --yes
+```
+
+Se aplican las mismas opciones, reglas de conflicto y comportamiento de sobrescritura
+que en una instalación de proyecto; consulta
+[Instalar Skills en un proyecto](#instalar-skills-en-un-proyecto).
+
+### Instalar Skills en un proyecto
+
+El ámbito de proyecto actúa sobre un directorio de proyecto: el directorio actual, o el
+que pases con `--project <path>` (lo aceptan `install`, `update` y `tui`). La ruta debe
+ser un directorio existente sin enlaces simbólicos en su recorrido. Una ruta relativa se
+resuelve respecto al directorio actual.
+
+```sh
+agent-depot install --scope project --project ../other-repo --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1
+agent-depot tui --project ../other-repo
+```
+
+**Comprueba primero el destino.** Cada previsualización de ámbito de proyecto, en la CLI
+y en la TUI, empieza con `Project: <absolute path>`, así que ves dónde se escribirán los
+Skills antes de confirmar. Una instalación por lotes en la TUI muestra esa línea y las
+advertencias una sola vez para todo el lote. Pueden seguirle dos advertencias no
+bloqueantes cuando el directorio parezca no intencionado:
+
+- Está dentro de un repositorio Git pero no es su nivel superior (la advertencia nombra
+  el nivel superior).
+- No tiene `agent-depot.json` ni ninguno de `.agents`, `.claude`, `.codex`, `.opencode`
+  o `.pi`.
+
+Un proyecto totalmente nuevo se instala igualmente tras la advertencia. La eliminación
+de proyecto no existe, así que esto se aplica solo a instalar y actualizar.
+
+#### Opciones obligatorias
+
+Una instalación de proyecto necesita todo esto:
+
+| Opción | Valor |
+| --- | --- |
+| `--scope project` | Explícito; Agent Depot nunca presupone un ámbito en la automatización. |
+| `--source` | El ID de la Source. |
+| `--skill` | La ruta del Skill en la Source. |
+| `--host` | Uno o más de `pi`, `claude`, `codex`, `opencode`. |
+| `--version` | `latest` o `fixed:<value>` (la política de versión). |
+| `--portable-v1` | Exige el formato portable validado. La compatibilidad se deriva de los bytes de la fuente y de las exclusiones, no de tu afirmación. |
+
+Reglas de la política de versión:
+
+- Las Sources externas necesitan un commit de Git fijo de 40 o 64 caracteres.
+- Para la Source integrada, `latest` sigue el paquete de Agent Depot instalado. Una
+  política fija solo se acepta cuando su valor es igual a la versión actual de ese
+  paquete; otros valores fallan en cerrado porque esa versión del paquete no puede
+  reproducirse.
+- La Source integrada no admite `--ref`, y la CLI lo rechaza explícitamente.
+- En una Source externa, `latest` puede seguir una ref mutable segura explícita. Una
+  ref que sea un commit inmutable debe usar una política fija que coincida con ese
+  commit.
+- Un manifiesto escrito por otro Agent Depot sigue siendo cargable. Un Skill integrado
+  fijado a una versión distinta aparece como desconocido en `update check` ("pinned to
+  Agent Depot X; running Y") e `install --manifest` lo omite. Los demás Skills siguen
+  funcionando.
+
+**Formato portable.** Se admite un directorio `agents/` relativo al Skill. Sus archivos
+permanecen dentro del árbol del Skill seleccionado y se instalan en
+`.agents/skills/<skill>/agents/`; Agent Depot no lo trata como un directorio `agents/`
+a nivel de Host. Los demás directorios de nivel superior específicos de un Host
+(`.claude`, `.codex`, `.opencode`, `.pi`, `extensions`, `plugins` y `mcp`) quedan fuera
+del formato portable V1.
+
+#### Previsualización, confirmación y conflictos
+
+La CLI lee el árbol inmutable del Skill seleccionado antes de pedir `--yes`.
+
+- Rechaza las incompatibilidades portables antes de la confirmación o de cualquier
+  escritura, y el error muestra la ruta de origen rechazada y el motivo.
+- Una previsualización correcta lista los archivos exactos seleccionados, incluidos los
+  archivos `agents/` relativos al Skill admitidos. Solo un `--yes` confirmado instala.
+- La identidad y el contenido del destino inspeccionados se vuelven a comprobar justo
+  antes del reemplazo. Si cambiaron, la instalación se aborta sin mover el destino.
+- Las Sources Git externas se refrescan solo tras la confirmación.
+
+Agent Depot copia el árbol completo del Skill byte a byte y conserva los modos
+ejecutables. Antes de la confirmación inspecciona las ubicaciones de Host existentes y
+muestra los conflictos:
+
+| Ruta existente | Qué ocurre |
+| --- | --- |
+| Contenido idéntico | Agent Depot lo adopta en su sitio. |
+| Skill ya registrado como gestionado | Cámbialo con `update apply`, no con una reinstalación. |
+| Directorio real sin seguimiento con contenido distinto | Se rechaza por defecto. El reemplazo requiere `--overwrite` y `--yes`. |
+| Enlace simbólico, archivo especial, árbol inseguro o ubicación de Claude ambigua | Se rechaza (falla en cerrado). |
+
+Una carrera entre la previsualización y la mutación también falla en cerrado.
+
+#### Sobrescribir con copia de seguridad
+
+```sh
+agent-depot install --scope project --source builtin:agent-depot \
+  --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
+```
+
+Sin `--yes`, no cambia ningún archivo ni estado de instalación. Con ambos indicadores,
+la previsualización indica que el destino se reemplazará y muestra el patrón de copia
+de seguridad `.agent-depot-backup-<generated-suffix>`. El mismo contrato se aplica a
+`--scope user-global`.
+
+1. Agent Depot mueve el directorio original exacto a una copia de seguridad persistente
+   junto a la instalación.
+2. Instala el árbol inmutable de la previsualización.
+3. La CLI imprime la ruta de la copia de seguridad. Agent Depot nunca borra
+   automáticamente una copia de seguridad correcta.
+
+Si falla el reemplazo o la escritura del manifiesto o del estado global, Agent Depot
+restaura el original en el mismo proceso antes de devolver el error. La reversión
+verifica la copia de seguridad retenida y el contenido del reemplazo antes de borrar el
+reemplazo, y falla en cerrado cuando alguno cambió.
+
+Estas son las comprobaciones de sistema de archivos portables más fuertes disponibles,
+no un compare-and-swap atómico entre procesos. Un escritor externo aún puede competir
+después de la última comprobación, por lo que Agent Depot no afirma serializar
+escritores concurrentes. Esto no es recuperación ante cierres inesperados: un fallo del
+proceso después de mover el original puede dejar el directorio `.agent-depot-backup-*`
+retenido sin un estado de reemplazo garantizado. Para recuperar:
+
+1. Detén la CLI.
+2. Inspecciona la copia de seguridad y el destino.
+3. Renombra la copia de seguridad retenida a la ruta de instalación prevista.
+4. Vuelve a ejecutar la instalación.
+
+Los métodos de instalación externos se ejecutan solo después de que la transacción del
+sistema de archivos y del estado del ámbito seleccionado haya tenido éxito.
+
+#### El manifiesto de proyecto
+
+Una instalación de proyecto confirmada escribe `agent-depot.json` en la raíz del
+proyecto. Guarda la identidad integrada o la URL canónica externa, la ruta del Skill, la
+política de versión y los Hosts. Por eso `install --scope project --manifest` puede
+reinstalar a partir de él sin el catálogo global de Sources, por ejemplo en un checkout
+nuevo. Los manifiestos portables rechazan las Sources de ruta local, porque su identidad
+no puede resolverse en otra máquina. Las entradas de manifiesto que nombran una ruta
+local externa se rechazan con un error de fuente no admitida. Las Sources por URL siguen
+siendo autocontenidas.
+
+Claude se expone mediante un enlace de directorio gestionado a la instalación canónica
+`.agents/skills/<skill>` (enlace simbólico relativo en POSIX, junction de destino
+absoluto en Windows).
+
+### Métodos de instalación proporcionados por el usuario
+
+Un Skill puede instalarse ejecutando un comando que proporcionas tú o su Source, en
+lugar de solo copiar archivos. Un método es un comando, nunca una cadena de shell.
+
+#### Configurar un método para una instalación
+
+Una instalación directa de proyecto o global de usuario puede definir su método de
+instalación antes de la primera instalación con `--method <json>`. El valor debe ser un
+único objeto JSON de método estricto:
 
 ```sh
 agent-depot install --scope user-global --source builtin:agent-depot \
@@ -387,99 +520,16 @@ agent-depot install --scope user-global --source builtin:agent-depot \
   --portable-v1 --yes
 ```
 
-El método se almacena como `methods.install`, tiene prioridad sobre los metadatos de
-la Source y se ejecuta a partir de un vector de argumentos sin shell. El comando y
-los cambios previstos se previsualizan antes de la confirmación. Esta opción solo
-configura el método de instalación; la ejecución de actualizaciones no forma parte de
-este ciclo de vida.
+Agent Depot guarda el método como `methods.install`. Tiene prioridad sobre los metadatos
+de la Source y se ejecuta a partir de un vector de argumentos sin shell. La
+previsualización muestra el comando y los cambios previstos antes de que confirmes. Esta
+opción solo configura el método de instalación; la ejecución de actualizaciones no
+forma parte de este ciclo de vida.
 
-## Instalación de proyecto
+#### Métodos persistidos
 
-La instalación de proyecto requiere un `--scope project` explícito, un ID de Source,
-la ruta del Skill, uno o más valores de `--host` (`pi`, `claude`, `codex` u
-`opencode`) y una política de versión (`--version latest` o
-`--version fixed:<value>`). Las Sources externas requieren un commit de Git fijo de
-40 o 64 caracteres. Para la Source integrada, `latest` sigue el paquete de Agent
-Depot instalado, mientras que una política fija solo se acepta cuando su valor es
-exactamente igual a la versión actual de ese paquete; los demás valores fallan de
-forma cerrada porque la versión de paquete solicitada no puede reproducirse. Un
-manifiesto escrito por otro Agent Depot sigue siendo cargable: un Skill integrado
-fijado a una versión distinta aparece como desconocido en `update check` ("pinned to
-Agent Depot X; running Y") y `install --manifest` lo omite, mientras que los demás
-Skills siguen funcionando. La Source integrada no admite `--ref`, y la CLI lo rechaza
-explícitamente. Un `latest` externo puede seguir una ref mutable segura explícita,
-pero una ref de commit inmutable debe usar una política fija que coincida con ese
-commit. El indicador `--portable-v1` exige la regla de formato portable validada; la
-compatibilidad se deriva de los bytes de origen y de las exclusiones en lugar de
-confiar en una afirmación del llamante. Se admite un directorio `agents/` relativo
-al Skill: sus archivos permanecen dentro del árbol del Skill seleccionado y se
-instalan en `.agents/skills/<skill>/agents/`, en lugar de tratarse como un
-directorio `agents/` a nivel de Host. Otros directorios de primer nivel específicos
-de Host, como `.claude`, `.codex`, `.opencode`, `.pi`, `extensions`, `plugins` y
-`mcp`, quedan fuera del formato portable V1.
-
-La CLI lee el árbol inmutable del Skill seleccionado antes de pedir `--yes`. Las
-incompatibilidades con el formato portable se rechazan antes de la confirmación o de
-cualquier escritura, mostrando en el error la ruta de origen rechazada y el motivo.
-La identidad y el contenido del destino inspeccionados se arrastran a través de la
-confirmación y se comprueban de nuevo inmediatamente antes del reemplazo; si hay
-deriva, se aborta sin mover el destino. Una previsualización correcta lista los
-archivos seleccionados exactos, incluidos los archivos de agents relativos al Skill
-admitidos, y solo un `--yes` confirmado procede a la instalación.
-
-Una instalación confirmada escribe `agent-depot.json` en la raíz del proyecto. El
-manifiesto almacena la identidad integrada o una URL canónica externa, la ruta del
-Skill, la política de versión y los Hosts, de modo que
-`install --scope project --manifest` pueda resolverlo sin el catálogo global de
-Sources. Los manifiestos portables rechazan las Sources de ruta local porque su
-identidad no es resoluble de forma independiente. Las Sources Git externas solo se
-refrescan tras la confirmación.
-
-El árbol completo del Skill se copia byte a byte y se conservan los modos
-ejecutables. Antes de la confirmación se inspeccionan las ubicaciones de Host
-existentes y se muestran los conflictos. El contenido idéntico se adopta en su sitio;
-un Skill ya registrado como gestionado debe cambiarse con `update apply`, no con una
-nueva instalación. Por defecto no se sobrescribe ninguna ruta existente. Para un
-directorio real sin registrar cuyo contenido difiere, el reemplazo requiere tanto
-`--overwrite` como `--yes`:
-
-```sh
-agent-depot install --scope project --source builtin:agent-depot \
-  --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
-```
-
-La previsualización es explícita sobre esta distinción: sin `--yes` no se modifica
-ningún archivo ni estado de instalación; con ambos indicadores, informa de que el
-destino será reemplazado y muestra el patrón de copia de seguridad
-`.agent-depot-backup-<generated-suffix>`. El mismo contrato se aplica a
-`--scope user-global`. Los enlaces simbólicos, los archivos especiales, los árboles
-inseguros, las ubicaciones ambiguas de Claude y las condiciones de carrera entre la
-previsualización y la mutación fallan de forma cerrada. El reemplazo primero mueve el
-directorio original exacto a una copia de seguridad persistente junto a la
-instalación y después instala el árbol inmutable de la previsualización. La CLI
-imprime la ruta de la copia de seguridad; las copias de seguridad correctas nunca se
-borran automáticamente. Los fallos de reemplazo en el sistema de archivos y de
-manifiesto/estado global se restauran dentro del proceso antes de devolver el error.
-La reversión verifica la copia de seguridad retenida y el contenido de reemplazo
-antes de borrar el reemplazo y falla de forma cerrada cuando alguno de los dos ha
-cambiado. Estas son las comprobaciones portables del sistema de archivos más fuertes
-disponibles, no un compare-and-swap atómico entre procesos: un escritor externo aún
-puede provocar una condición de carrera tras la comprobación final, por lo que Agent
-Depot no afirma serializar escritores concurrentes. Esto no es una recuperación ante
-caídas: una caída del proceso después de mover el original puede dejar el directorio
-`.agent-depot-backup-*` retenido sin un estado de reemplazo garantizado. Detén la
-CLI, inspecciona la copia de seguridad y el destino, y renombra manualmente la copia
-de seguridad retenida a la ruta de instalación prevista cuando sea necesaria la
-recuperación; después vuelve a ejecutar la instalación. Los métodos de instalación
-externos solo se ejecutan después de que la transacción del sistema de archivos y del
-estado del ámbito seleccionado haya tenido éxito.
-Claude se expone mediante un enlace simbólico a la instalación canónica
-`.agents/skills/<skill>`.
-
-## Métodos de instalación proporcionados por el usuario
-
-Una selección de proyecto puede persistir métodos portables de instalación y de
-futura actualización en su campo `methods`:
+Una selección de proyecto puede conservar métodos portables de instalación y de futura
+actualización en su campo `methods`:
 
 ```json
 {
@@ -494,265 +544,250 @@ futura actualización en su campo `methods`:
 }
 ```
 
-La misma forma de selección se almacena bajo `userGlobalInstallations` en el estado
-compartido `sources.json` global de usuario. `methods.install` tiene prioridad sobre
-un método declarado por la Source seleccionada; el método de la Source solo se usa
-cuando no existe un método de instalación configurado. El método `update` configurado
-actualmente solo se persiste; la ejecución de actualizaciones pertenece al flujo de
-actualización.
+La misma forma de selección se guarda bajo `userGlobalInstallations` en el estado global
+de usuario compartido `sources.json`.
 
-Antes de ejecutar cualquier método configurado o de la Source, la CLI previsualiza el
-argv exacto, el cwd resuelto del proyecto o global de usuario, los archivos
-seleccionados y las ubicaciones de instalación previstas. Requiere `--yes`
-explícito; rechazar la previsualización no realiza ninguna instalación ni ejecuta
-ningún método. Los métodos son vectores de argumentos, nunca cadenas de shell: deben
-usar un único comando portable sin variantes específicas del sistema operativo, y se
-rechazan los intérpretes de shell y la sintaxis de shell. La configuración no debe
-contener credenciales literales. La validación rechaza patrones evidentes de
-credenciales con el mejor esfuerzo posible; no puede detectar todos los secretos, por
-lo que los usuarios siguen siendo responsables de evitar secretos en los argumentos o
-en los archivos del repositorio.
+- `methods.install` tiene prioridad sobre un método que declare la Source seleccionada.
+  El método de la Source se usa solo cuando no hay ningún método de instalación
+  configurado.
+- El método `update` configurado, por ahora, solo se persiste. La ejecución de
+  actualizaciones pertenece al flujo de actualización.
 
-Un método confirmado se ejecuta como código arbitrario de un proceso hijo, sin
-sandbox. Puede cambiar cualquier ubicación del sistema de archivos o sistema externo
-disponible para ese proceso; Agent Depot no puede previsualizar ni revertir esos
-efectos secundarios. La instalación gestionada del Skill y el manifiesto/estado se
-persisten antes de la ejecución del método, y un fallo del método conserva esos
-registros. Los metadatos de la Source se leen de la misma instantánea de árbol
-inmutable mostrada en la previsualización, no de una relectura mutable de la última
-versión.
+#### Métodos declarados por la Source
 
-Una Source puede declarar un método de instalación únicamente mediante un archivo de
-metadatos JSON explícito dentro del Skill seleccionado (`.agent-depot.json`,
-`agent-depot-method.json` o `installation-method.json`), nunca a partir de la prosa
-de `SKILL.md`. El archivo puede contener el objeto de método o
-`{ "method": { "kind": "command", "argv": ["executable", "arg", ...],
-"cwd": "optional/project-relative-directory" } }`. El ejecutable debe ser un nombre
-de comando simple y seguro, y `cwd` debe permanecer por debajo de la raíz del
-proyecto tras resolver el realpath. Un método confirmado sigue pasando por la
-validación de compatibilidad, la instalación canónica y la ruta del enlace simbólico
-de Claude. Se rechazan las instalaciones por lotes que contengan métodos porque los
-efectos secundarios de procesos hijos arbitrarios no se pueden revertir. Las entradas
-de manifiesto que identifican una ruta local externa son rechazadas por el
-resolvedor exclusivo de Git con un error accionable de Source no admitida; las
-Sources por URL siguen siendo autocontenidas y resolubles en una máquina nueva.
+Una Source puede declarar un método de instalación solo mediante un archivo de metadatos
+JSON explícito dentro del Skill seleccionado: `.agent-depot.json`,
+`agent-depot-method.json` o `installation-method.json`. Nunca lee un método de la prosa
+de `SKILL.md`. El archivo contiene el objeto de método o `{ "method": { ... } }`:
 
-## TUI interactiva
-
-```sh
-agent-depot tui
+```json
+{ "method": { "kind": "command", "argv": ["executable", "arg"], "cwd": "optional/project-relative-directory" } }
 ```
 
-La TUI es un front end de [Ink](https://github.com/vadimdemedes/ink) (React para
-terminales) sobre las mismas operaciones que la CLI. Necesita Node.js >= 24 y un
-terminal interactivo; en caso contrario, `tui` falla con un error. Usa la pantalla
-alternativa del terminal y vuelve a la pantalla anterior al salir. Se adapta al
-redimensionado del terminal. El encabezado con bordes muestra la versión activa del
-paquete en ejecución y las cinco vistas numeradas. Cambia de vista con `1`-`5` o Tab/Shift+Tab,
-y sal con `q` (no mientras haya un aviso abierto). La paleta Xeo distingue roles y
-estados; las confirmaciones con `y` se muestran en negrita y verde. Las listas se
-desplazan cuando superan la altura del terminal. En Sources, Catalog, Installations y Updates,
-`j`/`k` o las flechas mueven
-una fila; `PageUp` y `PageDown` avanzan una página visible. Usa un terminal de al
-menos 40 columnas para revisar las notas de exportación de Profile; con 24 columnas,
-se recortan la pestaña del encabezado y el título de la nota.
+El ejecutable debe ser un nombre de comando seguro y simple, y `cwd` debe permanecer
+bajo la raíz del proyecto tras resolver con realpath. Agent Depot lee los metadatos del
+mismo snapshot inmutable del árbol que muestra la previsualización, no de una relectura
+mutable de la última versión. Un método confirmado sigue pasando por la validación de
+compatibilidad, la instalación canónica y la ruta del enlace simbólico de Claude.
 
-| Vista | Propósito |
-| --- | --- |
-| 1 Sources | Sources de Git (sus skills y Packages) y recetas App del usuario en una sola lista, con tipos `skills`/`app` y acciones contextuales. |
-| 2 Catalog | Skills y Packages disponibles, además de App recipes aplicables y aprobadas cuya ausencia se ha verificado. La instalación de una App tiene una previsualización y confirmación separadas. Las recetas inválidas o sin aprobar permanecen en Sources; un estado desconocido nunca se trata como ausencia. Los Packages que el Host confirma como instalados se ocultan; los seleccionados o con estado desconocido siguen visibles. Los Skills propiedad de Packages conservan su comportamiento actual. |
-| 3 Installations | Apps cuya instalación está confirmada, instalaciones de Skills gestionadas (globales de usuario y de proyecto), selecciones de Packages con pertenencia al Host y evidencia de versión mostradas por separado, y Skills globales de usuario no gestionados. Un registro de instalación de App permanece visible aunque caduque la aprobación de la receta, pero sus acciones siguen exigiendo aprobación vigente. |
-| 4 Updates | Skills gestionados en el ámbito global de usuario y de proyecto, además de Apps y Packages instalados globales de usuario con una versión más reciente disponible. Las Apps desconocidas o no verificadas no se tratan como instaladas. |
-| 5 Profile | Exporta o importa elecciones globales de usuario. Consulta el [flujo de Profile](#flujo-de-profile) para ver la lista y los pasos del selector de archivos. |
+#### Reglas y riesgos
 
-Teclas por vista (los avisos también aceptan `Esc` para cancelar y `y`/`n` para
-confirmar):
+- Antes de que se ejecute cualquier método configurado o de una Source, la CLI
+  previsualiza el argv exacto, el directorio de trabajo resuelto del proyecto o global
+  de usuario, los archivos seleccionados y las ubicaciones de instalación previstas.
+  Exige un `--yes` explícito. Si rechazas la previsualización, no se instala nada y no
+  se ejecuta ningún método.
+- Un método es un único comando portable, sin variantes específicas de sistema
+  operativo. Se rechazan los intérpretes de shell y la sintaxis de shell.
+- La configuración no debe contener credenciales literales. La validación rechaza
+  patrones evidentes de credenciales en la medida de lo posible y no puede detectar todos
+  los secretos, así que sigues siendo responsable de mantener los secretos fuera de los
+  argumentos y de los archivos del repositorio.
+- Un método confirmado se ejecuta como código arbitrario de un proceso hijo, sin sandbox.
+  Puede cambiar cualquier ubicación del sistema de archivos o sistema externo al que
+  llegue ese proceso. Agent Depot no puede previsualizar ni revertir esos efectos.
+- Agent Depot persiste la instalación del Skill gestionado y el manifiesto o estado
+  antes de ejecutar el método. Si el método falla, esos registros permanecen.
+- Se rechazan las instalaciones por lotes que contengan un método, porque los efectos
+  arbitrarios de un proceso hijo no pueden revertirse.
 
-| Vista | Teclas |
-| --- | --- |
-| Sources | `j`/`k` recorren Sources de Git y recetas App. `Enter` abre el Catálogo de una Source de Git o previsualiza/aprueba una receta App. Aprobarla no instala la App. `n` añade una Source reutilizable o guía la creación de recetas; `r` refresca Sources o recarga el estado de recetas; `d` elimina. `space`/`a` solo marcan Sources de Git. La previsualización de refresco muestra todas las Sources seleccionadas; usa `j`/`k` o PgUp/PgDn para revisarlas antes de `y`; `n` cancela. |
-| Catalog | `Enter`/flechas expanden y contraen; `space` marca el Skill disponible resaltado; `a` marca o desmarca los Skills disponibles visibles de su Source; `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada cuya ausencia se verificó y que está resaltada. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. `/` filtra y `s` amplía la vista de una Source a todas. Las marcas de otras Sources se conservan y no se instalan Skills ocultos por el filtro. |
-| Installations | `Enter`/flechas expanden y contraen. En filas globales de usuario, `u` inicia la desinstalación de una App o Skill gestionada, o elimina un Skill no gestionado; los Skills de proyecto no se pueden eliminar. `h` o `i` añade Hosts a una instalación global de usuario, y `A` o `Enter` adopta un Skill no gestionado. `space` marca una hoja y `a` marca todas las hojas visibles; las acciones por lotes omiten instalaciones de proyecto con un motivo. En una fila de App, `u` previsualiza la desinstalación y `h` selecciona setup/teardown; las recetas modificadas requieren una nueva aprobación. En una fila de Package, `i` previsualiza el plan de instalación congelado y lo ejecuta, aprobando antes el recibo si falta; `Enter` solo aprueba la declaración de instalación; `U` actualiza, `u` desinstala y `f` olvida el registro de selección. Cada una abre su propio panel, que se pagina cuando es más alto que el terminal: las flechas o PageUp/PageDown avanzan una página visible, `j`/`k` una fila, y `Review N of M` con la ventana de filas indica dónde estás. `y` y `n` responden desde cualquier página. Las filas de Package no se pueden marcar para acciones por lotes. |
-| Updates | `space` marca una actualización, `a` marca todas las actualizaciones disponibles y `t`/`p`/`g` selecciona todo, el ámbito de proyecto o el global de usuario. `Enter` previsualiza las filas marcadas; `u` previsualiza el lote seleccionado; ninguna aplica actualizaciones. `r` vuelve a comprobar y las flechas izquierda/derecha pliegan o despliegan el grupo "cannot be checked". En una previsualización, las flechas o PageUp/PageDown avanzan una página visible y `j`/`k` una fila. Revisa todas las filas antes de `y`; `n` cancela. Las filas desconocidas son informativas. Packages y Apps solo se gestionan en el ámbito global de usuario; Packages requieren aprobación de acción antes de ejecutar una actualización. |
-| Profile | Pulsa `e` para exportar o `i` para importar. Consulta el [flujo de Profile](#flujo-de-profile) para ver la navegación, la selección, las previsualizaciones y las cancelaciones. |
+### Gestionar Skills instalados
 
-### Flujo de Profile
+Estos comandos actúan sobre Skills gestionados globales de usuario. Cada `<id|path>` es
+la ruta exacta del Skill, o su último segmento de ruta cuando es único. Las selecciones
+desconocidas o ambiguas fallan antes de cambiar nada.
 
-La vista Profile transfiere elecciones portables globales de usuario. No
-transfiere instalaciones ni aprobaciones. Exportación e importación empiezan en
-la raíz del proyecto, salvo que la aplicación indique otro directorio inicial.
-
-#### Exportar
-
-1. Pulsa `e` en la vista Profile para crear y abrir la lista de exportación.
-   El grupo **Sources**, contraído al inicio, contiene grupos anidados para
-   Sources, Skills, Apps y Packages. **Installed replicas** y **Export notes**
-   son grupos separados. Pulsa `Enter` o las flechas para expandir o contraer un
-   grupo. `Enter` sobre una nota de exportación muestra sus detalles; nunca
-   inicia la exportación.
-2. Usa `j`/`k` o las flechas para moverte, `space` para alternar una fila
-   seleccionable y `a` para seleccionar todo o borrar la selección. Los
-   elementos excluidos y las filas informativas no se pueden seleccionar.
-   Pulsa `e` para exportar las filas seleccionadas. Si no hay ningún recurso
-   portable seleccionado, no se escribe nada. Pulsa `Esc` para salir de la
-   lista.
-3. Elige una carpeta de destino. Muévete con `j`/`k` o las flechas; pulsa
-   `Enter` para abrir una carpeta o selecciona **Use this folder** para elegir
-   la carpeta actual. Usa Izquierda o Retroceso para subir a la carpeta
-   superior. Pulsa `p` para mostrar la ruta completa, que se desplaza con `j`/`k` o
-   `PageUp`/`PageDown` si es más alta que el terminal, y otra vez `p` para volver
-   al listado. En un terminal bajo, el selector acorta la ruta y las indicaciones
-   de teclas a una línea cada una para que la lista de carpetas siga visible.
-   `Esc` vuelve a la lista de exportación.
-4. Edita el nombre del archivo. El valor predeterminado es
-   `agent-depot-profile.json`. `Ctrl+U` borra el nombre y se añade `.json` si
-   falta una extensión. El editor muestra la carpeta, el nombre y el destino; en un terminal bajo, una
-   carpeta o un destino largos conservan su final tras un `…` (la confirmación del
-   paso siguiente muestra el destino completo). Pulsa `Enter` para revisarla. Si la ruta ya existe, incluido un enlace simbólico,
-   aparece un error en línea y puedes elegir otro nombre; la exportación nunca
-   sobrescribe. `Esc` vuelve al selector de carpetas.
-5. Revisa la previsualización de exportación, incluidas las exclusiones y
-   advertencias. Usa `j`/`k` para avanzar una fila y las flechas o
-   `PageUp`/`PageDown` para avanzar una página visible. Pulsa `y` para escribir
-   el archivo nuevo. Pulsa `n` o `Esc` para cancelar y volver al editor del
-   nombre. Los resultados muestran la ruta final.
-
-#### Importar
-
-1. Pulsa `i` en la vista Profile para abrir el selector de archivos. Al
-   principio muestra archivos `.json` y carpetas. Pulsa `f` para mostrar todos
-   los archivos y otra vez `f` para filtrar de nuevo por `.json`. Navega con
-   `j`/`k` o las flechas; pulsa `Enter` para abrir una carpeta o seleccionar un
-   archivo, e Izquierda o Retroceso para subir a la carpeta superior. Pulsa `p`
-   para mostrar la ruta completa (se desplaza con `j`/`k` o `PageUp`/`PageDown`
-   si es larga) y otra vez `p` para volver. `Esc` vuelve a la vista Profile.
-2. El archivo seleccionado se analiza y previsualiza. Si no se puede leer o
-   no es válido, aparece un error en línea y el selector permanece abierto para
-   elegir otro archivo. La lista de importación marca cada elemento como
-   **add**, **same** (omitido) o **conflict** (omitido, con las diferencias).
-   Solo se pueden seleccionar las adiciones. Usa `space` para alternar una
-   fila, `a` para seleccionar todas las adiciones o borrar la selección, y
-   `Enter` para previsualizar las adiciones seleccionadas. `Esc` vuelve a la
-   vista Profile.
-3. Revisa la previsualización exacta de importación. Usa `j`/`k` para avanzar
-   una fila y las flechas o `PageUp`/`PageDown` para una página visible. Pulsa
-   `y` para aplicar las adiciones seleccionadas, o `n`/`Esc` para cancelar y
-   volver a la lista de importación. Se informa del resultado de cada elemento;
-   un fallo no detiene las demás adiciones.
-
-Las recetas importadas siguen sin aprobarse. La importación no instala Apps ni
-Packages ni ejecuta comandos del Host. Las réplicas solo describen identidades
-en la máquina de origen; no transfieren aprobaciones ni estado de instalación.
-
-Las demás previsualizaciones desplazables de la TUI muestran todas las declaraciones y los términos de ejecución. Usa `j`/`k` para avanzar una fila o las flechas y `PageUp`/`PageDown` para avanzar una página visible. Las previsualizaciones de Apps, recetas, actualización de Sources y Updates solo aceptan `y` después de mostrar cada fila física; si cambias el tamaño del terminal, revisa las filas que aún no se han mostrado. Los paneles de Packages y las confirmaciones de Perfil muestran la misma ventana de filas y aceptan `y`/`n` desde cualquier página.
-
-Al eliminar una receta App se comprueban su comando de versión aprobado y su
-seguimiento. Si la App está instalada o sigue registrada, la TUI ofrece el flujo
-existente de desinstalación: `n` cancela la eliminación y un fallo conserva la
-receta. Tras verificar la desinstalación —o si no está instalada— se confirma por
-separado el borrado exclusivo del archivo o enlace de la receta. No se eliminan
-implícitamente datos de la App ni configuración de Hosts. Las recetas inválidas
-deben repararse antes de poder comprobar el estado de su App.
-
-Modelo de seguridad:
-
-- No se escribe nada antes de una previsualización y un `y` explícito. Exponer un
-  skill a un Host adicional necesita una segunda confirmación, separada, como
-  `--confirm-additional-host`.
-- Una instalación refresca su Source Git antes de la previsualización, de modo que el
-  contenido que confirmas es el contenido que se aplica. La vista Updates refresca
-  las Sources Git en uso cuando entras en ella y con `r`.
-- Una acción de Package previsualiza la declaración congelada y los comandos exactos
-  del Host. Si falta el recibo de la acción, el primer `y` lo aprueba y un segundo `y`
-  ejecuta el comando del Host; una acción ya aprobada se ejecuta con el primer `y`.
-  `n` o `Esc` en cualquiera de las dos puertas cancela sin aprobar ni ejecutar nada.
-  Listar y recargar Packages nunca ejecuta un comando del Host.
-- La Source integrada es fija: se muestra como una fila no seleccionable y no puede
-  refrescarse ni eliminarse.
-- La eliminación es solo global de usuario. Las instalaciones de proyecto se listan,
-  pero la desinstalación de proyecto no está admitida (`u` sobre una fila de proyecto
-  muestra un mensaje).
-- Los skills no gestionados se eliminan solo desde las rutas listadas en la
-  previsualización. Un enlace simbólico se elimina como enlace; su destino nunca se
-  toca.
-- Las instalaciones y eliminaciones por lotes se aplican elemento a elemento; un
-  fallo no detiene a los demás y cada elemento informa de su propio resultado.
-
-Consulta [CONTEXT.md](https://github.com/iseoane/agent-depot/blob/main/CONTEXT.md) para ver los términos del dominio y [docs/adr](https://github.com/iseoane/agent-depot/tree/main/docs/adr) para ver las decisiones que hay detrás de la TUI.
-
-## Configuración y caché
-
-El catálogo de Sources y los registros de instalación globales de usuario se
-almacenan juntos en:
-
-- Linux y otras plataformas Unix: `$XDG_STATE_HOME/agent-depot/sources.json`,
-  o `~/.local/state/agent-depot/sources.json` cuando `XDG_STATE_HOME` no está
-  definida.
-- Windows: `%APPDATA%/Agent Depot/sources.json` (con respaldo en el directorio
-  `AppData/Roaming` del usuario).
-
-Los espejos Git se almacenan en caché por separado del catálogo:
-
-- Linux y otras plataformas Unix: `$XDG_CACHE_HOME/agent-depot/git-sources`,
-  o `~/.cache/agent-depot/git-sources`.
-- Windows: `%LOCALAPPDATA%/Agent Depot/git-sources`.
-
-## Limitaciones
-
-Los Packages están limitados a los Hosts Pi y Claude Code en V1. El empaquetado de
-Codex y OpenCode, los paquetes de Pi procedentes de npm, los Packages de ámbito de
-proyecto y los marketplace de Claude externos quedan aplazados, y una selección de
-Claude de versión fija se rechaza; consulta [Packages](#packages).
-
-Solo se aceptan URL de repositorios Git que usen `git:`, `http:`, `https:` o `ssh:`.
-`refresh` usa la URL registrada y ejecuta Git con matrices de argumentos, sin shell.
-Crea u obtiene un espejo bare, sincroniza explícitamente todas las refs y poda las
-refs eliminadas; no hace checkout de archivos, no instala skills ni elige Sources
-automáticamente. Se requiere acceso a la red para un refresh confirmado.
-
-## Desarrollo
-
-Desde un checkout de código fuente, compila y ejecuta la CLI directamente:
+#### Eliminar un Skill
 
 ```sh
-pnpm install
-pnpm build
-node dist/src/cli.js --version
-pnpm test:skills
+agent-depot skill remove <id|path>... --yes
 ```
 
-`pnpm test:skills` ejecuta los tests de la biblioteca estándar de Python
-ubicados en `tests/skills/`. Inicia un proceso Python separado para cada skill
-incluida y define `PYTHONDONTWRITEBYTECODE=1`, por lo que los tests no crean
-archivos de bytecode en los directorios de las skills.
+Esto elimina los Skills seleccionados sin tocar su Source. Es solo global de usuario:
+Agent Depot nunca lee ni cambia instalaciones y manifiestos de proyecto, y conserva la
+caché de Git.
 
-## Análisis estático
+1. El comando previsualiza cada borrado, con advertencias de adoptado y modificado.
+2. Requiere `--yes` y vuelve a comprobar los destinos.
+3. Borra los archivos y sus registros de instalación.
 
-[Fallow](https://docs.fallow.tools) 3.30.0 se ejecuta mediante `npx --yes fallow@3.30.0`
-(fijado, sin instalar ninguna dependencia) y lee `.fallowrc.json`, que define los
-puntos de entrada y los límites de las capas de módulos (`cli` -> `tui` -> `application`
--> `core` -> `infrastructure`; las importaciones solo pueden apuntar hacia abajo, y
-`cli` también puede usar directamente las capas inferiores). `scripts/**` forma una
-zona aislada `tooling`. Todo archivo fuente debe pertenecer a una zona; los módulos
-de App y Profile están en `application`, excepto `atomic-file.ts`, que está en
-`infrastructure`.
+Si la instalación registrada del Skill se verifica como ausente, la previsualización
+ofrece en su lugar una acción explícita `forget missing installation record`. Confirmarla
+elimina solo ese registro obsoleto y nunca elimina archivos. Los archivos existentes
+(incluida cualquier ubicación de Claude), los ancestros inseguros, los registros
+solapados ambiguos y los errores del sistema de archivos fallan en cerrado. Una vez
+olvidado el registro, puedes seleccionar e instalar de nuevo el Skill con el flujo
+normal.
 
-- `pnpm audit:dead-code`: archivos, exportaciones y dependencias sin usar, además de
-  violaciones de límites. Debe salir limpio.
-- `pnpm audit:dupes`: duplicación de código (umbral del 6%).
-- `pnpm audit:health`: complejidad y puntuaciones CRAP usando cobertura real; falla
-  cuando la puntuación de salud cae por debajo de 85.
-- `pnpm audit:all`: ejecuta las tres comprobaciones en orden.
-- `pnpm test:coverage`: ejecuta los tests con la cobertura V8 integrada
-  (`NODE_V8_COVERAGE`, source maps) en `coverage/v8`, que Fallow lee.
-  Recompila `dist/` con source maps; no se necesitan dependencias adicionales.
+#### Añadir Hosts a un Skill instalado
 
-## App recipes globales de usuario
+```sh
+agent-depot skill host add <id|path> --host <host>... --yes --confirm-additional-host
+```
 
-Coloca recipes JSON propiedad del usuario en `apps/`, junto al `sources.json` por
-usuario (Linux/WSL: `${XDG_STATE_HOME:-~/.local/state}/agent-depot/apps`; Windows:
-`%APPDATA%\Agent Depot\apps`). Las recipes nunca se reescriben ni las suministran las
-Sources.
+Esto expone un Skill global de usuario ya instalado a más Hosts sin cambiar su contenido
+ni su versión, y registra los nuevos Hosts.
+
+- Los Hosts distintos de Claude comparten la ubicación canónica
+  `~/.agents/skills/<skill>`. Claude usa un enlace de directorio gestionado hacia ella
+  (enlace simbólico relativo en POSIX, junction de destino absoluto en Windows), así que
+  lo único que el comando crea es un enlace de Claude ausente.
+- La previsualización lista las nuevas ubicaciones. Como expone el Skill a más Hosts,
+  necesita `--yes` y `--confirm-additional-host`.
+- Rechaza una ubicación de Claude que ya contenga algo distinto del enlace gestionado, y
+  un Skill que no esté instalado en la ubicación canónica (exponerlo requeriría
+  copiarlo).
+
+#### Quitar Hosts de un Skill instalado
+
+```sh
+agent-depot skill remove <id|path> --host <host>... --yes
+```
+
+Esto quita solo esos Hosts. Solo puede borrarse así el enlace de directorio gestionado de
+Claude. El directorio canónico respalda a todos los Hosts restantes (incluido el enlace
+de Claude), así que permanece hasta que se quita el último Host. Quitar todos los Hosts
+registrados es una eliminación completa, con las advertencias habituales de adoptado y
+modificado. Agent Depot vuelve a comprobar los destinos antes de borrar y actualiza el
+registro después. Las instalaciones de proyecto no se ven afectadas.
+
+### Instalaciones existentes (no gestionadas)
+
+Un Skill no gestionado es un directorio real de Skill en una ubicación global de usuario
+de Skills (`~/.agents/skills` o `~/.claude/skills`) para el que Agent Depot no tiene
+registro.
+
+- **Informar.** `agent-depot update check --scope user-global` los lista como
+  `Unmanaged`; consulta [Actualizaciones](#actualizaciones).
+- **Adoptar.** Instalar un Skill cuya Source coincide exactamente con el directorio en
+  disco lo adopta en su sitio (consulta
+  [Previsualización, confirmación y conflictos](#previsualización-confirmación-y-conflictos)).
+  La TUI adopta un Skill no gestionado con `A` o `Enter` en Installations.
+- **Eliminar.** `agent-depot uninstall --unmanaged-skill <exact-global-path> --yes`;
+  consulta [Desinstalar](#desinstalar).
+
+### Desinstalar
+
+La desinstalación es solo global de usuario y nunca lee ni cambia manifiestos de
+proyecto. Cada borrado del sistema de archivos necesita `--yes` tras la previsualización
+completa. Las opciones son independientes:
+
+| Opción | Qué hace |
+| --- | --- |
+| `--skills` | Elimina todos los Skills gestionados globales de usuario y concilia sus registros de instalación. |
+| `--unmanaged-skill <exact-global-path>` | Elimina solo los directorios reales no gestionados que indiques, bajo `~/.agents/skills` o `~/.claude/skills`. |
+| `--data` | Elimina el archivo de estado del catálogo y la configuración. Si conservas los Skills, quedan sin seguimiento. |
+| `--cli` | Imprime el traspaso al gestor de paquetes para eliminar la CLI persistente. |
+
+Cuando omites un indicador, Agent Depot conserva lo que cubre: los Skills y los datos del
+catálogo se preservan. Las cachés de Sources Git siempre se conservan. Agent Depot nunca
+ejecuta ni deduce un gestor de paquetes: `uninstall --cli` imprime los comandos exactos
+(`npm uninstall --global @iseoane/agent-depot`,
+`pnpm remove --global @iseoane/agent-depot`). Las ejecuciones con `npx` o `pnpm dlx` no
+necesitan desinstalación, solo una entrada de caché.
+
+**Eliminación de no gestionados.** Nunca busca ni deduce una Source. Rechaza enlaces
+simbólicos, rutas transitorias y de copia de seguridad, árboles inválidos, rutas
+gestionadas y solapamientos. La previsualización advierte de que Agent Depot no puede
+garantizar la recuperación sin una Source resoluble. Tras la previsualización, Agent
+Depot mueve el árbol sin cambios a una ruta de staging en el mismo directorio padre y
+solo entonces lo borra de forma permanente.
+
+**Comprobaciones antes de borrar.** Justo antes de cada eliminación destructiva, Agent
+Depot relee los registros de instalación gestionados y falla en cerrado si cambiaron o
+ahora reclaman la ruta seleccionada. El almacén de estado de Sources serializa las
+actualizaciones cooperantes, pero un proceso que no coopere aún puede competir entre la
+comprobación final y el renombrado o borrado del sistema de archivos. Si falla el
+staging, Agent Depot restaura la ruta original cuando conoce el resultado. En caso
+contrario conserva la ruta de staging e informa de un error de estado incierto.
+
+## Actualizaciones
+
+Comprueba un ámbito de instalación antes de aplicar actualizaciones. Los dos ámbitos son
+independientes:
+
+```sh
+agent-depot update check --scope project
+agent-depot update check --scope user-global
+```
+
+### Qué informa la comprobación
+
+La comprobación informa de los Skills gestionados en tres grupos:
+
+| Grupo | Significado |
+| --- | --- |
+| `Updateable` | Hay una versión más reciente disponible. |
+| `Current` | Ya está en la versión disponible. |
+| `Unknown` | Agent Depot no pudo evaluar con seguridad la selección registrada, por ejemplo porque no está disponible la evidencia de su Source o versión. Sigue gestionado pero no puede actualizarse. |
+
+Solo con `--scope user-global`, la comprobación informa además de:
+
+- **`Unmanaged`**: directorios reales de Skill encontrados en ubicaciones absolutas
+  exactas bajo las raíces globales de usuario admitidas. No son candidatos de
+  actualización, no se cuentan en los recuentos de estado gestionado y nunca se buscan
+  mediante una Source. Las comprobaciones de proyecto no inventarían directorios no
+  gestionados.
+- **Entradas omitidas o inseguras**, mostradas por separado con orientación. No son
+  entradas `Unmanaged` ni candidatas a eliminación. Pueden ser enlaces simbólicos, raíces
+  o archivos de Skill inseguros, o rutas transitorias de Agent Depot. Inspecciónalas
+  manualmente. Eliminar un Skill no gestionado necesita su propia previsualización de
+  ruta exacta y confirmación explícita; consulta [Desinstalar](#desinstalar).
+- **Packages.** La comprobación evalúa cada Package registrado. Un Package con estado de
+  versión `unknown` nunca se ofrece como actualización. El ámbito de proyecto nunca lee
+  ni selecciona un Package.
+
+### Aplicar actualizaciones
+
+Aplica todos los Skills actualizables, o selecciona algunos por su ID de actualización
+impreso, su índice numérico o una ruta de Skill no ambigua:
+
+```sh
+agent-depot update apply --scope project --all --yes
+agent-depot update apply --scope user-global --skill 0 --yes
+agent-depot update apply --scope user-global --package git:<source-id>::pi:. --yes
+```
+
+- Aplicar siempre previsualiza primero cada candidato seleccionado. `--yes` es
+  obligatorio y confirma cada candidato de forma independiente. Sin él, no cambia ningún
+  archivo ni estado.
+- Agent Depot señala las instalaciones modificadas y nunca las sobrescribe sin esa
+  confirmación explícita.
+- Los Skills de versión desconocida se notifican pero no pueden seleccionarse.
+- Los fallos independientes se resumen después de que terminen los demás candidatos.
+- Los comandos de actualización externos muestran su vector de argumentos exacto, el
+  directorio de trabajo, el destino y los cambios declarados, con una advertencia de que
+  Agent Depot no puede verificar ni revertir sus efectos secundarios.
+
+Con `--scope user-global`, `update apply` también acepta `--package <selection>`
+repetible, y `--all` incluye los Packages actualizables. Los Packages se ejecutan
+después de los Skills y las Apps. Cada Package seleccionado previsualiza su plan
+congelado. Cuando falta el recibo de actualización de un Package, ejecuta por separado
+`package approve --action update` antes de que se ejecute la CLI del Host.
+
+**Rutas controladas por el repositorio.** Un Skill registrado en una ruta de proyecto no
+canónica (fuera de `.agents/skills/<name>` y `.claude/skills/<name>`) está controlado por
+el repositorio, así que `--yes` por sí solo no lo actualiza. La previsualización imprime
+la ruta relativa. Repite la orden con `--confirm-path`, una vez por cada ruta de ese tipo:
+
+```sh
+agent-depot update apply --scope project --all --yes --confirm-path vendor/alpha
+```
+
+Las actualizaciones de Apps se describen en [Apps](#apps).
+
+## Apps
+
+Una App es una aplicación global de usuario que gestionas mediante una App recipe, un
+archivo JSON que escribes tú. Las Sources nunca proporcionan recipes y Agent Depot nunca
+las reescribe.
+
+### Recipes: ubicación, validación y aprobación
+
+Coloca las recipes en el directorio `apps/` junto al `sources.json` de cada usuario:
+
+- Linux y WSL: `${XDG_STATE_HOME:-~/.local/state}/agent-depot/apps`
+- Windows: `%APPDATA%\Agent Depot\apps`
 
 ```sh
 agent-depot app schema
@@ -761,31 +796,41 @@ agent-depot app list
 agent-depot app approve example --yes
 ```
 
-La validación previsualiza cada argv declarado y su ejecutable resuelto, pero nunca
-aprueba recipes (`validate --yes` se rechaza). Revisa la previsualización antes de
-usar `app approve <name> --yes`: la aprobación autoriza los comandos de versión, no
-solo un comportamiento de solo lectura. Los recibos de aprobación privados y escritos
-de forma atómica viven en el directorio hermano `app-approvals/` y están ligados a la
-ruta canónica del archivo y al hash exacto de su contenido. Si cambian los bytes, se
-requiere una nueva aprobación; restaurar los bytes aprobados restaura la aprobación.
-`app list` nunca aprueba recipes. Las recipes inválidas se muestran con sus motivos;
-la validación termina con código distinto de cero para recipes inválidas. Las recipes
-de otras plataformas se notifican como no aplicables y nunca se ejecutan. WSL cuenta
-como Linux y nunca ejecuta ejecutables cuyo realpath esté bajo `/mnt/<drive>/`; omite
-esos candidatos del PATH mientras busca ejecutables de Linux. Los comandos lanzan el
-candidato del PATH en lugar del realpath para que los shims y los binarios multicall
+1. `app validate` previsualiza cada argv declarado y su ejecutable resuelto. Nunca
+   aprueba una recipe (`validate --yes` se rechaza) y termina con código distinto de cero
+   para recipes inválidas. El esquema describe la estructura; `validate` además aplica
+   la seguridad de argv y la semántica de la expresión regular.
+2. Revisa esa previsualización y después ejecuta `app approve <name> --yes`. La
+   aprobación autoriza los comandos de versión de la recipe, no solo un comportamiento de
+   solo lectura.
+3. `app list` nunca aprueba recipes. Muestra las recipes inválidas con sus motivos.
+
+Los recibos de aprobación son archivos privados escritos de forma atómica en el
+directorio hermano `app-approvals/`. Están asociados a la ruta canónica del archivo y al
+hash exacto de su contenido. Si los bytes cambian, hace falta aprobar de nuevo; si
+restauras los bytes aprobados, se restaura la aprobación.
+
+Las recipes de otra plataforma se notifican como no aplicables y nunca se ejecutan. WSL
+cuenta como Linux. Nunca ejecuta ejecutables cuyo realpath esté bajo `/mnt/<drive>/` y
+omite esos candidatos del PATH al buscar ejecutables de Linux. Los comandos lanzan el
+candidato del PATH, no el realpath, para que los shims y los binarios multicall
 conserven su identidad.
 
-Los campos obligatorios son `name`, `install`, `update`, `uninstall` y `version`. Los
-pasos del ciclo de vida contienen `argv`, `manual` o ambos; el texto manual nunca se
-ejecuta. `version` contiene un `argv` seguro sin shell y un `pattern` de expresión
-regular de JavaScript con un grupo de captura. Los comandos se ejecutan desde el
-directorio personal del usuario. Una comprobación de versión sin éxito o no
-resoluble significa no instalado. El esquema describe la estructura; `app validate`
-además impone la seguridad del argv y la semántica de la expresión regular.
+### Campos de una recipe
 
-Un paso del ciclo de vida que necesita varios comandos pone los adicionales en
-`then`, después de su propio `argv`:
+Los campos obligatorios son `name`, `install`, `update`, `uninstall` y `version`.
+
+- Un paso del ciclo de vida contiene `argv`, `manual` o ambos. Agent Depot nunca ejecuta
+  el texto de `manual`.
+- `version` contiene un `argv` seguro sin shell y un `pattern` de expresión regular de
+  JavaScript con un grupo de captura. Una comprobación de versión sin éxito o no
+  resoluble significa que la App no está instalada.
+- Los comandos se ejecutan desde el directorio personal del usuario.
+
+#### Varios comandos en un paso
+
+Un paso del ciclo de vida que necesita varios comandos lista los adicionales en `then`,
+después de su propio `argv`:
 
 ```json
 "install": {
@@ -794,22 +839,29 @@ Un paso del ciclo de vida que necesita varios comandos pone los adicionales en
 }
 ```
 
-`then` sirve en `install`, `update`, `uninstall` y en cada paso de Host de
-`setup`/`teardown`. Necesita el `argv` del paso, y cada entrada lleva solo un
-`argv` que cumple las mismas reglas de seguridad. Las previsualizaciones muestran
-cada comando como `<paso>.then[n]` (por ejemplo `install.then[1]` o
-`setup.pi.then[1]`). Los comandos se ejecutan en orden cuando `argv` termina bien,
-y el paso es una unidad: el primer comando que falla o no puede arrancar detiene el
-paso, no se comprueba la versión y no se registra la App. La App puede quedar
-instalada pero sin registrar; vuelve a ejecutar el paso cuando hayas corregido la
-causa. `--manual-done` da por hecho el texto manual del paso y nunca ejecuta los
-comandos de `then`. Una receta que usa `then` necesita Agent Depot 0.6.20 o
-posterior; las versiones anteriores la rechazan por tener un campo no admitido.
+- `then` funciona en `install`, `update`, `uninstall` y en cada paso de Host de
+  `setup`/`teardown`. Necesita el `argv` del paso. Cada entrada contiene solo un `argv`,
+  que sigue las mismas reglas de seguridad.
+- Las previsualizaciones muestran cada comando como `<step>.then[n]`, por ejemplo
+  `install.then[1]` o `setup.pi.then[1]`.
+- Los comandos se ejecutan en orden después de que `argv` tenga éxito. El paso es una
+  unidad.
+- El primer comando que falla, o que no puede arrancar, detiene el paso. La comprobación
+  de versión no se ejecuta y el seguimiento no cambia.
+- Un fallo de `then` puede dejar el efecto del paso aplicado en parte. El seguimiento
+  queda como estaba: una actualización mantiene la versión anterior registrada, una
+  desinstalación sigue registrada, y una instalación, `setup` o `teardown` no registra
+  nada. Vuelve a ejecutar el paso cuando hayas corregido la causa.
+- `--manual-done` da fe del texto `manual` del paso y nunca ejecuta comandos `then`.
+  Cuando un paso tiene `argv`, `manual` y `then`, redacta el texto `manual` para que
+  también cubra los comandos `then`.
+- Una recipe que usa `then` necesita Agent Depot 0.6.20 o posterior. Las versiones
+  anteriores la rechazan como campo no admitido.
 
 ### Instalar, actualizar y desinstalar
 
 ```sh
-agent-depot app install example          # solo previsualización; termina con código distinto de cero hasta que se confirma
+agent-depot app install example          # solo previsualiza; termina con código distinto de cero hasta confirmar
 agent-depot app install example --yes
 agent-depot app update example --yes
 agent-depot app uninstall example --yes
@@ -817,30 +869,64 @@ agent-depot app setup example --host pi --host codex --yes
 agent-depot app teardown example --host pi --yes
 ```
 
-Cada paso previsualiza su texto argv/manual, el ejecutable resuelto, el directorio de
-trabajo (el directorio personal del usuario) y el entorno. Las instrucciones
-manuales solo se ofrecen cuando un proceso no puede iniciarse, nunca tras una salida con código distinto de
-cero (que se notifica con stdout/stderr). Ejecuta tú mismo las instrucciones manuales
-mostradas y después certifica la finalización sin volver a ejecutar el argv:
+Cada paso previsualiza su argv o texto manual, el ejecutable resuelto, el directorio de
+trabajo personal y el entorno.
+
+**Alternativa manual.** Si el `argv` propio de un paso no puede lanzarse, Agent Depot
+recurre al texto `manual` del paso. Un código de salida distinto de cero nunca activa la
+alternativa; Agent Depot lo notifica con stdout y stderr. Un comando `then` que no puede
+lanzarse hace fallar el paso y no recurre a `manual`. Cuando un paso recurre a la
+alternativa, ejecuta tú mismo las instrucciones manuales mostradas y después da fe de
+que se completó, sin volver a ejecutar `argv`:
 
 ```sh
 agent-depot app install example --manual-done --yes
 agent-depot app uninstall example --manual-done --yes
 ```
 
-`--yes` por sí solo no certifica la finalización manual. La instalación registra una
-versión solo cuando la comprobación de versión tiene éxito. La desinstalación
-mantiene el seguimiento mientras la versión siga teniendo éxito;
-`agent-depot app uninstall example --forget --yes` elimina explícitamente el
-seguimiento sin ejecutar ningún comando de la recipe, incluso si la recipe ya no
-existe. Los registros atómicos por App viven en el directorio hermano
-`app-installations/`. La desinstalación no ejecuta implícitamente el teardown de Host.
+`--yes` por sí solo no da fe de la finalización manual. Recuerda que `--manual-done` no
+ejecuta comandos `then`.
+
+**Seguimiento.**
+
+- La instalación registra una versión solo cuando la comprobación de versión tiene éxito.
+- La desinstalación mantiene el seguimiento mientras la comprobación de versión siga
+  teniendo éxito.
+- `agent-depot app uninstall example --forget --yes` elimina el seguimiento sin ejecutar
+  ningún comando de la recipe, incluso si la recipe ya no existe.
+- Agent Depot guarda un registro atómico por App en el directorio hermano
+  `app-installations/`.
+- La desinstalación no ejecuta el teardown de Host de forma implícita.
+
+**Comandos no interactivos.** Los comandos del ciclo de vida de las Apps ignoran stdin
+(EOF), igual que el ejecutor de comandos de Skills, y no tienen tiempo límite de
+ejecución. Las recipes deben usar indicadores no interactivos; coloca los instaladores
+que necesitan un terminal en pasos `manual`. EOF hace que los avisos que leen stdin
+fallen en lugar de esperar, pero un proceso que ignora EOF aún puede bloquearse y debes
+cancelarlo tú. Agent Depot limita a 1 MiB cada uno el stdout y el stderr capturados de
+una App, y los fallos muestran solo los últimos 4 KiB.
+
+### Setup y teardown para Hosts
+
+`app setup` y `app teardown` aceptan solo los Hosts que la recipe declara para esa
+acción.
+
+- Agent Depot previsualiza todos los pasos seleccionados antes de ejecutar ninguno.
+- Cada Host obtiene su propio resultado, y un fallo no detiene a los demás Hosts.
+- Para la finalización manual, vuelve a ejecutar el Host seleccionado con
+  `--manual-done --yes`. Esto comprueba la versión de la App, no la conexión con el Host.
+- Las acciones de Host nunca cambian el seguimiento de la App instalada.
+
+### Actualizar Apps
 
 `app list` y `update check --scope user-global` resuelven las últimas versiones desde
-GitHub Releases, npm o un `latest.argv` aprobado. Las consultas ausentes o fallidas
-son desconocidas y nunca se ofrecen como actualizaciones. Las peticiones HTTP
-públicas no envían credenciales, rechazan redirecciones, limitan las respuestas a
-1 MiB y expiran a los cinco segundos.
+GitHub Releases, npm o el `latest.argv` aprobado. Una búsqueda ausente o fallida es
+`unknown` y nunca se ofrece como actualización. Las solicitudes HTTP públicas no envían
+credenciales, rechazan redirecciones, limitan las respuestas a 1 MiB y vencen a los
+cinco segundos. Los fallos de búsqueda muestran su motivo (redirección, límite de
+tasa, estado HTTP, tiempo de espera, respuesta demasiado grande o inválida). `app list`
+comprueba las Apps de forma concurrente y conserva el orden del listado, y el fallo de
+una App no oculta otras Apps ni actualizaciones de Skills.
 
 ```sh
 agent-depot update apply --scope user-global --all --yes
@@ -848,90 +934,111 @@ agent-depot update apply --scope user-global --skill 0 --app example --yes
 agent-depot app update example --manual-done --yes
 ```
 
-`--all` incluye Apps y Skills; repite `--app <name>` para seleccionar Apps junto con
-Skills. Las actualizaciones de Apps se ejecutan **después de los Skills** en el mismo
-lote. Las Apps son solo globales de usuario; `--all --scope project` omite las Apps.
-Cada paso seleccionado se previsualiza antes de la confirmación del lote; los fallos
-independientes no detienen las actualizaciones restantes. Los resultados manuales del
-lote se completan por separado con `app update --manual-done`. Las actualizaciones
-registran la versión confirmada por el comando de versión de la recipe, no la
-respuesta del registro. Las actualizaciones requieren un cambio de versión; las
-versiones sin cambios fallan sin reescribir el seguimiento de lo instalado. Una `v`
-inicial y los cambios de SemVer que solo afectan a los metadatos de compilación
-cuentan como sin cambios, igual que en las comprobaciones de disponibilidad. Los
-resultados correctos muestran `installed <old> -> <new> (latest <latest>)`, incluso
-cuando new difiere de latest. Una previsualización/recurso manual de actualización
-confirmado guarda evidencia privada de versión en el directorio hermano
-`app-pending-updates/`, de modo que una invocación posterior de `--manual-done` pueda
-comparar con la versión previa a la actualización. Una finalización manual
-certificada consume esta evidencia incluso en caso de fallo; obtén una nueva
-previsualización confirmada antes de reintentar.
+- `--all` incluye Apps y Skills. Repite `--app <name>` para seleccionar Apps junto a
+  Skills.
+- Las actualizaciones de Apps se ejecutan **después de los Skills** en el mismo lote.
+- Las Apps son solo globales de usuario; `--all --scope project` omite las Apps.
+- Agent Depot previsualiza cada paso seleccionado antes de la confirmación del lote. Los
+  fallos independientes no detienen las demás actualizaciones.
+- Completa por separado los resultados manuales de un lote con
+  `app update --manual-done`.
 
-La comparación estricta de SemVer ignora una `v` inicial, ordena las prereleases y no
-ofrece una degradación cuando la versión instalada es igual o posterior a la última.
-Las versiones que no son SemVer usan una desigualdad opaca y **pueden ofrecer una
-degradación**. GitHub `/releases/latest` excluye borradores y prereleases; npm usa
-`dist-tags.latest` de los metadatos del paquete. `app list` comprueba las Apps de
-forma concurrente, conservando el orden del listado. El fallo de la comprobación de
-una App no oculta otras Apps ni las actualizaciones de Skills. Los fallos de consulta
-muestran sus motivos (redirección, límite de peticiones, estado HTTP, tiempo de
-espera agotado, respuesta demasiado grande o inválida).
+**Qué registra una actualización.** La versión que confirma el comando de versión de la
+recipe, no la respuesta del registro. Una actualización necesita una versión distinta; una
+versión sin cambios falla sin reescribir el seguimiento instalado. Una `v` inicial, o un
+cambio solo en los metadatos de compilación de SemVer, cuenta como sin cambios, igual que
+en las comprobaciones de disponibilidad. Un resultado correcto muestra
+`installed <old> -> <new> (latest <latest>)`, incluso cuando `<new>` difiere de
+`<latest>`.
 
+**Actualizaciones manuales.** Una previsualización o alternativa de actualización manual
+confirmada guarda evidencia privada de versión en el directorio hermano
+`app-pending-updates/`, de modo que una llamada posterior con `--manual-done` pueda
+comparar con la versión previa a la actualización. Una finalización manual atestiguada
+consume esa evidencia incluso si falla; obtén una nueva previsualización confirmada antes
+de reintentar.
 
-Los comandos del ciclo de vida de las Apps no son interactivos: stdin se ignora
-(EOF), como en el ejecutor de comandos de Skills existente, y no hay tiempo límite de
-ejecución. Las recipes deben usar indicadores no interactivos; los instaladores que
-requieren un terminal pertenecen a los pasos `manual`. EOF hace que los avisos
-basados en stdin fallen en lugar de esperar una entrada, pero un proceso que ignore
-EOF aún puede quedarse colgado; cancélalo manualmente. Los stdout y stderr
-capturados de las Apps están limitados cada uno a 1 MiB; los fallos muestran solo
-sus últimos 4 KiB.
+**Comparación de versiones.** La comparación SemVer estricta ignora una `v` inicial,
+ordena las prereleases y no ofrece una degradación cuando la versión instalada es igual o
+posterior a la última. Las versiones que no son SemVer usan desigualdad opaca y **pueden
+ofrecer una degradación**. `/releases/latest` de GitHub excluye borradores y
+prereleases; npm usa `dist-tags.latest` de los metadatos del paquete.
 
-El setup/teardown de Apps solo acepta Hosts declarados para esa acción. Todos los
-pasos seleccionados se previsualizan antes de la ejecución; cada Host obtiene un
-resultado y los fallos no detienen a los Hosts restantes. Para la finalización
-manual, vuelve a ejecutar el Host seleccionado con `--manual-done --yes`. Esto
-comprueba la versión de la App, no la integración con el Host. Las acciones de Host
-nunca cambian el seguimiento de Apps instaladas.
+### Eliminar una App recipe
+
+En la TUI, eliminar una App recipe comprueba primero su comando de versión aprobado y su
+estado de seguimiento.
+
+1. Si la App está instalada o registrada, la TUI ofrece el flujo de desinstalación
+   existente. `n` cancela la eliminación, y una desinstalación fallida conserva la
+   recipe.
+2. Tras una desinstalación verificada (o cuando la App no está instalada), una
+   previsualización separada confirma el borrado exclusivo del archivo o enlace de la
+   recipe.
+
+Los datos de la App y la configuración de Hosts nunca se eliminan de forma implícita.
+Repara una recipe inválida antes de comprobar el estado de su App. Una recipe de otra
+plataforma sigue siendo eliminable aunque aquí haya una App registrada con el mismo
+nombre. El estado registrado solo protege una recipe que se aplica aquí, o el archivo
+exacto de recipe desde el que se instaló la App.
 
 ## Packages
 
-Un Package es un bundle nativo del Host descubierto dentro de una Source registrada:
-un paquete de Pi (un `package.json` con una clave `pi`, la palabra clave
-`pi-package` o un directorio convencional específico de Pi, como `extensions/` o
-`prompts/`) o un plugin de Claude Code (un `.claude-plugin/plugin.json` vinculado
-por un `.claude-plugin/marketplace.json` dentro del repositorio). Los directorios
-`skills/` y `themes/` también son convencionales en Claude Code, por lo que un
-repositorio que solo contiene Skills compartidos no se identifica como paquete de Pi. Un mismo repositorio puede
-ser ambas cosas, como `pstack-claude`. V1 solo admite los Hosts Pi y Claude Code; el
-empaquetado de Codex y OpenCode, los paquetes de Pi procedentes de npm y los Packages
-de ámbito de proyecto quedan aplazados.
+Un Package es un bundle nativo del Host que Agent Depot encuentra dentro de una Source
+registrada. Existen dos tipos:
 
-Agent Depot no copia el contenido de un bundle. Lee el manifiesto del bundle en un
-inventario de componentes tipado, deriva los comandos propios del Host a partir de esa
-declaración, los ejecuta mediante el ejecutor de comandos sin shell tras la aprobación
-y lee el estado instalado de archivos propiedad del Host. Agent Depot lee esos
-archivos y nunca los escribe. Para Pi, el ajuste `packages` de
-`~/.pi/agent/settings.json` identifica un paquete configurado. Agent Depot verifica
-después el checkout bajo `$PI_CODING_AGENT_DIR/git` (o `~/.pi/agent/git` si la
-variable no está definida): la raíz del checkout, `origin`, el commit `HEAD` y el
-`package.json` de ese commit. Si no puede verificar la raíz, el origen o `HEAD`, el
-paquete sigue instalado, pero su versión no está disponible. Si los cambios locales
-hacen que el checkout esté modificado, Agent Depot muestra la versión de `HEAD`, pero
-no usa el commit para evaluar actualizaciones. Installations y `package inspect`
-indican `(HEAD; local changes)` en la etiqueta. La fila de Installations muestra
-`update not checked · local changes`; Updates sigue indicando `cannot assess` y no
-ofrece el Package para actualizar. Tanto los cambios en archivos controlados como
-los archivos sin seguimiento cuentan; Agent Depot no ignora archivos
-de bloqueo ni otros archivos locales. La versión del manifiesto sirve para mostrar
-información, pero no demuestra que el checkout coincida con la Source seleccionada.
-La evaluación de actualizaciones compara el commit de un checkout limpio con el
-commit disponible de la Source mediante la ascendencia en el historial en caché.
-Para Claude, Agent Depot lee los archivos de estado de plugins y marketplaces. El
-Host posee lo que está instalado. Agent Depot posee el registro de selección y el
-recibo de lo que delegó. Mientras un Package está seleccionado o confirmado como instalado, sus
-Skills declarados no pueden adoptarse ni instalarse por separado. Un descriptor
-descubierto, por sí solo, no reserva sus Skills.
+- **Un paquete de Pi**: un `package.json` con una clave `pi` o la palabra clave
+  `pi-package`, o un repositorio con un directorio específico de Pi (`extensions/`
+  o `prompts/`).
+- **Un plugin de Claude Code**: un `.claude-plugin/plugin.json` vinculado por un
+  `.claude-plugin/marketplace.json` dentro del repositorio.
+
+Los directorios `skills/` y `themes/` también son ubicaciones predeterminadas de Claude
+Code, por lo que un paquete de Pi convencional necesita un directorio específico de Pi.
+Por eso un repositorio corriente de Skills compartidos no se identifica como paquete de
+Pi. Un mismo repositorio puede ser ambos tipos, como `pstack-claude`.
+
+V1 solo admite los Hosts Pi y Claude Code. El empaquetado de Codex y OpenCode, los
+paquetes de Pi procedentes de npm y los Packages de ámbito de proyecto quedan aplazados
+(consulta [Limitaciones](#limitaciones)).
+
+### Cómo gestiona Agent Depot un Package
+
+Agent Depot no copia el contenido de un bundle. En su lugar:
+
+1. Lee el manifiesto del bundle en un inventario de componentes tipado.
+2. Deriva los comandos propios del Host a partir de esa declaración.
+3. Los ejecuta mediante el ejecutor de comandos sin shell tras tu aprobación.
+4. Lee el estado instalado de archivos propiedad del Host. Nunca escribe esos archivos.
+
+El Host posee lo que está instalado. Agent Depot posee el registro de selección y el
+recibo de lo que delegó. Mientras un Package está seleccionado o confirmado como
+instalado, sus Skills declarados no pueden adoptarse ni instalarse por separado. Un
+descriptor descubierto, por sí solo, no reserva sus Skills.
+
+**De dónde procede el estado instalado.**
+
+- **Pi.** El ajuste `packages` de `~/.pi/agent/settings.json` identifica un paquete
+  configurado. Agent Depot verifica después el checkout bajo `$PI_CODING_AGENT_DIR/git`
+  (o `~/.pi/agent/git` si la variable no está definida): la raíz del checkout, `origin`,
+  el commit `HEAD` y el `package.json` de ese commit.
+- **Claude Code.** Agent Depot lee los archivos de estado de plugins y marketplaces.
+
+**Cuando el checkout de Pi no puede verificarse por completo.**
+
+- Si no puede verificar la raíz, el origen o `HEAD`, el Package sigue instalado, pero su
+  versión no está disponible.
+- Si los cambios locales hacen que el checkout esté modificado, Agent Depot sigue
+  mostrando la versión de `HEAD`, pero retiene el commit, así que Updates indica
+  `cannot assess`. Installations y `package inspect` marcan esa etiqueta como
+  `(HEAD; local changes)`, y la fila de Installations muestra
+  `update not checked · local changes`. Updates no ofrece el Package para actualizar.
+  Cuentan tanto los cambios en archivos controlados como los archivos sin seguimiento;
+  Agent Depot no ignora archivos de bloqueo ni otros archivos locales.
+- La versión del manifiesto sirve para mostrar información, pero no demuestra que el
+  checkout coincida con la Source seleccionada. La evaluación de actualizaciones compara
+  el commit de un checkout limpio con el commit disponible de la Source, mediante la
+  ascendencia en el historial de la Source en caché.
 
 ### Añadir una Source y descubrir sus bundles
 
@@ -1047,15 +1154,19 @@ comando del Host y deja la instalación del Host tal cual.
 - Un plugin de Claude sin vinculación a un marketplace dentro del repositorio se
   informa pero no es instalable.
 - Agent Depot no usa la salida en prosa de la CLI del Host, incluido `pi list`, como
-evidencia del estado instalado. Para Pi, combina el ajuste de solo lectura con
-evidencia del checkout verificado. Para Claude, lee los archivos de estado del Host.
-Nunca escribe esos archivos.
+  evidencia de que un Package está instalado. Para Pi, combina el ajuste de solo lectura
+  con la evidencia del checkout verificado. Para Claude, lee los archivos de estado del
+  Host. Nunca escribe esos archivos del Host.
 
-## Panel de agentes de Pi
+## Profiles
 
-Agent Depot también incluye una extensión de Pi con el panel `/agents`. Muestra estado, actividad y consumo medido desde un proveedor conectado, con los agentes en ejecución primero y los más nuevos antes que los antiguos. Es un Package, no un Skill ni una App. Instalarlo junto a pstack requiere el adaptador coordinado de snapshots para evitar dos comandos `/agents`; sin proveedor, informa de que no hay datos disponibles. Consulta los [detalles de instalación y del proveedor](docs/pi-agents-panel.md).
+Un Profile lleva tus elecciones portables globales de usuario a otra máquina: elecciones
+de descubrimiento de Sources, selecciones de Skills, App recipes y selecciones de
+Packages. Nunca transporta estado instalado ni aprobaciones. La exportación y la
+importación están disponibles en la línea de comandos y en la vista Profile de la TUI
+(consulta el [flujo de Profile](#flujo-de-profile)).
 
-## Exportar un Profile global de usuario
+### Exportar un Profile
 
 Exporta las elecciones portables a otra máquina o guárdalas en git:
 
@@ -1067,43 +1178,57 @@ agent-depot export --no-sources --no-skills --app my-tool --app another-tool
 agent-depot export --package git:<source-id>::pi:.
 ```
 
-Todo lo portable se selecciona por defecto. `--no-sources`, `--no-skills`,
-`--no-apps` y `--no-packages` excluyen bloques; `--source <id|url>`,
-`--skill <path|name>`, `--app <name>` y `--package <selection>`, que son repetibles,
-restringen cada bloque de forma independiente. Las selecciones desconocidas y
-combinar el filtro de inclusión de un bloque con su indicador `--no-*` son errores.
+**Elige qué exportar.** Todo lo portable se selecciona por defecto.
 
-La salida estándar contiene solo JSON; stderr muestra la previsualización y los
-motivos de exclusión. `--out` requiere un archivo nuevo (los archivos existentes y
-los enlaces simbólicos no se reemplazan). Los Profiles contienen URL de Git canónicas con su inclusión en el descubrimiento,
-selecciones individuales de Skills con sus políticas de versión, Hosts y métodos de
-usuario registrados, recipes de App completas (incluidas las de otras plataformas) y
-selecciones de Package como declaraciones, con su origen Source completo,
-coordenadas de Host y política de versión. Un Profile v2 también puede incluir
-intención de réplica, solo con la identidad de Skills, Apps y Packages cuya
-instalación se confirmó en la máquina de origen. No incluye estado de instalación,
-recibos, aprobaciones ni rutas locales. El parser actual lee los
-Profiles v1 anteriores; los lectores antiguos que solo admiten v1 rechazan los v2.
-La exportación por CLI siempre escribe `included: true`; las elecciones de descubrimiento son transitorias, mientras que la
-TUI puede pasar elecciones de inclusión explícitas al núcleo de exportación
-compartido. La exportación no refresca Sources ni ejecuta comandos del ciclo de vida.
-Puede ejecutar la sonda existente de versión de App aprobada e inspeccionar Packages
-sin escritura para determinar la intención de réplica actual; un estado desconocido no
-se considera instalado y la inspección no reconcilia registros. Los recibos de Package
+- `--no-sources`, `--no-skills`, `--no-apps` y `--no-packages` excluyen un bloque.
+- `--source <id|url>`, `--skill <path|name>`, `--app <name>` y `--package <selection>`,
+  que son repetibles, restringen cada bloque de forma independiente.
+- Las selecciones desconocidas son errores, y también lo es combinar el filtro de
+  inclusión de un bloque con su indicador `--no-*`.
+
+**Salida.** La salida estándar contiene solo JSON; stderr muestra la previsualización y
+los motivos de exclusión. `--out` requiere un archivo nuevo, salvo que pases
+`--overwrite`, que reemplaza de forma atómica un archivo regular existente. Los
+directorios y los enlaces simbólicos nunca se reemplazan, y sobrescribir crea un archivo
+nuevo, por lo que no conserva los permisos, el propietario ni los enlaces duros del
+original. Una exportación que no selecciona nada no escribe nada (la CLI informa de un
+error).
+
+**Qué contiene un Profile.**
+
+- URL de Git canónicas con su inclusión en el descubrimiento.
+- Selecciones individuales de Skills con sus políticas de versión, Hosts y métodos de
+  usuario registrados.
+- Recipes de App completas, incluidas las de otras plataformas.
+- Selecciones de Package solo como declaraciones, con su origen Source completo,
+  coordenadas de Host y política de versión.
+- En un Profile v2, opcionalmente, intención de réplica solo con la identidad de Skills,
+  Apps y Packages cuya instalación se confirmó en la máquina de origen. Estas entradas no
+  incluyen estado de instalación, recibos, aprobaciones ni rutas locales.
+
+El parser actual lee los Profiles v1 anteriores, y los lectores antiguos que solo
+admiten v1 rechazan los v2. La exportación por CLI siempre escribe `included: true`. Las
+elecciones de descubrimiento son transitorias, mientras que la TUI puede pasar
+elecciones de inclusión explícitas al núcleo de exportación compartido.
+
+La exportación no refresca Sources ni ejecuta comandos del ciclo de vida. Para
+determinar la intención de réplica actual, puede ejecutar la sonda existente de versión
+de App aprobada e inspeccionar Packages sin escritura. Un estado desconocido no se
+considera instalado y la inspección no reconcilia registros. Los recibos de Package
 nunca viajan en un Profile.
 
-Las rutas locales y las credenciales evidentes no son portables. Los elementos no
-portables o inválidos se excluyen con sus motivos, al igual que los Skills no
-gestionados, propiedad de Apps y de proyecto, las ubicaciones/evidencia de
-instalación, los recibos de aprobación, el estado de las Apps instaladas, las
-actualizaciones pendientes y los recibos/estado instalado de los Packages. Las
-comprobaciones de portabilidad del texto libre de las
-recipes son conservadoras; revisa los Profiles antes de compartirlos: los secretos
-arbitrarios no pueden detectarse automáticamente.
+**Qué excluye la exportación.** Las rutas locales y las credenciales evidentes no son
+portables. Agent Depot excluye con sus motivos los elementos no portables o inválidos, y
+también los Skills no gestionados y propiedad de Apps, los Skills de proyecto, las
+ubicaciones y evidencia de instalación, los recibos de aprobación, el estado de las Apps
+instaladas, las actualizaciones pendientes y los recibos y el estado instalado de los
+Packages. Las comprobaciones de portabilidad del texto libre de las recipes son
+conservadoras. Revisa un Profile antes de compartirlo: Agent Depot no puede detectar
+secretos arbitrarios automáticamente.
 
-## Importar un Profile global de usuario
+### Importar un Profile
 
-Primero previsualiza y después confirma explícitamente la misma selección:
+Primero previsualiza y después confirma la misma selección:
 
 ```sh
 agent-depot import profile.json
@@ -1111,71 +1236,359 @@ agent-depot import profile.json --yes
 agent-depot import profile.json --no-apps --skill doctor-md-agents --yes
 ```
 
-La importación usa los mismos filtros independientes por bloque/nombre que la
-exportación, incluidos `--no-packages` y `--package <selection>`. Informa de **add**
-(añadir), **same** (igual, omitido) y **conflict**
-(conflicto, con la diferencia mostrada, omitido). Sin `--yes` no se escribe nada. Las
-elecciones existentes y los archivos en conflicto nunca se reemplazan. Un Profile
-producido por una versión más reciente de Agent Depot genera una advertencia, no un
-error.
+La importación usa los mismos filtros independientes por bloque y nombre que la
+exportación, incluidos `--no-packages` y `--package <selection>`. Informa de cada
+entrada como **add** (añadir), **same** (igual, omitida) o **conflict** (conflicto, con la
+diferencia mostrada, omitido). Sin `--yes` no se escribe nada. Nunca reemplaza las
+elecciones existentes ni los archivos en conflicto. Un Profile producido por una versión
+más reciente de Agent Depot genera una advertencia, no un error.
 
-Las adiciones confirmadas se ejecutan en orden: registro de Sources, Skills globales
-de usuario mediante las previsualizaciones de instalación refrescadas y las
-comprobaciones de seguridad normales, después las App recipes y a continuación las
-selecciones de Packages. Se conservan los
-Hosts, las políticas de versión y los métodos de usuario registrados. Incluso sin
-`--yes`, la previsualización de cada Skill a añadir muestra su Source, Hosts,
-política de versión y el argv completo de cada método proporcionado por el usuario,
-marcado como que se ejecuta solo tras la confirmación. La previsualización de
-instalación normal sigue apareciendo antes de la ejecución. Cada fallo se notifica
-de forma independiente y los elementos restantes continúan; cualquier elemento
-fallido hace que el comando termine con código distinto de cero.
+**Orden de las adiciones confirmadas.**
 
-Una selección de Package es solo una selección. La importación la reproduce mediante
-la acción `select` del flujo, que escribe un recibo solo para esa acción, cuya
-declaración no contiene ningún argv. No autoriza ninguna instalación ni actualización
-y no ejecuta ningún comando del Host, así que la importación nunca instala un Package.
+1. Registro de Sources.
+2. Skills globales de usuario, mediante las previsualizaciones de instalación
+   refrescadas y las comprobaciones de seguridad normales.
+3. App recipes.
+4. Selecciones de Packages.
 
-Las recipes, incluidas las de otras plataformas, llegan **sin aprobar** a `apps/`.
-Una recipe de destino con el mismo nombre bloquea la importación solo cuando su
-plataforma se solapa con la de la recipe entrante: las plataformas iguales se
-solapan, y una plataforma ausente se solapa con todas las plataformas. Las recipes
-de plataformas disjuntas pueden añadirse ambas. El JSON de recipe inválido usa su
-nombre y plataforma en bruto para la misma comprobación; los archivos de nombre
-desconocido se notifican con detalles de lectura/análisis sin bloquear Apps no
-relacionadas. Un Profile no puede contener recipes del mismo nombre cuya aplicabilidad
-de plataforma se solape. La importación nunca instala Apps ni ejecuta comandos de
-recipes. Revisa y aprueba las recipes aplicables con
-`agent-depot app approve <name> --yes` antes de usar sus comandos de ciclo de vida.
-La inclusión de una Source en el descubrimiento sigue siendo una elección transitoria
-del frontend, no un cambio persistente en una Source existente. Los Skills llevan su
-propia identidad de Source, por lo que omitir su bloque de Sources no fuerza el
-registro; la previsualización nombra las Sources no registradas que se obtendrán sin
+Se conservan los Hosts, las políticas de versión y los métodos de usuario registrados.
+Incluso sin `--yes`, la previsualización de cada Skill a añadir muestra su Source,
+Hosts, política de versión y el argv completo de cada método proporcionado por el
+usuario, marcado como que se ejecuta solo tras la confirmación. La previsualización de
+instalación normal sigue apareciendo antes de la ejecución. Cada fallo se notifica de
+forma independiente y los elementos restantes continúan; cualquier elemento fallido
+hace que el comando termine con código distinto de cero.
+
+**Packages.** Una selección de Package es solo una selección. La importación la
+reproduce mediante la acción `select` del flujo, que escribe un recibo solo para esa
+acción, y su declaración no contiene ningún argv. No autoriza ninguna instalación ni
+actualización y no ejecuta ningún comando del Host, así que la importación nunca instala
+un Package.
+
+**Apps.** Las recipes, incluidas las de otras plataformas, llegan **sin aprobar** a
+`apps/`. La importación nunca instala Apps ni ejecuta comandos de recipes. Revisa y
+aprueba las recipes aplicables con `agent-depot app approve <name> --yes` antes de usar
+sus comandos de ciclo de vida.
+
+- Una recipe de destino con el mismo nombre bloquea la importación solo cuando su
+  plataforma se solapa con la de la recipe entrante. Las plataformas iguales se solapan,
+  y una plataforma ausente se solapa con todas las plataformas. Las recipes de
+  plataformas disjuntas pueden añadirse ambas.
+- Un Profile no puede contener recipes del mismo nombre cuya aplicabilidad de plataforma
+  se solape.
+- El JSON de recipe inválido usa su nombre y plataforma en bruto para la misma
+  comprobación. Los archivos de nombre desconocido se notifican con detalles de
+  lectura y análisis, sin bloquear Apps no relacionadas.
+
+**Sources.** La inclusión de una Source en el descubrimiento sigue siendo una elección
+transitoria del frontend, no un cambio persistente en una Source existente. Los Skills
+llevan su propia identidad de Source, por lo que omitir su bloque de Sources no fuerza el
+registro. La previsualización nombra las Sources no registradas que se obtendrán sin
 registrarse. Las filas de Sources existentes explican cuándo la inclusión en el
 descubrimiento difiere pero no se importa.
 
-La pestaña **5 Import/Export** de la TUI empieza con el grupo padre **Sources**
-contraído. Dentro contiene grupos anidados para elecciones de Source, Skills, Apps y
-Packages; cada recurso muestra la identidad de su Source. **Installed replicas** y las
-notas de exportación son grupos separados. Usa las mismas previsualizaciones del núcleo
-compartido que la CLI.
-`e` exporta toda la selección marcada desde cualquier fila; `Enter` solo expande un grupo
-o previsualiza una nota, así que navegar nunca inicia una escritura. Las réplicas
-identifican recursos cuya instalación se confirmó en la máquina de origen; no incluyen el
-estado de instalación, las aprobaciones ni el contenido completo de la máquina. La
-importación solo añade; nunca transfiere aprobaciones ni instala automáticamente Apps o
-Packages. Las exclusiones y los conflictos no pueden seleccionarse.
+## TUI interactiva
 
-La exportación y la importación comparten un navegador de directorios que empieza en la
-raíz del proyecto, lista carpetas (y, al importar, archivos `.json`) y se mueve con
-`j`/`k` o las flechas. La exportación elige una carpeta y luego rellena
-`agent-depot-profile.json` en un campo editable que muestra la carpeta, el nombre y el destino (en un terminal bajo una ruta larga conserva su final, y la confirmación pagina el destino completo);
-`Ctrl+U` lo borra, un nombre sin extensión recibe `.json`, y un archivo o enlace
-simbólico existente se rechaza en ese paso para volver a escribirlo. La importación
-navega hasta un archivo existente; `f` alterna entre archivos `.json` y todos los
-archivos, y un archivo mal formado informa en línea mientras el navegador sigue abierto.
-La exportación solo crea un archivo nuevo; las exportaciones vacías no escriben nada (la
-CLI informa de un error). La importación añade las elecciones que faltan sin reemplazar
-las existentes. Las recipes importadas permanecen sin aprobar y la importación nunca
-instala Apps. Las selecciones de Package importadas se registran sin instalar ningún
-bundle y sin ejecutar ningún comando del Host.
+```sh
+agent-depot tui
+agent-depot tui --project <path>
+```
+
+La TUI es un front end de [Ink](https://github.com/vadimdemedes/ink) (React para
+terminales) sobre las mismas operaciones que la CLI. `--project <path>` la abre sobre
+ese directorio de proyecto.
+
+**Requisitos y pantalla.**
+
+- Necesita Node.js >= 24 y un terminal interactivo; en caso contrario, `tui` falla con
+  un error.
+- Usa la pantalla alternativa del terminal y vuelve a la pantalla anterior al salir. Se
+  adapta al redimensionado del terminal.
+- El encabezado con bordes muestra la versión del paquete en ejecución y las cinco
+  vistas numeradas.
+
+**Navegación.**
+
+- Cambia de vista con `1`-`5` o Tab/Shift+Tab. Sal con `q` (no mientras haya un aviso
+  abierto).
+- Las listas se desplazan cuando superan la altura del terminal. En Sources, Catalog,
+  Installations y Updates, `j`/`k` o las flechas mueven una fila, y `PageUp` y
+  `PageDown` avanzan una página visible.
+- La paleta Xeo distingue roles y estados; las confirmaciones con `y` se muestran en
+  negrita y verde.
+- Usa un terminal de al menos 40 columnas para revisar las notas de exportación de
+  Profile. Con 24 columnas, se recortan la pestaña del encabezado y el título de la nota.
+
+**Comportamiento del Catalog.**
+
+- Los grupos del Catalog muestran nombres de repositorio en lugar de ID de Git opacos.
+  Catalog e Installations empiezan con todos los grupos contraídos. Usa Enter o la
+  flecha derecha para abrir un grupo. Un filtro del Catalog expande automáticamente las
+  Sources que coinciden.
+- El Catalog informa de las Sources no disponibles una por una y mantiene navegables las
+  demás Sources. Para crear un espejo ausente, ve a Sources (`1`) y refresca con `r`.
+  Abrir el Catalog nunca inicia acceso a la red.
+
+### Vistas
+
+| Vista | Propósito |
+| --- | --- |
+| 1 Sources | Sources de Git (sus skills y Packages) y App recipes del usuario en una sola lista, con tipos `skills`/`app` y acciones contextuales. |
+| 2 Catalog | Skills y Packages disponibles, además de App recipes aplicables y aprobadas cuya ausencia se ha verificado. La instalación de una App tiene una previsualización y confirmación separadas. Las recipes inválidas o sin aprobar permanecen en Sources; un estado de App desconocido nunca se trata como ausencia. Los Packages que el Host confirma como instalados se ocultan; los seleccionados o con estado desconocido siguen visibles. Los Skills propiedad de Packages conservan su comportamiento actual. |
+| 3 Installations | Apps cuya instalación está confirmada, instalaciones de Skills gestionadas (globales de usuario y de proyecto), selecciones de Packages con pertenencia al Host y evidencia de versión mostradas por separado, y Skills globales de usuario no gestionados. Un registro de instalación de App permanece visible aunque caduque la aprobación de la recipe, pero sus acciones siguen exigiendo aprobación vigente. |
+| 4 Updates | Skills gestionados en el ámbito de proyecto y global de usuario, además de Apps y Packages globales de usuario instalados con una versión más reciente disponible. Las Apps desconocidas o no verificadas no se tratan como instaladas. |
+| 5 Profile | Exporta o importa elecciones portables globales de usuario. Consulta el [flujo de Profile](#flujo-de-profile) para ver la lista completa y los pasos del selector de archivos. |
+
+Teclas por vista (los avisos también aceptan `Esc` para cancelar y `y`/`n` para
+confirmar):
+
+| Vista | Teclas |
+| --- | --- |
+| Sources | `j`/`k` recorren Sources de Git y App recipes. `Enter` abre el Catalog para una Source de Git o previsualiza/aprueba una App recipe. Aprobarla no instala la App. `n` añade una Source de Git o guía la creación de recipes; `r` refresca Sources o recarga el estado de las recipes; `d` elimina. `space`/`a` solo marcan Sources de Git. Las previsualizaciones de refresco muestran todas las Sources seleccionadas; revisa cada fila física antes de `y`. `n` cancela. |
+| Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. `/` filtra y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
+| Installations | `Enter`/flechas expanden y contraen. En filas globales de usuario, `u` inicia la desinstalación de una App o de un Skill gestionado, o elimina un Skill no gestionado; los Skills de proyecto no se pueden eliminar. `h` o `i` añade Hosts a una instalación de Skill global de usuario, y `A` o `Enter` adopta un Skill no gestionado. `space` marca una hoja y `a` marca todas las hojas visibles; las acciones por lotes omiten las instalaciones de proyecto con un motivo. En una fila de App, `u` previsualiza la desinstalación y `h` selecciona setup/teardown; las recipes modificadas deben aprobarse de nuevo antes de ejecutar comandos. En una fila de Package, `i` previsualiza el plan de instalación congelado y lo ejecuta, aprobando antes el recibo si falta; `Enter` solo aprueba la declaración de instalación, `U` actualiza, `u` desinstala y `f` olvida el registro de selección. Cada una abre su propio panel, que se pagina cuando es más alto que el terminal: las flechas o PageUp/PageDown avanzan una página visible, `j`/`k` una fila, y `Review N of M` con la ventana de filas indica dónde estás. `y` y `n` responden desde cualquier página. Las filas de Package no se pueden marcar para acciones por lotes. |
+| Updates | Las actualizaciones se agrupan por Source, con Packages y Skills bajo cada Source y las Apps al final; cada grupo empieza contraído. `→`/`←` y `Enter` expanden y contraen un grupo, y `←` sobre una fila selecciona su grupo. `space` marca una actualización, o todas las actualizaciones disponibles del grupo resaltado, aunque esté contraído. `a` marca todas las actualizaciones disponibles, y `t`/`p`/`g` selecciona todo, el ámbito de proyecto o el global de usuario. `u` previsualiza las filas marcadas desde cualquier lugar, y `Enter` sobre una fila de actualización también; ninguna aplica actualizaciones. `r` vuelve a comprobar, y `Enter` o `→`/`←` sobre la línea "cannot be checked" la pliegan o despliegan. En una previsualización, las flechas o PageUp/PageDown avanzan una página visible y `j`/`k` una fila. Revisa todas las filas antes de `y`; `n` cancela. Las filas desconocidas son informativas. Packages y Apps son solo globales de usuario; los Packages necesitan aprobación de acción antes de ejecutar una actualización. |
+| Profile | Pulsa `e` para exportar o `i` para importar. Consulta el [flujo de Profile](#flujo-de-profile) para ver la navegación, la selección, las previsualizaciones y las cancelaciones. |
+
+### Flujo de Profile
+
+La vista Profile transfiere elecciones portables globales de usuario. No
+transfiere instalaciones ni aprobaciones. Exportación e importación empiezan en
+la raíz del proyecto, salvo que la aplicación indique otro directorio inicial.
+
+#### Exportar
+
+1. Pulsa `e` en la vista Profile para crear y abrir la lista de exportación.
+   El grupo **Sources**, contraído al inicio, contiene grupos anidados para
+   Sources, Skills, Apps y Packages; las filas de recursos muestran la identidad
+   de su Source. **Installed replicas** y **Export notes**
+   son grupos separados. Pulsa `Enter` o las flechas para expandir o contraer un
+   grupo. `Enter` sobre una nota de exportación muestra sus detalles; nunca
+   inicia la exportación.
+2. Usa `j`/`k` o las flechas para moverte, `space` para alternar una fila
+   seleccionable y `a` para seleccionar todo o borrar la selección. Los
+   elementos excluidos y las filas informativas no se pueden seleccionar.
+   Pulsa `e` en cualquier fila para exportar toda la selección marcada. Si no hay ningún recurso
+   portable seleccionado, no se escribe nada. Pulsa `Esc` para salir de la
+   lista.
+3. Elige una carpeta de destino. Muévete con `j`/`k` o las flechas; pulsa
+   `Enter` para abrir una carpeta o selecciona **Use this folder** para elegir
+   la carpeta actual. Usa Izquierda o Retroceso para subir a la carpeta
+   superior. Pulsa `p` para mostrar la ruta completa, que se desplaza con `j`/`k` o
+   `PageUp`/`PageDown` si es más alta que el terminal, y otra vez `p` para volver
+   al listado. En un terminal bajo, el selector acorta la ruta y las indicaciones
+   de teclas a una línea cada una para que la lista de carpetas siga visible.
+   `Esc` vuelve a la lista de exportación.
+4. Edita el nombre del archivo. El valor predeterminado es
+   `agent-depot-profile.json`. `Ctrl+U` borra el nombre y se añade `.json` si
+   falta una extensión. El editor muestra la carpeta, el nombre y el destino; en un terminal bajo, una
+   carpeta o un destino largos conservan su final tras un `…` (la confirmación del
+   paso siguiente muestra el destino completo). Pulsa `Enter` para revisarla. Si la ruta ya existe, incluido un enlace simbólico,
+   aparece un error en línea y puedes elegir otro nombre; la exportación nunca
+   sobrescribe. `Esc` vuelve al selector de carpetas.
+5. Revisa la previsualización de exportación, incluidas las exclusiones y
+   advertencias. Usa `j`/`k` para avanzar una fila y las flechas o
+   `PageUp`/`PageDown` para avanzar una página visible. Pulsa `y` para escribir
+   el archivo nuevo. Pulsa `n` o `Esc` para cancelar y volver al editor del
+   nombre. Los resultados muestran la ruta final.
+
+#### Importar
+
+1. Pulsa `i` en la vista Profile para abrir el selector de archivos. Al
+   principio muestra archivos `.json` y carpetas. Pulsa `f` para mostrar todos
+   los archivos y otra vez `f` para filtrar de nuevo por `.json`. Navega con
+   `j`/`k` o las flechas; pulsa `Enter` para abrir una carpeta o seleccionar un
+   archivo, e Izquierda o Retroceso para subir a la carpeta superior. Pulsa `p`
+   para mostrar la ruta completa (se desplaza con `j`/`k` o `PageUp`/`PageDown`
+   si es larga) y otra vez `p` para volver. `Esc` vuelve a la vista Profile.
+2. El archivo seleccionado se analiza y previsualiza. Si no es válido o no se puede
+   leer, aparece un error en línea y el selector permanece abierto para elegir otro
+   archivo. La lista de importación está agrupada: las adiciones por Source (las App
+   recipes en su propio grupo), después las entradas **Unchanged** (contraídas,
+   omitidas) y los **Conflicts** (omitidos, cada uno con un motivo de una línea). Cada
+   fila indica qué hace la importación, y solo se pueden seleccionar las adiciones. Usa
+   `space` para alternar una fila, `a` para seleccionar todas las adiciones o borrar la
+   selección, y `Enter` para previsualizar las adiciones seleccionadas. Pulsa `Esc` para
+   volver a la vista Profile.
+3. Revisa la previsualización exacta de importación. Usa `j`/`k` para avanzar
+   una fila y las flechas o `PageUp`/`PageDown` para una página visible. Pulsa
+   `y` para aplicar las adiciones seleccionadas, o `n`/`Esc` para cancelar y
+   volver a la lista de importación. Se informa del resultado de cada elemento;
+   un fallo no detiene las demás adiciones.
+
+Las recipes importadas siguen sin aprobarse. La importación no instala Apps ni
+Packages ni ejecuta comandos del Host. Las réplicas solo describen identidades
+en la máquina de origen; no transfieren aprobaciones ni estado de instalación.
+
+### Previsualizaciones
+
+Las demás previsualizaciones desplazables de la TUI muestran todas las declaraciones y los términos de ejecución. Usa `j`/`k` para avanzar una fila o las flechas y `PageUp`/`PageDown` para avanzar una página visible. Las previsualizaciones de Apps, recipes, actualización de Sources y Updates solo aceptan `y` después de mostrar cada fila física; si cambias el tamaño del terminal, revisa las filas que aún no se han mostrado. Los paneles de Packages y las confirmaciones de Profile muestran la misma ventana de filas y aceptan `y`/`n` desde cualquier página.
+
+
+### Modelo de seguridad en la TUI
+
+- No se escribe nada antes de una previsualización y un `y` explícito. Exponer un
+  skill a un Host adicional necesita una segunda confirmación, separada, como
+  `--confirm-additional-host`.
+- Una instalación refresca su Source Git antes de la previsualización, de modo que el
+  contenido que confirmas es el contenido que se aplica. La vista Updates refresca
+  las Sources Git en uso cuando entras en ella y con `r`.
+- Una acción de Package previsualiza la declaración congelada y los comandos exactos
+  del Host. Si falta el recibo de la acción, el primer `y` lo aprueba y un segundo `y`
+  ejecuta el comando del Host; una acción ya aprobada se ejecuta con el primer `y`.
+  `n` o `Esc` en cualquiera de las dos puertas cancela sin aprobar ni ejecutar nada.
+  Listar y recargar Packages nunca ejecuta un comando del Host.
+- La Source integrada es fija: se muestra como una fila no seleccionable y no puede
+  refrescarse ni eliminarse.
+- La eliminación es solo global de usuario. Las instalaciones de proyecto se listan,
+  pero la desinstalación de proyecto no está admitida (`u` sobre una fila de proyecto
+  muestra un mensaje).
+- Los skills no gestionados se eliminan solo desde las rutas listadas en la
+  previsualización. Un enlace simbólico se elimina como enlace; su destino nunca se
+  toca.
+- Las instalaciones y eliminaciones por lotes se aplican elemento a elemento; un
+  fallo no detiene a los demás y cada elemento informa de su propio resultado.
+
+Consulta [docs/adr](https://github.com/iseoane/agent-depot/tree/main/docs/adr) para ver
+las decisiones que hay detrás de la TUI.
+
+## Panel de agentes de Pi
+
+Agent Depot también incluye una extensión de Pi con el panel `/agents`. Muestra estado, actividad y consumo medido desde un proveedor conectado, con los agentes en ejecución primero y los más nuevos antes que los antiguos. Es un Package, no un Skill ni una App. Instalarlo junto a pstack requiere el adaptador coordinado de snapshots para evitar dos comandos `/agents`; sin proveedor, informa de que no hay datos disponibles. Consulta los [detalles de instalación y del proveedor](docs/pi-agents-panel.md).
+
+## Configuración y caché
+
+Agent Depot guarda el catálogo de Sources y los registros de instalación globales de
+usuario juntos en un único archivo de estado:
+
+| Plataforma | `sources.json` |
+| --- | --- |
+| Linux y otras plataformas Unix | `$XDG_STATE_HOME/agent-depot/sources.json`, o `~/.local/state/agent-depot/sources.json` cuando `XDG_STATE_HOME` no está definida. |
+| Windows | `%APPDATA%/Agent Depot/sources.json` (con respaldo en el directorio `AppData/Roaming` del usuario). |
+
+Los espejos Git se almacenan en caché por separado del catálogo:
+
+| Plataforma | Caché de espejos Git |
+| --- | --- |
+| Linux y otras plataformas Unix | `$XDG_CACHE_HOME/agent-depot/git-sources`, o `~/.cache/agent-depot/git-sources`. |
+| Windows | `%LOCALAPPDATA%/Agent Depot/git-sources`. |
+
+Las App recipes viven en un directorio `apps/` junto a `sources.json`, con sus
+aprobaciones y registros en directorios hermanos; consulta [Apps](#apps).
+
+## Recuperación y doctor
+
+`agent-depot doctor` diagnostica las averías habituales. Es de solo lectura salvo que
+pidas reparar:
+
+```sh
+agent-depot doctor
+agent-depot doctor --json
+agent-depot doctor --fix
+```
+
+**Qué comprueba.**
+
+- La instalación global de npm: falta del acceso `agent-depot`, directorios temporales
+  que deja una instalación interrumpida y varias copias en el PATH.
+- Los archivos de estado de Sources y Packages, y las cachés de Sources.
+- Los enlaces de Skills rotos en `~/.agents/skills` y `~/.claude/skills`.
+- Las recipes de Apps inválidas.
+- La ausencia de los CLI de Pi o Claude.
+
+Doctor solo lee archivos locales. No usa la red, no refresca Sources y no ejecuta
+ningún CLI de Host.
+
+**Qué informa.** Cada hallazgo es un `error` o un `warning` con la siguiente acción,
+agrupado por área. `--json` imprime
+`{ "ok", "findings": [{ "area", "id", "severity", "message", "action" }] }`. El código de
+salida es 1 si algún hallazgo es un error y 0 en caso contrario.
+
+### Reparar con `doctor --fix`
+
+`agent-depot doctor --fix` muestra las reparaciones que puede hacer y no cambia nada
+hasta que lo repitas con `--yes`.
+
+Cada reparación elimina una ruta:
+
+- un bloqueo obsoleto del estado de Sources o Packages;
+- un clon interrumpido en la caché de Sources;
+- un espejo de Source corrupto (el siguiente `source refresh` lo clona de nuevo);
+- un enlace de Skill roto en `~/.agents/skills` o `~/.claude/skills`;
+- un directorio temporal de npm.
+
+Doctor vuelve a comprobar cada eliminación justo antes de ejecutarla. La ruta debe seguir
+dentro del directorio donde se hizo el hallazgo, sin enlaces en el camino y del mismo
+tipo que en la previsualización. En caso contrario, se rechaza la eliminación. Los
+enlaces se desvinculan, nunca se siguen. Estas comprobaciones ocurren dentro de una misma
+ejecución, y `doctor` no detecta un proceso `agent-depot` concurrente, así que detén los
+demás procesos `agent-depot` antes de confirmar.
+
+Doctor no repara estos hallazgos, y cada uno conserva su acción manual: archivos de
+estado inválidos, recipes de Apps inválidas, un acceso ausente, varias copias en el PATH
+y CLI de Hosts ausentes. Tras reparar, vuelve a diagnosticar y lista lo que queda.
+
+### Cuando falta el comando `agent-depot`
+
+Si falta el comando global `agent-depot`, no puedes ejecutarlo, así que repara desde
+fuera:
+
+```sh
+npx @iseoane/agent-depot@latest doctor --fix
+npm install --global @iseoane/agent-depot@latest
+```
+
+Para un reemplazo de Skill interrumpido, consulta los pasos de recuperación en
+[Sobrescribir con copia de seguridad](#sobrescribir-con-copia-de-seguridad).
+
+## Limitaciones
+
+- Los Packages solo admiten los Hosts Pi y Claude Code en V1. El empaquetado de Codex y
+  OpenCode, los paquetes de Pi procedentes de npm, los Packages de ámbito de proyecto y
+  los marketplace de Claude externos quedan aplazados. Agent Depot rechaza una selección
+  de Claude de versión fija. Consulta [Packages](#packages).
+- La eliminación de Skills y la desinstalación solo admiten instalaciones globales de
+  usuario. Agent Depot puede listar y actualizar instalaciones de proyecto, pero no
+  eliminarlas.
+- Las Sources deben ser URL de repositorios Git que usen `git:`, `http:`, `https:` o
+  `ssh:`, y un refresco confirmado necesita acceso a la red. Consulta
+  [Sources](#sources).
+- Agent Depot no puede previsualizar ni revertir los efectos de los comandos delegados
+  (métodos de Skill, App recipes y comandos de Host de Packages).
+
+## Desarrollo
+
+Desde un checkout de código fuente, compila y ejecuta la CLI directamente:
+
+```sh
+pnpm install
+pnpm build
+node dist/src/cli.js --version
+pnpm test:skills
+```
+
+`pnpm test:skills` ejecuta los tests de la biblioteca estándar de Python ubicados en
+`tests/skills/`. Inicia un proceso Python separado para cada Skill incluido y define
+`PYTHONDONTWRITEBYTECODE=1`, por lo que los tests no crean archivos de bytecode en los
+directorios de los Skills.
+
+### Análisis estático
+
+[Fallow](https://docs.fallow.tools) 3.30.0 se ejecuta mediante `npx --yes fallow@3.30.0`
+(fijado, sin instalar ninguna dependencia) y lee `.fallowrc.json`, que define los
+puntos de entrada y los límites de las capas de módulos (`cli` -> `tui` -> `application`
+-> `core` -> `infrastructure`; las importaciones solo pueden apuntar hacia abajo, y
+`cli` también puede usar directamente las capas inferiores). `scripts/**` forma una
+zona aislada `tooling`. Todo archivo fuente debe pertenecer a una zona; los módulos
+de App y Profile están en `application`, excepto `atomic-file.ts`, que está en
+`infrastructure`.
+
+- `pnpm audit:dead-code`: archivos, exportaciones y dependencias sin usar, además de
+  violaciones de límites. Debe salir limpio.
+- `pnpm audit:dupes`: duplicación de código (umbral del 6%).
+- `pnpm audit:health`: complejidad y puntuaciones CRAP usando cobertura real; falla
+  cuando la puntuación de salud cae por debajo de 85.
+- `pnpm audit:all`: ejecuta las tres comprobaciones en orden.
+- `pnpm test:coverage`: ejecuta los tests con la cobertura V8 integrada
+  (`NODE_V8_COVERAGE`, source maps) en `coverage/v8`, que Fallow lee.
+  Recompila `dist/` con source maps; no se necesitan dependencias adicionales.

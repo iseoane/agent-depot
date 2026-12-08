@@ -25,6 +25,6 @@ be omitted rather than populated speculatively.
 Use `latest: { "github": "owner/repo" }` for public GitHub Releases, or
 `latest: { "argv": ["example-tool", "latest"], "pattern": "(\\d+\\.\\d+\\.\\d+)" }`
 for a documented read-only command. Choose one latest signal, not a combination.
-A step with both `argv` and `manual` falls back only when spawning fails.
-`then` commands run in order after the step's `argv` succeeds; the first failure
-stops the step without tracking it.
+A step with both `argv` and `manual` falls back only when its own `argv` cannot
+be spawned. `then` commands run in order after the step's `argv` succeeds; the
+first failure stops the step and tracking stays as it was.
