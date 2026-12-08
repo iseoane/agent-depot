@@ -81,7 +81,7 @@ Before dispatching a writer, the planner (or the coordinator when there is no pl
 
 ## Verification
 
-- `.isswf/verification.json` approved 2026-11-30; `derivedFrom` hashes of `package.json` and `.github/workflows/ci.yml` refreshed by I0042 J002; SHA-256 `6b3fb24fee1d20803dd25dd45bd87ef38b35495f72be302053e9422ee9b38264`.
+- `.isswf/verification.json` approved 2026-11-30; `derivedFrom` hashes of `package.json` and `.github/workflows/ci.yml` refreshed by I0042 J002 and (package.json, version bump) by I0039 J003; SHA-256 `b5406b6eb57420f00220e7bad161871bc0cba4e4042701688c2cc88b80a0b71a`.
 - Initiative-tier runs that include `e2e`/`pack` should use `--jobs 1` (they reuse the `dist/` built by `test`).
 - Initiative close suite: manual `workflow_dispatch` CI run, recorded by the coordinator with `source: "ci"` (E2E is Linux-only).
 

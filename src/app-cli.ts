@@ -176,7 +176,6 @@ function quoteAppName(name: string): string {
     : "'" + name.replaceAll("'", "'\\''") + "'";
 }
 
-/** Copyable completion command for the platform's documented shell. */
 /** One line per `then` command of the plan, with its warning when it cannot run, in execution order. */
 export function appThenLines(plan: AppLifecyclePlan): readonly string[] {
   return (plan.then ?? []).flatMap((command) => [
@@ -185,6 +184,7 @@ export function appThenLines(plan: AppLifecyclePlan): readonly string[] {
   ]);
 }
 
+/** Copyable completion command for the platform's documented shell. */
 export function describeManualCompletion(plan: AppLifecyclePlan): string {
   const name = plan.entry.recipe!.name;
   const quotedName = quoteAppName(name);

@@ -135,3 +135,7 @@ output, or version-pattern mismatch is unknown, not proof of absence. Installati
 manages confirmed installed Apps, and Updates checks installed Apps only. Recipe
 approval alone never establishes installation. The optional uninstall prerequisite
 for recipe removal reuses the shared core without silently uninstalling an App.
+
+### I0039 ordered `then` commands
+
+A lifecycle step (`install`, `update`, `uninstall`, `setup.<host>`, `teardown.<host>`) may declare `then`, an ordered list of `{ "argv": [...] }` commands that run after the step's own `argv` succeeds. The step stays one unit: approval and every lifecycle preview list each command as `<step>.then[n]`, the execution recheck compares the whole list, and the first command that fails, cannot start or resolves to a blocked executable stops the step without running the version check or writing tracking. Because the main command has already run, a failing `then` command never falls back to manual completion, and `--manual-done` never runs `then`. `then` requires the step's `argv`, accepts only `argv` entries and keeps the user-global boundary: commands run from the home directory and there are no per-project steps. A recipe without `then` behaves as before; older versions reject the field as unsupported instead of ignoring it.

@@ -784,6 +784,28 @@ directorio personal del usuario. Una comprobación de versión sin éxito o no
 resoluble significa no instalado. El esquema describe la estructura; `app validate`
 además impone la seguridad del argv y la semántica de la expresión regular.
 
+Un paso del ciclo de vida que necesita varios comandos pone los adicionales en
+`then`, después de su propio `argv`:
+
+```json
+"install": {
+  "argv": ["npm", "install", "-g", "example-tool"],
+  "then": [{ "argv": ["example-tool", "completion", "install", "--yes"] }]
+}
+```
+
+`then` sirve en `install`, `update`, `uninstall` y en cada paso de Host de
+`setup`/`teardown`. Necesita el `argv` del paso, y cada entrada lleva solo un
+`argv` que cumple las mismas reglas de seguridad. Las previsualizaciones muestran
+cada comando como `<paso>.then[n]` (por ejemplo `install.then[1]` o
+`setup.pi.then[1]`). Los comandos se ejecutan en orden cuando `argv` termina bien,
+y el paso es una unidad: el primer comando que falla o no puede arrancar detiene el
+paso, no se comprueba la versión y no se registra la App. La App puede quedar
+instalada pero sin registrar; vuelve a ejecutar el paso cuando hayas corregido la
+causa. `--manual-done` da por hecho el texto manual del paso y nunca ejecuta los
+comandos de `then`. Una receta que usa `then` necesita Agent Depot 0.6.20 o
+posterior; las versiones anteriores la rechazan por tener un campo no admitido.
+
 ### Instalar, actualizar y desinstalar
 
 ```sh
