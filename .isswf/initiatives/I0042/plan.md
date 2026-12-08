@@ -98,13 +98,13 @@ None.
 - Ruleset `main`: PR required (merge method merge), required checks `identities` and `check`, no deletion or force push; bypass only for the repository admin (records-only direct pushes). Collaborators: iseoane only. Interaction limits to collaborators are temporary in GitHub, so the pull-request-authors workflow closes PRs from unlisted authors instead.
 
 ## J005
-- Status: awaiting-human
+- Status: completed
 - Size: S
 - Objective: Verificar el resultado en GitHub y npm, reconciliar los clones del operador y cerrar retirando el legacy.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
-- Blocker: Operator action: other machine reconciliation. npm trusted publisher verified by the 0.6.20 publish (run 48058221354); agent-depot-legacy deleted by the operator 2026-12-08 (GitHub reports it no longer exists).
-- Next step: Operator confirms the other machine (user.email personal, gh on personal account, fresh clone); then the coordinator closes J005 and I0042 with the initiative close verification.
+- Blocker: None.
+- Next step: None.
 
 ### Acceptance
 - API de contribuidores (con anónimos) del repo nuevo muestra solo la cuenta personal; búsqueda de commits por la cuenta de empresa vacía.
@@ -116,3 +116,7 @@ None.
 - 2026-12-07: contributors API (anon=1) of the new repo lists only iseoane (945); commit search for the company account: 0.
 - First CI on the new repo (run 47934951997 at 643cc69): check, audit, identities, windows, pack success.
 - Primary checkout reset to the new history, reflog expired and gc run: 0 company identities in local objects.
+- 2026-12-08: npm trusted publisher re-added by the operator and verified by the 0.6.20 publish (run 48058221354); agent-depot-legacy deleted by the operator; initiative close suite passed at d4437c06a6199b2347f56c8075a14cdace723804 (close-verification.json). Other machine reconciliation left to the operator outside this initiative (operator decision).
+
+## Decisions
+- Operator 2026-12-08: "cierra la I0042 de las otras maquinas ya me encargare": close J005 and I0042 now; the operator reconciles the other machines without coordinator follow-up. Retrospective: operator declined retrospectives in this session ("no voy a hacer retrospectiva").
