@@ -25,3 +25,4 @@ Decisión del operador (2026-12-08): cuando Agent Depot se instaló con el backe
 - Coordinator 2026-12-08: the hint command is `mise use --global npm:@iseoane/agent-depot@latest` (also moves a pinned global version, unlike `mise upgrade`).
 - Operator 2026-12-08: "cuando acabes saca patch release": grants the 0.6.21 patch release after the initiative closes, per docs/releasing.md.
 - Coordinator 2026-12-08: V001 F4 (UNC paths) and F5 (README reflow) not-material; `@latest` re-pin of the mise command is intended.
+- Coordinator 2026-12-08: run https://github.com/iseoane/agent-depot/actions/runs/48068098187 published 0.6.21 (PR #5, independent code-only review pass, CI green at 332b942): npm latest 0.6.21, tag v0.6.21 at 264a1aee9122740c43c24c5850abc85d5160c498, GitHub release "Agent Depot 0.6.21".
