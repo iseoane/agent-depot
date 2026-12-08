@@ -8,16 +8,27 @@ import { createAppOperations, type AppEnvironment } from "../src/app-flow.js";
 import { createSourceOperations } from "../src/sources.js";
 import { InstallationsView } from "../src/tui/installations-view.js";
 import { renderExpanded } from "./render-expanded.js";
+import { readPreview } from "./preview-footer.js";
 import { waitForFrame, waitForSettled } from "./wait-for-frame.js";
 import { deferCleanup } from "./test-cleanup.js";
 
-async function fixture(t: TestContext, options: { readonly approved?: boolean; readonly installed?: boolean; readonly unknown?: boolean } = {}) {
+async function fixture(t: TestContext, options: {
+  readonly approved?: boolean;
+  readonly installed?: boolean;
+  readonly unknown?: boolean;
+  readonly thenCommands?: readonly (readonly string[])[];
+} = {}) {
   const home = await mkdtemp(path.join(tmpdir(), "tui-apps-"));
   const recipesDirectory = path.join(home, "state", "apps");
   await mkdir(recipesDirectory, { recursive: true });
   await writeFile(path.join(recipesDirectory, "demo.json"), JSON.stringify({
     name: "demo",
-    install: { argv: ["demo", "install"] },
+    install: {
+      argv: ["demo", "install"],
+      ...(options.thenCommands === undefined
+        ? {}
+        : { then: options.thenCommands.map(argv => ({ argv })) }),
+    },
     update: { argv: ["demo", "update"] },
     uninstall: { argv: ["demo", "uninstall"] },
     version: { argv: ["demo", "version"], pattern: "(\\d+\\.\\d+\\.\\d+)" },
@@ -80,4 +91,40 @@ test("Installations does not treat an unknown App inspection as installed", asyn
   const frame = await waitForFrame(view.lastFrame, candidate => candidate.includes("Managed (project)"));
   assert.doesNotMatch(frame, /Apps \(user-global\)|demo/);
   assert.deepEqual(commands, []);
+});
+
+/** Expands the App group and leaves the cursor on the `demo` row. */
+async function selectApp(view: Awaited<ReturnType<typeof fixture>>["view"]) {
+  for (let move = 0; move < 20; move += 1) {
+    const frame = view.lastFrame() ?? "";
+    const selected = frame.split("\n").find(line => line.startsWith("> ")) ?? "";
+    if (selected.includes("Apps (user-global)")) {
+      if (selected.includes("▸")) view.stdin.write("\r");
+      await waitForFrame(view.lastFrame, candidate => candidate.includes("demo  1.2.3"));
+      view.stdin.write("j");
+      await waitForFrame(view.lastFrame, candidate => candidate.split("\n").some(line => line.startsWith("> ") && line.includes("demo")));
+      return;
+    }
+    view.stdin.write("j");
+    await waitForFrame(view.lastFrame, candidate => candidate !== frame);
+  }
+  assert.fail("App group was not reachable");
+}
+
+test("an App install confirmation lists every then command and runs them in order", async t => {
+  const { view, apps, commands } = await fixture(t, {
+    approved: true, installed: true, thenCommands: [["demo", "configure"], ["demo", "wire"]],
+  });
+  await waitForFrame(view.lastFrame, candidate => candidate.includes("demo  1.2.3"));
+  await selectApp(view);
+  view.stdin.write("i");
+  const preview = await readPreview(view, /install demo\? y\/n/u);
+  for (const line of ["install", "install.then[1]", "$ demo configure", "install.then[2]", "$ demo wire"]) {
+    assert.ok(preview.includes(line), `${line} is missing from:\n${preview}`);
+  }
+  assert.deepEqual(commands, []);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /demo: installed/u);
+  assert.deepEqual(commands, ["install", "configure", "wire", "version"]);
+  assert.equal((await apps.trackedApps())[0]?.installedVersion, "1.2.3");
 });

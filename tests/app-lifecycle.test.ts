@@ -15,7 +15,7 @@ const recipe: AppRecipe = {
 const result = (stdout = "1.2.3", code = 0) => ({
   code, stdout: Buffer.from(stdout), stderr: "", signal: null, outputTooLarge: false,
 });
-async function fixture(runner: typeof runProcess, declaration = recipe) {
+async function fixture(runner: typeof runProcess, declaration: object = recipe) {
   const home = await mkdtemp(path.join(tmpdir(), "app-lifecycle-"));
   const directory = path.join(home, "apps");
   await mkdir(directory);
@@ -70,6 +70,96 @@ test("spawn failure guides manual completion; non-zero exit never falls back", a
     assert.equal(failure.status, "failed");
     assert.match(failure.reason!, /failure output.*diagnostic/u);
     assert.equal(failure.manual, undefined);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
+
+test("a step's then commands run in order after the main argv and before version", async () => {
+  const calls: string[][] = [];
+  const f = await fixture(async (_command, args) => {
+    calls.push([...args]);
+    return result();
+  }, { ...recipe, install: {
+    argv: ["example", "install"], manual: "install yourself",
+    then: [{ argv: ["example", "configure"] }, { argv: ["example", "wire"] }],
+  } });
+  try {
+    const plan = await f.apps.planLifecycle(f.entry, "install");
+    assert.equal((await f.apps.executeLifecycle(plan, true)).status, "installed");
+    assert.deepEqual(calls, [["install"], ["configure"], ["wire"], ["--version"]]);
+    assert.deepEqual(await f.apps.trackedApps(), [
+      { name: "example", recipeFile: f.entry.canonicalFile, installedVersion: "1.2.3" },
+    ]);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
+
+test("a failing then command stops before version and leaves tracking unchanged", async () => {
+  const calls: string[][] = [];
+  const f = await fixture(async (_command, args) => {
+    calls.push([...args]);
+    return args[0] === "wire" ? { ...result("wire failed", 2), stderr: "wire diagnostic" } : result();
+  }, { ...recipe, install: {
+    argv: ["example", "install"],
+    then: [{ argv: ["example", "configure"] }, { argv: ["example", "wire"] }],
+  } });
+  try {
+    const failure = await f.apps.executeLifecycle(await f.apps.planLifecycle(f.entry, "install"), true);
+    assert.equal(failure.status, "failed");
+    assert.match(failure.reason!, /install\.then\[2\]: exit 2, signal null[\s\S]*wire failed wire diagnostic/u);
+    assert.deepEqual(calls, [["install"], ["configure"], ["wire"]]);
+    assert.deepEqual(await f.apps.trackedApps(), []);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
+
+test("a then command made unavailable after the preview fails instead of offering manual completion", async () => {
+  const calls: string[][] = [];
+  const f = await fixture(async (_command, args) => {
+    calls.push([...args]);
+    return result();
+  }, { ...recipe, install: {
+    argv: ["example", "install"], manual: "install yourself", then: [{ argv: ["wire", "configure"] }],
+  } });
+  try {
+    const apps = createAppOperations({ ...f.environment,
+      resolveExecutable: async name => name === "wire" ? undefined : "/usr/bin/example" });
+    const failure = await apps.executeLifecycle(await apps.planLifecycle(f.entry, "install"), true);
+    assert.equal(failure.status, "failed");
+    assert.match(failure.reason!, /install\.then\[1\][\s\S]*"wire" for install/u);
+    assert.deepEqual(calls, [["install"]]);
+    assert.deepEqual(await apps.trackedApps(), []);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
+
+test("a then executable changed after the preview blocks execution", async () => {
+  let calls = 0;
+  const f = await fixture(async () => { calls++; return result(); }, { ...recipe, install: {
+    argv: ["example", "install"], then: [{ argv: ["wire", "configure"] }],
+  } });
+  try {
+    const plan = await f.apps.planLifecycle(f.entry, "install");
+    const changed = createAppOperations({ ...f.environment,
+      resolveExecutable: async name => name === "wire" ? "/other/wire" : "/usr/bin/example" });
+    await assert.rejects(changed.executeLifecycle(plan, true), /changed/u);
+    assert.equal(calls, 0);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
+
+test("manual completion never runs a step's then commands", async () => {
+  const calls: string[][] = [];
+  let available = false;
+  const f = await fixture(async (_command, args) => {
+    calls.push([...args]);
+    return result();
+  }, { ...recipe, install: {
+    argv: ["example", "install"], manual: "install yourself", then: [{ argv: ["example", "configure"] }],
+  } });
+  try {
+    const apps = createAppOperations({ ...f.environment,
+      resolveExecutable: async () => available ? "/usr/bin/example" : undefined });
+    const plan = await apps.planLifecycle(f.entry, "install");
+    assert.equal((await apps.executeLifecycle(plan, true)).status, "manual required");
+    available = true;
+    assert.equal((await apps.completeManual(plan, true)).status, "installed");
+    assert.deepEqual(calls, [["--version"]]);
   } finally { await rm(f.home, { recursive: true, force: true }); }
 });
 

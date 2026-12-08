@@ -281,6 +281,61 @@ test("CLI install previews before confirmation and manual completion checks with
   } finally { await rm(home, { recursive: true, force: true }); }
 });
 
+test("CLI previews every then command, fails the step when one fails and never runs them for manual completion", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "app-cli-then-"));
+  const directory = path.join(home, "apps");
+  await mkdir(directory);
+  try {
+    await writeFile(path.join(directory, "example.json"), JSON.stringify({
+      name: "example",
+      install: { argv: ["example", "install"], manual: "install yourself", then: [{ argv: ["example", "configure"] }] },
+      update: { argv: ["example", "update"] }, uninstall: { argv: ["example", "uninstall"] },
+      version: { argv: ["example", "--version"], pattern: "(1\\.2\\.3)" },
+    }));
+    let installed = false;
+    let failThen = false;
+    const calls: string[][] = [];
+    const apps = createAppOperations({ recipesDirectory: directory, homeDirectory: home, isWsl: false,
+      resolveExecutable: async () => "/usr/bin/example",
+      runner: async (_command, args) => {
+        calls.push([...args]);
+        if (args[0] === "configure" && failThen) {
+          return { code: 2, signal: null, stdout: Buffer.from("configure failed"), stderr: "", outputTooLarge: false };
+        }
+        if (args[0] === "install") installed = true;
+        if (args[0] === "uninstall") installed = false;
+        if (args[0] === "--version") {
+          return { code: installed ? 0 : 1, signal: null, stdout: Buffer.from(installed ? "1.2.3" : ""),
+            stderr: "", outputTooLarge: false };
+        }
+        return { code: 0, signal: null, stdout: Buffer.from("done"), stderr: "", outputTooLarge: false };
+      },
+    });
+    const lines: string[] = [];
+    const deps = { appOperations: apps, stdout: (line: string) => lines.push(line),
+      stderr: (line: string) => lines.push(line) };
+    await apps.approve((await apps.load())[0]!);
+    assert.equal(await runCli(["app", "install", "example"], deps), 1);
+    assert.deepEqual(calls, []);
+    assert.ok(lines.some(line => line.includes('install.then[1]: ["example","configure"]')
+      && line.includes("/usr/bin/example")), lines.join("\n"));
+    assert.equal(await runCli(["app", "install", "example", "--yes"], deps), 0);
+    assert.deepEqual(calls, [["install"], ["configure"], ["--version"]]);
+    assert.equal((await apps.trackedApps()).length, 1);
+    calls.length = 0;
+    assert.equal(await runCli(["app", "install", "example", "--manual-done", "--yes"], deps), 0);
+    assert.deepEqual(calls, [["--version"]]);
+    await apps.forgetApp("example", true);
+    failThen = true;
+    calls.length = 0;
+    assert.equal(await runCli(["app", "install", "example", "--yes"], deps), 1);
+    assert.deepEqual(calls, [["install"], ["configure"]]);
+    assert.ok(lines.some(line => line.includes("install.then[1]") && line.includes("configure failed")),
+      lines.join("\n"));
+    assert.deepEqual(await apps.trackedApps(), []);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
+
 test("forget tolerates corrupt records and argv-only recipes reject manual completion", async () => {
   const home = await mkdtemp(path.join(tmpdir(), "app-cli-records-"));
   const directory = path.join(home, "apps");
