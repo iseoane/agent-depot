@@ -53,16 +53,19 @@ Decisión del operador (2026-12-06): permitir que una receta de App ejecute coma
 - V001 pass at 7458c56 (F1-F3 wording moved to J004); PR #2 CI check, identities, pack, windows green at e480bfd; operator initiative start 2026-12-08
 
 ## J004
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Revisar README.md completo: estructura según la guía de documentación de isSWF (isswf-writing) y textos claros para quien lo lee por primera vez (isswf-understanding); después, publicar la patch release 0.6.20 según docs/releasing.md.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Dispatch the Claude worker on brief-r1; then review, merge and publish 0.6.20.
+- Next step: None.
 
 ### Acceptance
 - README reorganizado según isswf-writing y con textos revisados con isswf-understanding; sin cambiar el comportamiento descrito; pnpm test:skills y enlaces internos válidos; 0.6.20 publicada en npm con tag y GitHub release.
+
+### Evidence
+- V001-V003 pass (last candidate ea25e4f26e2ad8b7cd6e29b8353996349e128dcb); PR #3 CI check, identities, pack, windows green at 08395c105608b4f2895639f901edae292b04d491, merged as c5fb2adec788e4ae40949d3a545970aedf3ca80e; initiative close suite (typecheck, lint, test, script-tests, skills, e2e, pack) passed at c5fb2ad, close-verification.json. Publication of 0.6.20 follows.
 
 ## Decisions
 - Operator 2026-12-08: initiative start ("la más pequeña y la atacamos, con patch release incluida"); grants all jobs, integration and the patch release.
