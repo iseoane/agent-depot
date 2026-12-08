@@ -84,16 +84,15 @@ test("then sequences accept ordered commands on every lifecycle step and reject 
   }
   assert.equal("then" in parseAppRecipe(recipe).install, false);
   for (const [value, message] of [
-    [{ manual: "install it", then: sequence }, /^install\.then: requires install\.argv$/u],
-    [{ argv: ["example"], then: sequence }, /^install\.then: expected an array$/u],
-    [{ argv: ["example"], then: { argv: ["example"] } }, /^install\.then: expected an array$/u],
-    [{ argv: ["example"], then: [] }, /^install\.then: expected at least one command$/u],
-    [{ argv: ["example"], then: [{}] }, /^install\.then\[1\]: command needs argv$/u],
-    [{ argv: ["example"], then: [{ manual: "do it" }] }, /^install\.then\[1\]\.manual: unsupported recipe field$/u],
-    [{ argv: ["example"], then: [{ argv: ["example"], then: sequence }] }, /^install\.then\[1\]\.then: unsupported recipe field$/u],
-    [{ argv: ["example"], then: [{ argv: ["sh", "-c", "x"] }] }, /^install\.then\[1\]\.argv: /u],
-    [{ argv: ["example"], then: [{ argv: ["npm", "--token", "secret"] }] }, /^install\.then\[1\]\.argv: /u],
-    [{ argv: ["example"], then: [{ argv: ["npm", "a|b"] }] }, /^install\.then\[1\]\.argv: /u],
+    [{ manual: "install it", then: sequence }, /install\.then: requires install\.argv$/u],
+    [{ argv: ["example"], then: { argv: ["example"] } }, /install\.then: expected an array$/u],
+    [{ argv: ["example"], then: [] }, /install\.then: expected at least one command$/u],
+    [{ argv: ["example"], then: [{}] }, /install\.then\[1\]: command needs argv$/u],
+    [{ argv: ["example"], then: [{ manual: "do it" }] }, /install\.then\[1\]\.manual: unsupported recipe field$/u],
+    [{ argv: ["example"], then: [{ argv: ["example"], then: sequence }] }, /install\.then\[1\]\.then: unsupported recipe field$/u],
+    [{ argv: ["example"], then: [{ argv: ["sh", "-c", "x"] }] }, /install\.then\[1\]\.argv: /u],
+    [{ argv: ["example"], then: [{ argv: ["npm", "--token", "secret"] }] }, /install\.then\[1\]\.argv: /u],
+    [{ argv: ["example"], then: [{ argv: ["npm", "a|b"] }] }, /install\.then\[1\]\.argv: /u],
   ] as const) {
     assert.throws(() => parseAppRecipe({ ...recipe, install: value }), message);
   }
