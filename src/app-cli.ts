@@ -145,6 +145,10 @@ async function runLifecycle(
   function showPlan(plan: AppLifecyclePlan) {
     output(`App ${name} ${action}${plan.host ? ` (${plan.host})` : ""}: ${plan.argv ? JSON.stringify(plan.argv) : "manual only"}\t${plan.executable ?? "unresolved"}\tcwd: ${plan.cwd}\tenvironment: ${plan.environment}`);
     if (plan.warning) output(plan.warning);
+    for (const command of plan.then ?? []) {
+      output(`${command.step}: ${JSON.stringify(command.argv)}\t${command.executable ?? "unresolved"}`);
+      if (command.warning) output(command.warning);
+    }
     if (plan.manual) output(`Manual (never executed): ${plan.manual}`);
   }
 

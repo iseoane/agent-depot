@@ -6,10 +6,15 @@ const argv = {
   description: "Bare no-shell executable and arguments; user-method safety rules also apply.",
 };
 const text = { type: "string", minLength: 1 };
+const then = {
+  type: "array", minItems: 1,
+  description: "Commands run in order after argv succeeds; the first failure stops the step.",
+  items: { type: "object", additionalProperties: false, required: ["argv"], properties: { argv } },
+};
 const step = {
   type: "object", additionalProperties: false,
-  properties: { argv, manual: text },
-  anyOf: [{ required: ["argv"] }, { required: ["manual"] }],
+  properties: { argv, manual: text, then },
+  anyOf: [{ required: ["argv"] }, { required: ["manual"], not: { required: ["then"] } }],
 };
 const version = {
   type: "object", additionalProperties: false, required: ["argv", "pattern"],

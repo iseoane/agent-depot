@@ -395,6 +395,11 @@ function appPreviewItem(plan: AppLifecyclePlan): PreviewItem {
   }
   if (plan.manual) rows.push({ kind: "field", label: "Manual", value: plan.manual });
   if (plan.warning) rows.push({ kind: "warning", text: plan.warning });
+  for (const command of plan.then ?? []) {
+    rows.push({ kind: "command", argv: command.argv, cwd: plan.cwd, ...(command.executable === undefined ? {} : { executable: command.executable }) });
+    if (command.executable === undefined) rows.push({ kind: "warning", text: `${quoteText(command.argv[0]!)} not found in PATH` });
+    if (command.warning) rows.push({ kind: "warning", text: command.warning });
+  }
   return {
     title: plan.entry.recipe?.name ?? plan.entry.file,
     version: { from: plan.previousVersion ?? "unknown", to: plan.latestVersion ?? "unknown" },

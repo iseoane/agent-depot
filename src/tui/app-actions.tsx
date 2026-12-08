@@ -101,7 +101,10 @@ export function appPlanLines(plan: AppLifecyclePlan): readonly StyledLine[] {
     ...(!both && previousVersion !== undefined ? [fieldLine(" Previous version:", previousVersion)] : []),
     ...(!both && latestVersion !== undefined ? [fieldLine(" Latest version:", latestVersion)] : []),
     textLine(" "),
-    ...stepBlockLines([{ ...plan, step: plan.host ? `${plan.action}.${plan.host}` : plan.action }]),
+    ...stepBlockLines([
+      { ...plan, step: plan.host ? `${plan.action}.${plan.host}` : plan.action },
+      ...(plan.then ?? []).map((command) => ({ ...command, cwd: plan.cwd, environment: plan.environment })),
+    ]),
   ];
 }
 
