@@ -37,16 +37,20 @@ Decisión del operador (2026-12-06): permitir que una receta de App ejecute coma
 - V002 pass at 9ace377; PR #1 CI check, identities, pack, windows green at cc08554; operator initiative start 2026-12-08
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: README, skill agent-depot-apprecipe, ADR 0007, CHANGELOG 0.6.20 y bump. La publicación pasa a J004 (decisión del operador 2026-12-08).
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator writes the docs and release change on feat/i0039-j003-docs-release.
+- Next step: None.
 
 ### Acceptance
 - Criterios 1-5 de research-r1.md §7 J003.
+
+### Evidence
+
+- V001 pass at 7458c56 (F1-F3 wording moved to J004); PR #2 CI check, identities, pack, windows green at e480bfd; operator initiative start 2026-12-08
 
 ## J004
 - Status: pending
