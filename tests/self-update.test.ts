@@ -479,3 +479,83 @@ test("rejects unsupported self subcommands and update options", async () => {
   assert.equal(await runCli(["self", "check"], { stderr: (line) => errors.push(line) }), 1);
   assert.match(errors.join("\n"), /Usage: agent-depot self update/u);
 });
+
+const MISE_REASON = "this CLI was installed by mise, not in npm's global package directory";
+
+async function miseInstall(dataDir: string, version = "0.6.20"): Promise<{ readonly versionRoot: string; readonly packageRoot: string }> {
+  const versionRoot = path.join(dataDir, "installs", "npm-iseoane-agent-depot", version);
+  const packageRoot = path.join(versionRoot, "node_modules", "@iseoane", "agent-depot");
+  await mkdir(packageRoot, { recursive: true });
+  return { versionRoot, packageRoot };
+}
+
+test("recognizes a mise npm-backend install, also through its latest symlink, and still refuses to update it", async (t) => {
+  const setup = await fixture();
+  t.after(() => rm(setup.root, { recursive: true, force: true }));
+  const { versionRoot, packageRoot } = await miseInstall(path.join(setup.root, ".local", "share", "mise"));
+  const latest = path.join(path.dirname(versionRoot), "latest");
+  await symlink(versionRoot, latest, process.platform === "win32" ? "junction" : "dir");
+  const viaLatest = path.join(latest, "node_modules", "@iseoane", "agent-depot");
+
+  for (const root of [packageRoot, viaLatest]) {
+    const selfUpdate = operations(setup, { packageRoot: root });
+    assert.deepEqual(await selfUpdate.check(), { kind: "unsupported", reason: MISE_REASON, installer: "mise" });
+    await assert.rejects(selfUpdate.apply("0.6.0"), /installed by mise/u);
+  }
+  assert.equal(setup.fetchUrls.length, 0);
+});
+
+test("recognizes a mise install under MISE_DATA_DIR and leaves unrelated installs as before", async (t) => {
+  const setup = await fixture();
+  t.after(() => rm(setup.root, { recursive: true, force: true }));
+  const dataDir = path.join(setup.root, "custom-data");
+  const { packageRoot } = await miseInstall(dataDir);
+
+  const custom = createSelfUpdateOperations({
+    packageName: "@iseoane/agent-depot",
+    packageVersion: "0.5.1",
+    packageRoot,
+    env: { MISE_DATA_DIR: dataDir },
+    resolveExecutable: async () => ({ executable: undefined, blocked: false }),
+  });
+  assert.deepEqual(await custom.check(), { kind: "unsupported", reason: MISE_REASON, installer: "mise" });
+
+  const link = path.join(setup.root, "data-link");
+  await symlink(dataDir, link, process.platform === "win32" ? "junction" : "dir");
+  const linked = createSelfUpdateOperations({
+    packageName: "@iseoane/agent-depot",
+    packageVersion: "0.5.1",
+    packageRoot,
+    env: { MISE_DATA_DIR: link },
+    resolveExecutable: async () => ({ executable: undefined, blocked: false }),
+  });
+  assert.deepEqual(await linked.check(), { kind: "unsupported", reason: MISE_REASON, installer: "mise" });
+
+  const unset = createSelfUpdateOperations({
+    packageName: "@iseoane/agent-depot",
+    packageVersion: "0.5.1",
+    packageRoot,
+    env: {},
+    resolveExecutable: async () => ({ executable: undefined, blocked: false }),
+  });
+  assert.deepEqual(await unset.check(), UNSUPPORTED);
+
+  const other = path.join(setup.root, "tools", "installs", "npm-iseoane-agent-depot", "1", "node_modules", "@iseoane", "agent-depot");
+  await mkdir(other, { recursive: true });
+  assert.deepEqual(await operations(setup, { packageRoot: other }).check(), UNSUPPORTED);
+  assert.deepEqual((await operations(setup).check()).kind, "available");
+});
+
+test("prints the mise update command for a mise install", async () => {
+  const output: string[] = [];
+  const mise: SelfUpdateOperations = {
+    async check() { return { kind: "unsupported", reason: MISE_REASON, installer: "mise" }; },
+    async apply() { throw new Error("unsupported update must not run"); },
+  };
+  assert.equal(await runCli(["self", "update", "--yes"], { selfUpdateOperations: mise, stdout: (line: string) => output.push(line), stderr: () => {} }), 0);
+  assert.deepEqual(output, [
+    `Self-update is unavailable: ${MISE_REASON}`,
+    "Update it with mise:",
+    "  mise use --global npm:@iseoane/agent-depot@latest",
+  ]);
+});

@@ -94,6 +94,8 @@ agent-depot self update --yes
 Agent Depot solo admite este flujo si la ruta del paquete cargado coincide con el
 directorio global que informa npm. Para cualquier otra instalación (pnpm, npx, local de
 proyecto, mediante enlace o de procedencia desconocida) muestra instrucciones manuales.
+Si la instaló mise (`mise use --global npm:@iseoane/agent-depot`), lo indica y muestra
+el comando de mise que la actualiza.
 La actualización invoca npm sin shell, desactiva los scripts del paquete y no solicita
 privilegios elevados ni cambia la configuración de npm. Si npm falla durante la
 instalación, el paquete global puede quedar actualizado solo en parte; Agent Depot no
