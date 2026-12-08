@@ -1,6 +1,6 @@
 # isSWF project setup
 
-Host: Claude Code (Linux), host-native delegation; plugin isswf 1.12.0 (observed 2026-12-07; previously 1.11.2 on Windows 11). No legacy runtime, pin or factory store.
+Host: Claude Code (Linux), host-native delegation; plugin isswf 1.12.1, user scope (observed 2026-12-08 with `claude plugin list` and `isswf-projects versions`; Pi package also 1.12.1 at f8f1be1; previously 1.12.0, and 1.11.2 on Windows 11). No legacy runtime, pin or factory store. 1.12.1 adds no required project change: the Pi-launch `routes` entry and `isswf.memoryUseMode enforce` stay unset unless the operator chooses them.
 
 ## Tracking
 
