@@ -22,7 +22,7 @@ Qué hace:
   disco, adopta los que coinciden exactamente con una Source o los elimina mediante
   una ruta explícita.
 - **Apps**: gestiona aplicaciones globales de usuario mediante App recipes escritas
-  por el usuario. Aprobar una receta autoriza sus comandos, pero no instala la App;
+  por el usuario. Aprobar una recipe autoriza sus comandos, pero no instala la App;
   la instalación tiene su propia previsualización y confirmación.
 - **Packages**: instala, actualiza y desinstala bundles nativos del Host (paquetes de
   Pi y plugins de Claude Code). Agent Depot delega el ciclo de vida en la CLI de cada
