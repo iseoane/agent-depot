@@ -989,7 +989,7 @@ registrada. Existen dos tipos:
 
 - **Un paquete de Pi**: un `package.json` con una clave `pi` o la palabra clave
   `pi-package`, o un repositorio con un directorio específico de Pi (`extensions/`
-  o `prompts/`.
+  o `prompts/`).
 - **Un plugin de Claude Code**: un `.claude-plugin/plugin.json` vinculado por un
   `.claude-plugin/marketplace.json` dentro del repositorio.
 
