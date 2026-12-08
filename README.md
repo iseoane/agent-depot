@@ -90,7 +90,9 @@ agent-depot self update --yes
 
 Agent Depot supports this flow only when its loaded package directory matches the
 global directory that npm reports. For any other installation (pnpm, npx,
-project-local, linked or unknown) it prints manual guidance instead. The update uses
+project-local, linked or unknown) it prints manual guidance instead. When mise
+installed it (`mise use --global npm:@iseoane/agent-depot`), it says so and prints the
+mise command that updates it. The update uses
 npm without a shell, disables package lifecycle scripts, and never requests elevated
 privileges or changes npm configuration. If npm fails during installation, the global
 package may be left partially updated; Agent Depot cannot roll back npm's changes.

@@ -1065,6 +1065,11 @@ async function runSelfUpdate(
   switch (status.kind) {
     case "unsupported":
       output(`Self-update is unavailable: ${status.reason}`);
+      if (status.installer === "mise") {
+        output("Update it with mise:");
+        output(`  mise use --global npm:${AGENT_DEPOT_PACKAGE_NAME ?? "@iseoane/agent-depot"}@latest`);
+        return 0;
+      }
       output("For a persistent global installation, use the package manager that installed it:");
       output(`  npm install --global ${AGENT_DEPOT_PACKAGE_NAME ?? "@iseoane/agent-depot"}@latest`);
       output(`  pnpm add --global ${AGENT_DEPOT_PACKAGE_NAME ?? "@iseoane/agent-depot"}@latest`);

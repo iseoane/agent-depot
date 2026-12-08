@@ -13,7 +13,7 @@ const COMMAND_TIMEOUT_MS = 30_000;
 const INSTALL_TIMEOUT_MS = 10 * 60_000;
 
 export type SelfUpdateStatus =
-  | { readonly kind: "unsupported"; readonly reason: string }
+  | { readonly kind: "unsupported"; readonly reason: string; readonly installer?: "mise" }
   | { readonly kind: "current"; readonly current: string; readonly latest: string }
   | { readonly kind: "ahead"; readonly current: string; readonly latest: string }
   | { readonly kind: "available"; readonly current: string; readonly latest: string };
@@ -28,6 +28,8 @@ export interface SelfUpdateOptions {
   readonly packageVersion: string;
   readonly packageRoot: string;
   readonly platform?: NodeJS.Platform;
+  /** Environment read for `MISE_DATA_DIR`; defaults to `process.env`. */
+  readonly env?: NodeJS.ProcessEnv;
   readonly resolveExecutable?: PortableExecutableResolver;
   readonly run?: (executable: string, args: readonly string[], options?: {
     readonly captureStdout?: boolean;
@@ -103,6 +105,25 @@ interface NpmGlobalInstallation {
   readonly installedPackagePath: string;
 }
 
+const NOT_NPM_GLOBAL = "this CLI is not verified in npm's global package directory";
+const MISE_INSTALL = "this CLI was installed by mise, not in npm's global package directory";
+
+/**
+ * True when `realRoot` sits in mise's npm backend, `<data dir>/installs/npm-<name>/<version>/...`, where the data directory is
+ * `MISE_DATA_DIR` or any directory named `mise` (its default on every platform ends in `mise`).
+ */
+function isMiseInstall(realRoot: string, miseDataDir: string | undefined, platform: NodeJS.Platform): boolean {
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const segments = realRoot.split(/[\\/]+/u);
+  const dataDir = miseDataDir === undefined || miseDataDir === "" ? undefined : pathApi.resolve(miseDataDir);
+  const same = (left: string, right: string) => platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+  return segments.some((segment, index) => {
+    if (segment !== "installs" || index === 0 || !(segments[index + 1] ?? "").startsWith("npm-")) return false;
+    const parent = segments.slice(0, index).join(pathApi.sep) || pathApi.sep;
+    return same(segments[index - 1] ?? "", "mise") || (dataDir !== undefined && same(pathApi.resolve(parent), dataDir));
+  });
+}
+
 function installRecovery(packageName: string, version: string): string {
   return `the global install may be incomplete; recover with: npm install -g ${packageName}@${version}`;
 }
@@ -112,6 +133,14 @@ export function createSelfUpdateOperations(options: SelfUpdateOptions): SelfUpda
   const platform = options.platform ?? process.platform;
   const run = options.run ?? runProcess;
   const fetcher = options.fetch ?? globalThis.fetch;
+  const env = options.env ?? process.env;
+
+  async function unsupportedReason(): Promise<SelfUpdateStatus & { readonly kind: "unsupported" }> {
+    const realRoot = await realpath(options.packageRoot).catch(() => undefined);
+    return realRoot !== undefined && isMiseInstall(realRoot, env.MISE_DATA_DIR, platform)
+      ? { kind: "unsupported", reason: MISE_INSTALL, installer: "mise" }
+      : { kind: "unsupported", reason: NOT_NPM_GLOBAL };
+  }
 
   async function npmGlobalInstallation(): Promise<NpmGlobalInstallation | undefined> {
     const npm = await resolveExecutable("npm");
@@ -186,9 +215,7 @@ export function createSelfUpdateOperations(options: SelfUpdateOptions): SelfUpda
     async check(): Promise<SelfUpdateStatus> {
       compareVersions(options.packageVersion, options.packageVersion);
       const installation = await npmGlobalInstallation();
-      if (installation === undefined) {
-        return { kind: "unsupported", reason: "this CLI is not verified in npm's global package directory" };
-      }
+      if (installation === undefined) return unsupportedReason();
       const latest = await latestVersion(fetcher, options.packageName);
       const comparison = compareVersions(latest, options.packageVersion);
       if (comparison === 0) return { kind: "current", current: options.packageVersion, latest };
@@ -204,7 +231,7 @@ export function createSelfUpdateOperations(options: SelfUpdateOptions): SelfUpda
       }
       if (comparison <= 0) throw new Error(`Refusing to downgrade Agent Depot from ${options.packageVersion} to ${version}`);
       const installation = await npmGlobalInstallation();
-      if (installation === undefined) throw new Error("this CLI is not verified in npm's global package directory");
+      if (installation === undefined) throw new Error((await unsupportedReason()).reason);
       const result = await run(installation.npm, [
         "install", "--global", "--no-audit", "--no-fund", "--no-update-notifier", "--logs-max=0", "--ignore-scripts", "--prefer-online",
         "--registry=https://registry.npmjs.org/", `${options.packageName}@${version}`,
