@@ -103,8 +103,8 @@ None.
 - Objective: Verificar el resultado en GitHub y npm, reconciliar los clones del operador y cerrar retirando el legacy.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
-- Blocker: Operator actions: other machine reconciliation, then legacy deletion after the grace period. npm trusted publisher re-added by the operator and verified by the 0.6.20 publish (run 48058221354).
-- Next step: Operator confirms the other machine (user.email personal, gh on personal account, fresh clone); then the coordinator deletes agent-depot-legacy.
+- Blocker: Operator action: other machine reconciliation. npm trusted publisher verified by the 0.6.20 publish (run 48058221354); agent-depot-legacy deleted by the operator 2026-12-08 (GitHub reports it no longer exists).
+- Next step: Operator confirms the other machine (user.email personal, gh on personal account, fresh clone); then the coordinator closes J005 and I0042 with the initiative close verification.
 
 ### Acceptance
 - API de contribuidores (con anónimos) del repo nuevo muestra solo la cuenta personal; búsqueda de commits por la cuenta de empresa vacía.
