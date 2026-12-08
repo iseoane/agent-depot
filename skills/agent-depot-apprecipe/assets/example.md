@@ -8,7 +8,10 @@ be omitted rather than populated speculatively.
 ```json
 {
   "name": "example-tool",
-  "install": { "argv": ["npm", "install", "-g", "example-tool"] },
+  "install": {
+    "argv": ["npm", "install", "-g", "example-tool"],
+    "then": [{ "argv": ["example-tool", "completion", "install", "--yes"] }]
+  },
   "update": { "argv": ["npm", "install", "-g", "example-tool"] },
   "uninstall": { "argv": ["npm", "uninstall", "-g", "example-tool"] },
   "version": { "argv": ["example-tool", "--version"], "pattern": "(\\d+\\.\\d+\\.\\d+)" },
@@ -23,3 +26,5 @@ Use `latest: { "github": "owner/repo" }` for public GitHub Releases, or
 `latest: { "argv": ["example-tool", "latest"], "pattern": "(\\d+\\.\\d+\\.\\d+)" }`
 for a documented read-only command. Choose one latest signal, not a combination.
 A step with both `argv` and `manual` falls back only when spawning fails.
+`then` commands run in order after the step's `argv` succeeds; the first failure
+stops the step without tracking it.

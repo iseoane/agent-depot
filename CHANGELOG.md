@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.20] - 2026-12-08
+
+### Added
+
+- App recipe steps accept `then`, an ordered list of extra commands that run after the step's `argv`. Every preview lists them, and the first failing command stops the step without tracking it. Recipes that use `then` need 0.6.20 or later (#1).
+
 ## [0.6.19] - 2026-12-01
 
 ### Fixed

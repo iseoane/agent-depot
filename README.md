@@ -755,6 +755,27 @@ capture group. Commands run from the user's home directory. An unsuccessful or
 unresolvable version check means not installed. The schema describes structure;
 `app validate` additionally enforces argv safety and regex semantics.
 
+A lifecycle step that needs several commands lists the extra ones in `then`,
+after its own `argv`:
+
+```json
+"install": {
+  "argv": ["npm", "install", "-g", "example-tool"],
+  "then": [{ "argv": ["example-tool", "completion", "install", "--yes"] }]
+}
+```
+
+`then` works in `install`, `update`, `uninstall` and each `setup`/`teardown`
+Host step. It needs the step's `argv`, and each entry holds only an `argv` that
+follows the same safety rules. Previews show each command as `<step>.then[n]`
+(for example `install.then[1]` or `setup.pi.then[1]`). The commands run in
+order after `argv` succeeds, and the step is one unit: the first command that
+fails or cannot start stops the step, the version check does not run and
+tracking is not written. The App may then be installed but untracked; run the
+step again once the cause is fixed. `--manual-done` attests the step's manual
+text and never runs `then` commands. A recipe that uses `then` needs Agent Depot
+0.6.20 or later; older versions reject it as an unsupported field.
+
 ### Install, update and uninstall
 
 ```sh
