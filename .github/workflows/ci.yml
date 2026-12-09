@@ -100,7 +100,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit:all
 
+  # The publish workflow packs and validates the release itself; normal runs skip the package.
   pack:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
