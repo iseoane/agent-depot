@@ -61,6 +61,21 @@ test("assessUpdate flags only a decision made by the version fallback", () => {
   assert.deepEqual(assessUpdate({ kind: "installed", version: "1.0.0" }, at("1.0.1"), undefined, undefined, "pi"), { status: "update available" });
 });
 
+test("Installations rows carry the version-fallback caveat as their update reason", () => {
+  const piRecord: InstalledPackage = { ...record, selection: { host: "pi", root: "", source: { kind: "external", url: "https://github.com/example/demo" }, version: { policy: "latest" } } };
+  const unproven = packageRow(piRecord, {
+    installed: previous, available: { kind: "manifest-version", version: "1.6.2", declaredBy: "bundle" },
+    availableCommit: verified.commit, approval: "approved",
+  });
+  assert.equal(unproven.status.kind, "update available");
+  assert.match(unproven.updateReason ?? "", /not found in Source history.*manifest version/i);
+  const proven = packageRow(piRecord, {
+    installed: previous, available: { kind: "manifest-version", version: "1.6.2", declaredBy: "bundle" },
+    availableCommit: verified.commit, installedCommitIsAncestor: true, approval: "approved",
+  });
+  assert.equal(proven.updateReason, undefined);
+});
+
 test("Package presentation retains version and commit on both sides of a same-version update", () => {
   assert.equal(installedEvidenceLabel(previous), "installed 1.6.1 (aaaaaaa)");
   const result = { status: "updated", previous, verified } as const;
