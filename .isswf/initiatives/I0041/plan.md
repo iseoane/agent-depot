@@ -1,6 +1,7 @@
 # I0041: Conflicto de Skill con mismo nombre y distinto contenido
 
 Type: enhancement
+Integration: per-job-pr
 Status: in-progress
 
 Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-compatibility.md`: definir la comparación exacta y la resolución del conflicto cuando ya existe una Skill con el mismo nombre y distinto contenido (hoy no se sobrescribe sin confirmación explícita).
@@ -99,6 +100,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Coordinator 2026-12-12: follow-up questions: "install under another name" (rewrite folder and `name:`, alias reapplied on updates) -> operator: leave it out for now; ambiguous cases and `--manifest` get the same skip/overwrite model with every replaced path previewed and backed up -> operator: yes.
 - Coordinator 2026-12-12: not asked, kept as today (research Q4.6, Q4.7): empty directories are not compared (Git cannot carry them in a Source) and unsafe collisions (symlinks or special files inside an existing Skill) stay refused; profile import keeps refusing collisions.
 - Coordinator 2026-12-12: J002 per-file Skill limit raised to 16 MiB (total stays 32 MiB); fits archify's 9.9 MB file with margin.
+- Coordinator 2026-12-12: Integration: per-job-pr, as in I0043/I0044; worker attempt records are committed on the job branches.
 
 ## Proposals
 - Install a conflicting Skill under another name (managed alias: folder and `name:` rewritten, reapplied on updates). Operator 2026-12-12: left out for now.
