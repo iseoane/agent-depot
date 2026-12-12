@@ -29,23 +29,16 @@ Two Skill trees are identical when they have the exact same set of relative file
 | Missing location | Install. |
 | Skill already recorded as managed | Change it with `update apply`, not a repeat install. |
 | Real untracked directory with different content | Refused by default. `--overwrite --yes` replaces it and keeps the original directory as a `.agent-depot-backup-*` beside the installation. |
-| Symbolic link, a path that is not a directory, special file, unsafe tree or ambiguous Host locations | Refused (fails closed). |
+| Real directories at both inspected locations, with any content | Refused by default. `--overwrite --yes` installs the selected tree at the canonical location, replaces the Claude directory with the managed directory link, and keeps one backup beside each replaced directory. |
+| Claude directory link | Refused by default. `--overwrite --yes` keeps it when it already points to the canonical location and replaces it with the managed directory link otherwise; a replaced link moves no data, so it retains no backup and the preview names its old target. |
+| Symbolic link at the canonical location, a path that is not a directory, special file or unsafe tree | Refused (fails closed). |
 
-Today, with `--overwrite --yes`, the preview of an ambiguous layout still says the target will be replaced; execution then refuses it and changes no path.
-
-### Scope decided for the following jobs
-
-Today `--overwrite --yes` replaces a conflict only when one direct directory is the unambiguous target. The operator decided on 2026-12-12 that the same overwrite model extends to:
-
-- Ambiguous Host locations: every conflicting path is replaced, the preview shows each path with its backup, and the preview never promises a replacement that execution rejects (I0041/J005).
-- `install --manifest`: it accepts `--overwrite` with the same preview and backups (I0041/J006).
-- The TUI: it warns before confirmation and lets the user skip the Skill or overwrite it (I0041/J007).
-
-Detection stays limited to the two locations above. Empty directories remain uncompared, unsafe collisions remain refused, profile import keeps refusing collisions, and installing a conflicting Skill under another name is out of scope.
+The preview and the transaction use the same ordered plan. The preview lists every path it will change with its action and backup, and it states the refusal and its reason for a plan that execution refuses, so it never announces a replacement that does not happen.
 
 ## Consequences
 
-- A conflict never changes a path without `--yes`, and a successful overwrite retains the original as a backup that Agent Depot does not delete automatically.
-- Until I0041/J005-J007 land, ambiguous Host locations and `install --manifest` still reject an overwrite, and the preview of an ambiguous layout can announce a replacement that execution refuses (with no path changed).
+- A conflict never changes a path without `--yes`, and every overwrite retains each replaced real directory as a backup that Agent Depot does not delete automatically.
+- Every overwrite is one ordered plan executed with the existing backup, race-recheck and rollback primitives: a failure after the first replacement restores every path that already changed.
+- `install --manifest` still rejects an overwrite and the TUI still fails on a collision; that parity is scoped to I0041/J006 and I0041/J007.
 - Two trees that differ only by mode bits or empty directories count as identical and are adopted, not reported as a conflict.
 - A crash after the original was moved can leave the retained backup with no guaranteed replacement; the README describes the manual recovery.
