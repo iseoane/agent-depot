@@ -5,7 +5,7 @@ import path from "node:path";
 import { isLockContention } from "./atomic-file.js";
 import { assertNoSymlinkPath } from "./path-safety.js";
 import { runProcess, type ProcessRunResult } from "./process-runner.js";
-import { decodeBatchBlobs, decodeSnapshotBatch, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
+import { decodeBatchBlobs, decodeSnapshotBatch, MAX_SOURCE_FILE_BYTES, assertListedBlobSizes, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
 
 export interface GitSource {
   readonly id: string;
@@ -67,7 +67,7 @@ export interface GitSourceSkillTreeSnapshot {
 
 export const SKILL_TREE_LIMITS = Object.freeze({
   maxFiles: 1024,
-  maxFileBytes: 2 * 1024 * 1024,
+  maxFileBytes: MAX_SOURCE_FILE_BYTES,
   maxTotalBytes: 32 * 1024 * 1024,
   maxPathBytes: 4096,
   maxDepth: 32,
@@ -274,6 +274,20 @@ interface SkillTreeRecord {
   readonly relativePath: string;
   readonly objectId: string;
   readonly executable: boolean;
+  readonly size: number;
+}
+
+/** The byte size column of a `git ls-tree -l` record, which Git pads with spaces. */
+function parseListedSize(head: readonly string[], relativePath: string): number {
+  const size = head.at(-1);
+  if (size === undefined || !/^\d+$/u.test(size) || !Number.isSafeInteger(Number(size))) {
+    throw new Error(`Git Source returned no usable size for ${relativePath}`);
+  }
+  return Number(size);
+}
+
+function splitListingHead(head: string): string[] {
+  return head.split(" ").filter((field) => field !== "");
 }
 
 /** Validates one `git ls-tree -z` record of a selected Skill directory. */
@@ -282,7 +296,8 @@ function parseSkillTreeRecord(record: string, relativeSkillPath: string): SkillT
   if (separator < 0) {
     throw new Error("Git Source returned a malformed Skill tree entry");
   }
-  const [mode, objectType, objectId] = record.slice(0, separator).split(" ");
+  const head = splitListingHead(record.slice(0, separator));
+  const [mode, objectType, objectId] = head;
   const relativePath = record.slice(separator + 1);
   if (!relativePath.startsWith(`${relativeSkillPath}/`) || !isSafeSourcePath(relativePath)) {
     throw new Error("Git Source returned a Skill tree path outside the selected directory");
@@ -293,7 +308,7 @@ function parseSkillTreeRecord(record: string, relativeSkillPath: string): SkillT
   if (!objectId || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)) {
     throw new Error("Git Source returned an unsafe object reference");
   }
-  return { relativePath, objectId, executable: mode === "100755" };
+  return { relativePath, objectId, executable: mode === "100755", size: parseListedSize(head, relativePath) };
 }
 
 const defaultSnapshotRunner = new NodeGitSnapshotCommandRunner();
@@ -335,6 +350,7 @@ export class GitSourceSnapshotAccess {
       destination,
       "ls-tree",
       "-r",
+      "-l",
       "-z",
       commit,
       "--",
@@ -354,6 +370,11 @@ export class GitSourceSnapshotAccess {
       }
       entries.push(parseSkillTreeRecord(record, relativeSkillPath));
     }
+    assertListedBlobSizes(
+      entries.map((entry) => ({ path: entry.relativePath, size: entry.size })),
+      SKILL_TREE_LIMITS,
+      { file: "Selected Skill file", total: "Selected Skill tree" },
+    );
     const files: GitSourceSkillTreeFile[] = [];
     if (entries.length > 0) {
       const batchEntries = entries.map((entry) => ({ path: entry.relativePath, objectId: entry.objectId }));
@@ -361,11 +382,7 @@ export class GitSourceSnapshotAccess {
         stdin: Buffer.from(batchEntries.map((entry) => `${entry.objectId}\n`).join("")),
         maxOutputBytes: SKILL_TREE_LIMITS.maxTotalBytes + entries.length * 130,
       });
-      const contents = decodeBatchBlobs(output, batchEntries, {
-        ...SKILL_TREE_LIMITS,
-        oversizedFile: (entry) => new Error(`Selected Skill file exceeds the safe size limit: ${entry.path}`),
-        oversizedTotal: () => new Error("Selected Skill tree exceeds the safe total size limit"),
-      });
+      const contents = decodeBatchBlobs(output, batchEntries, SKILL_TREE_LIMITS);
       entries.forEach((entry, index) => {
         files.push({ path: entry.relativePath, content: contents[index]!, executable: entry.executable });
       });
@@ -428,16 +445,17 @@ export class GitSourceSnapshotAccess {
     const key = JSON.stringify([path.resolve(destination), commit, directory]);
     return reuseSourceSnapshot(this.runner, key, async () => {
       const tree = await this.runner.run("git", [
-        "--no-replace-objects", "--git-dir", destination, "ls-tree", "-r", "-z", commit,
+        "--no-replace-objects", "--git-dir", destination, "ls-tree", "-r", "-l", "-z", commit,
         ...(directory === undefined ? [] : ["--", directory]),
       ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
       if (tree !== "" && !tree.endsWith("\0")) throw new Error("Truncated Git snapshot listing");
-      const entries: { path: string; objectId: string }[] = [];
+      const entries: { path: string; objectId: string; size: number }[] = [];
       for (const record of tree.split("\0")) {
         if (!record) continue;
         const separator = record.indexOf("\t");
         if (separator < 0) throw new Error("Malformed Git snapshot listing");
-        const [mode, type, objectId] = record.slice(0, separator).split(" ");
+        const head = splitListingHead(record.slice(0, separator));
+        const [mode, type, objectId] = head;
         const relativePath = record.slice(separator + 1);
         if (mode === "120000" || type !== "blob" || !relativePath
           || (directory !== undefined && !relativePath.startsWith(`${directory}/`))
@@ -445,10 +463,11 @@ export class GitSourceSnapshotAccess {
           || relativePath.split("/").slice(0, -1).some(segment => EXCLUDED_LIFECYCLE_SEGMENTS.has(segment))) continue;
         if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)
           || !["100644", "100755"].includes(mode)) throw new Error("Unsafe Git snapshot entry");
-        entries.push({ path: relativePath, objectId });
+        entries.push({ path: relativePath, objectId, size: parseListedSize(head, relativePath) });
         if (entries.length > SOURCE_SNAPSHOT_LIMITS.maxFiles) throw new Error("Git snapshot exceeds file count limit");
       }
       if (entries.length === 0) return Object.freeze([]);
+      assertListedBlobSizes(entries, SOURCE_SNAPSHOT_LIMITS, { file: "Source file", total: "Git snapshot" });
       const output = await this.runner.runBinary("git", ["--no-replace-objects", "--git-dir", destination, "cat-file", "--batch"], {
         stdin: Buffer.from(entries.map(entry => `${entry.objectId}\n`).join("")),
         maxOutputBytes: SOURCE_SNAPSHOT_LIMITS.maxTotalBytes + entries.length * 130,
@@ -499,7 +518,7 @@ export class GitSourceSnapshotAccess {
     const destination = await this.requireMirror(source);
     const commit = await this.readResolvedCommit(source);
     const tree = await this.runner.run("git", [
-      "--git-dir", destination, "ls-tree", "-z", commit, "--", safePath,
+      "--git-dir", destination, "ls-tree", "-l", "-z", commit, "--", safePath,
     ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
     for (const record of tree.split("\0")) {
       if (!record) {
@@ -509,7 +528,8 @@ export class GitSourceSnapshotAccess {
       if (separator < 0) {
         continue;
       }
-      const [mode, objectType, objectId] = record.slice(0, separator).split(" ");
+      const head = splitListingHead(record.slice(0, separator));
+      const [mode, objectType, objectId] = head;
       const relativePath = record.slice(separator + 1);
       if (relativePath !== safePath) {
         continue;
@@ -520,13 +540,10 @@ export class GitSourceSnapshotAccess {
       if (!objectId || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)) {
         throw new Error("Git Source returned an unsafe object reference");
       }
-      const content = await this.runner.run("git", [
+      assertListedBlobSizes([{ path: safePath, size: parseListedSize(head, safePath) }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
+      return await this.runner.run("git", [
         "--git-dir", destination, "cat-file", "blob", objectId,
       ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
-      if (Buffer.byteLength(content, "utf8") > SKILL_TREE_LIMITS.maxFileBytes) {
-        throw new Error(`Source file exceeds the safe size limit: ${safePath}`);
-      }
-      return content;
     }
     return undefined;
   }

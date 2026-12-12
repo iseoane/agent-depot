@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A Skill file can now be up to 16 MiB (was 2 MiB), so Skills that vendor large bundles, such as archify, can be checked and updated. The 32 MiB Skill tree limit is unchanged, and a file above the limit, or a tree above the total, is refused before any content is read, naming the file (or the tree total), its size and the limit. The limits are documented under Limitations.
 - `agent-depot self update` warns mise users that mise's `minimum_release_age` can keep an older version and shows how to skip it for Agent Depot.
 
 ## [0.6.21] - 2026-12-08

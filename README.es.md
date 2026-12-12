@@ -1560,6 +1560,12 @@ Para un reemplazo de Skill interrumpido, consulta los pasos de recuperación en
 - Las Sources deben ser URL de repositorios Git que usen `git:`, `http:`, `https:` o
   `ssh:`, y un refresco confirmado necesita acceso a la red. Consulta
   [Sources](#sources).
+- Un archivo de Skill puede pesar como máximo 16 MiB y un árbol de Skill 32 MiB. Agent
+  Depot rechaza una Skill con un archivo mayor e indica el archivo, su tamaño y el
+  límite, y rechaza un árbol mayor indicando su tamaño total y el límite. Agent Depot
+  lee los tamaños del listado de Git antes de leer ningún contenido, así que esto vale
+  para cualquier tamaño de archivo. Una Skill que no se puede leer aparece en
+  "cannot be checked".
 - Agent Depot no puede previsualizar ni revertir los efectos de los comandos delegados
   (métodos de Skill, App recipes y comandos de Host de Packages).
 

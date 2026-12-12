@@ -1,16 +1,44 @@
 import type { GitSourceSnapshotFile } from "./git-source.js";
 
+/** Per-file limit shared by Skill trees and Source snapshots; large vendored bundles of real Skills exceed 2 MiB. */
+export const MAX_SOURCE_FILE_BYTES = 16 * 1024 * 1024;
+
 export const SOURCE_SNAPSHOT_LIMITS = Object.freeze({
-  maxFiles: 4096, maxFileBytes: 2 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024,
+  maxFiles: 4096, maxFileBytes: MAX_SOURCE_FILE_BYTES, maxTotalBytes: 32 * 1024 * 1024,
 });
+
+const MIB = 1024 * 1024;
+
+/** Reason for a file above `limit`: names the file, its size and the limit. */
+export function oversizedFileMessage(subject: string, filePath: string, size: number, limit: number): string {
+  return `${subject} exceeds the safe size limit: ${filePath} is ${size} bytes; the limit is ${limit} bytes (${limit / MIB} MiB)`;
+}
+
+/** Reason for content above the total `limit`: names the size and the limit. */
+export function oversizedTotalMessage(subject: string, total: number, limit: number): string {
+  return `${subject} exceeds the safe total size limit: ${total} bytes; the limit is ${limit} bytes (${limit / MIB} MiB)`;
+}
+
+/**
+ * Refuses blobs from their listed sizes, before `git cat-file --batch` runs: a batch output above the
+ * runner's cap is cut with a generic error that cannot name the file.
+ */
+export function assertListedBlobSizes(
+  blobs: readonly { readonly path: string; readonly size: number }[],
+  limits: { readonly maxFileBytes: number; readonly maxTotalBytes: number },
+  subjects: { readonly file: string; readonly total: string },
+): void {
+  let total = 0;
+  for (const blob of blobs) {
+    if (blob.size > limits.maxFileBytes) throw new Error(oversizedFileMessage(subjects.file, blob.path, blob.size, limits.maxFileBytes));
+    total += blob.size;
+  }
+  if (total > limits.maxTotalBytes) throw new Error(oversizedTotalMessage(subjects.total, total, limits.maxTotalBytes));
+}
 
 export interface BatchLimits {
   readonly maxFileBytes: number;
   readonly maxTotalBytes: number;
-  /** Error for a blob larger than `maxFileBytes`; defaults to the generic batch error. */
-  readonly oversizedFile?: (entry: { path: string }) => Error;
-  /** Error for aggregate bytes beyond `maxTotalBytes`. */
-  readonly oversizedTotal?: () => Error;
 }
 
 /** Git batch payloads are byte framed: contents may themselves contain newlines or NULs. */
@@ -31,9 +59,9 @@ export function decodeBatchBlobs<Entry extends { path: string; objectId: string 
       || !/^\d+$/u.test(header[2]) || !Number.isSafeInteger(size)) {
       throw new Error("Invalid Git batch object or size limit");
     }
-    if (size > limits.maxFileBytes) throw limits.oversizedFile?.(entry) ?? new Error("Invalid Git batch object or size limit");
+    if (size > limits.maxFileBytes) throw new Error(oversizedFileMessage("Source file", entry.path, size, limits.maxFileBytes));
     total += size;
-    if (total > limits.maxTotalBytes) throw limits.oversizedTotal?.() ?? new Error("Git snapshot exceeds total size limit");
+    if (total > limits.maxTotalBytes) throw new Error(oversizedTotalMessage("Git snapshot", total, limits.maxTotalBytes));
     offset = end + 1;
     if (offset + size >= bytes.length || bytes[offset + size] !== 10) throw new Error("Truncated Git batch object");
     const content = bytes.subarray(offset, offset + size);

@@ -77,16 +77,90 @@ test("Source snapshots coalesce across readers but re-resolve changed commits", 
   });
 });
 
-test("batch framing refuses missing, mismatched, oversized, truncated and trailing objects", () => {
+test("batch framing refuses missing, mismatched, truncated and trailing objects", () => {
   const id = "a".repeat(40);
   const entries = [{ path: "a/SKILL.md", objectId: id }];
   for (const output of ["", `${id} missing\n`, `${"b".repeat(40)} blob 0\n\n`,
-    `${id} tree 0\n\n`, `${id} blob -1\n`, `${id} blob 2097153\n`,
+    `${id} tree 0\n\n`, `${id} blob -1\n`,
     `${id} blob 2\nx\n`, `${id} blob 0\n\nextra`, `${id} blob 1\ná\n`,
     Buffer.concat([Buffer.from([0xe1]), Buffer.from(`${id.slice(1)} blob 0\n\n`)])]) {
     assert.throws(() => decodeSnapshotBatch(Buffer.from(output), entries), /Git batch/);
   }
   assert.deepEqual(decodeSnapshotBatch(Buffer.from(`${id} blob 0\n\n`), entries), [{ path: "a/SKILL.md", content: "" }]);
+});
+
+test("a batch blob over the per-file limit is refused naming its path, size and the 16 MiB limit", () => {
+  const id = "a".repeat(40);
+  const entries = [{ path: "big/vendor.cjs", objectId: id }];
+  assert.throws(
+    () => decodeSnapshotBatch(Buffer.from(`${id} blob 16777217\n`), entries),
+    /big\/vendor\.cjs is 16777217 bytes; the limit is 16777216 bytes \(16 MiB\)/,
+  );
+});
+
+async function commitAndMirror(root: string, mirror: string): Promise<void> {
+  const identity = ["-c", "user.name=test", "-c", "user.email=test@example.test"];
+  for (const args of [["add", "."], [...identity, "commit", "-qm", "large"]]) {
+    assert.equal((await runProcess("git", args, { cwd: root })).code, 0);
+  }
+  assert.equal((await runProcess("git", ["--git-dir", mirror, "fetch", "--quiet", root, "main:refs/heads/main"])).code, 0);
+}
+
+test("a Skill file between 2 MiB and 16 MiB is read, one above 16 MiB is refused with its path, size and limit", async () => {
+  await fixture(async (root, mirror, source) => {
+    const access = new GitSourceSnapshotAccess({ cachePath: path.join(root, "cache") });
+    await mkdir(path.join(root, "big"));
+    await writeFile(path.join(root, "big", "SKILL.md"), "---\nname: big\n---\n");
+    await writeFile(path.join(root, "big", "vendor.cjs"), Buffer.alloc(10 * 1024 * 1024, 97));
+    await commitAndMirror(root, mirror);
+    const files = await access.readSkillTree(source, "big");
+    assert.equal(files.find(file => file.path === "big/vendor.cjs")?.content.byteLength, 10 * 1024 * 1024);
+
+    await writeFile(path.join(root, "big", "vendor.cjs"), Buffer.alloc(17 * 1024 * 1024, 97));
+    await commitAndMirror(root, mirror);
+    await assert.rejects(
+      access.readSkillTree(source, "big"),
+      /big\/vendor\.cjs is 17825792 bytes; the limit is 16777216 bytes \(16 MiB\)/,
+    );
+  });
+});
+
+test("a Skill tree above the 32 MiB total is still refused", async () => {
+  await fixture(async (root, mirror, source) => {
+    const access = new GitSourceSnapshotAccess({ cachePath: path.join(root, "cache") });
+    await mkdir(path.join(root, "big"));
+    await writeFile(path.join(root, "big", "SKILL.md"), "---\nname: big\n---\n");
+    for (const [index, byte] of [98, 99, 100].entries()) {
+      await writeFile(path.join(root, "big", `part${index}.bin`), Buffer.alloc(15 * 1024 * 1024, byte));
+    }
+    await commitAndMirror(root, mirror);
+    await assert.rejects(
+      access.readSkillTree(source, "big"),
+      /Selected Skill tree exceeds the safe total size limit: 47185938 bytes; the limit is 33554432 bytes \(32 MiB\)/,
+    );
+  });
+});
+
+test("an oversized file is named with its size and limit even when the tree is too large to batch-read", async () => {
+  await fixture(async (root, mirror, source) => {
+    const access = new GitSourceSnapshotAccess({ cachePath: path.join(root, "cache") });
+    await mkdir(path.join(root, "big"));
+    await mkdir(path.join(root, "pad"));
+    await writeFile(path.join(root, "big", "SKILL.md"), Buffer.alloc(17 * 1024 * 1024, 97));
+    await writeFile(path.join(root, "pad", "SKILL.md"), Buffer.alloc(16 * 1024 * 1024, 98));
+    await writeFile(path.join(root, "big", "extra.bin"), Buffer.alloc(8 * 1024 * 1024, 99));
+    await commitAndMirror(root, mirror);
+    const oversized = /big\/SKILL\.md is 17825792 bytes; the limit is 16777216 bytes \(16 MiB\)/;
+    await assert.rejects(access.readSkillTree(source, "big"), oversized);
+    await assert.rejects(access.readSnapshot(source), oversized);
+
+    await writeFile(path.join(root, "big", "SKILL.md"), Buffer.alloc(40 * 1024 * 1024, 97));
+    await commitAndMirror(root, mirror);
+    await assert.rejects(
+      access.readSkillTree(source, "big"),
+      /big\/SKILL\.md is 41943040 bytes; the limit is 16777216 bytes \(16 MiB\)/,
+    );
+  });
 });
 
 test("snapshot bounds reject excessive aggregate data and file counts", async () => {
@@ -99,7 +173,7 @@ test("snapshot bounds reject excessive aggregate data and file counts", async ()
   await fixture(async (root, _mirror, source) => {
     class ExcessiveListing extends CountingRunner {
       async run(command: string, args: readonly string[], options?: Input): Promise<string> {
-        if (args.includes("ls-tree")) return Array.from({ length: 4097 }, (_, i) => `100644 blob ${id}\t${i}/SKILL.md\0`).join("");
+        if (args.includes("ls-tree")) return Array.from({ length: 4097 }, (_, i) => `100644 blob ${id}       1\t${i}/SKILL.md\0`).join("");
         return super.run(command, args, options);
       }
     }

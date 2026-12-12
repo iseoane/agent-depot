@@ -18,6 +18,7 @@ import {
   type ResolvedVersionEvidence,
   type SkillInstallationBaseline,
 } from "./project-manifest.js";
+import { oversizedFileMessage } from "./source-snapshot.js";
 import type { Source } from "./sources.js";
 
 export const EXCLUDED_LIFECYCLE_SEGMENTS = Object.freeze([
@@ -432,7 +433,7 @@ async function readSelectedSkillDirectory(
     readBinaryFile,
     (byteLength, relativePath) => {
       if (byteLength > SKILL_TREE_LIMITS.maxFileBytes) {
-        throw new Error(`Selected Skill file exceeds the safe size limit: ${relativePath}`);
+        throw new Error(oversizedFileMessage("Selected Skill file", relativePath, byteLength, SKILL_TREE_LIMITS.maxFileBytes));
       }
     },
     (byteLength) => {
