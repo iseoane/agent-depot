@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { describePackageResult } from "../src/package-cli.js";
-import { classifyUpdate } from "../src/package-host-plans.js";
+import { assessUpdate, classifyUpdate } from "../src/package-host-plans.js";
 import type { InstalledPackage } from "../src/package-model.js";
 import { installedEvidenceLabel, packageRow } from "../src/tui/package-rows.js";
 
@@ -46,6 +46,19 @@ test("an installed commit missing from the Source falls back to manifest version
   assert.equal(classifyUpdate({ kind: "installed", commit: "d51e46f" }, at("1.12.1"), sourceCommit, undefined, "pi"), "unknown");
   assert.equal(classifyUpdate(gone, { kind: "git-commit", commit: sourceCommit }, undefined, undefined, "pi"), "unknown");
   assert.equal(classifyUpdate(gone, at("1.12.1"), sourceCommit, true, "pi"), "update available", "ancestor case unchanged");
+});
+
+test("assessUpdate flags only a decision made by the version fallback", () => {
+  const gone = { kind: "installed", version: "1.12.0", commit: "d51e46f" } as const;
+  const at = (version: string) => ({ kind: "manifest-version", version, declaredBy: "bundle" }) as const;
+  const sourceCommit = "b".repeat(40);
+  const fallback = /not found in Source history.*manifest version/i;
+  assert.match(assessUpdate(gone, at("1.12.1"), sourceCommit, undefined, "pi").fallbackReason ?? "", fallback);
+  assert.match(assessUpdate(gone, at("1.12.0"), sourceCommit, undefined, "pi").fallbackReason ?? "", fallback);
+  assert.deepEqual(assessUpdate(gone, at("1.12.1"), sourceCommit, true, "pi"), { status: "update available" });
+  assert.deepEqual(assessUpdate(gone, at("nope"), sourceCommit, undefined, "pi"), { status: "unknown" });
+  assert.deepEqual(assessUpdate({ ...gone, commit: sourceCommit }, at("1.12.0"), sourceCommit, undefined, "pi"), { status: "current" });
+  assert.deepEqual(assessUpdate({ kind: "installed", version: "1.0.0" }, at("1.0.1"), undefined, undefined, "pi"), { status: "update available" });
 });
 
 test("Package presentation retains version and commit on both sides of a same-version update", () => {

@@ -372,3 +372,13 @@ function canonicalJson(value: unknown): string {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/** Update status plus the caveat to show when the version fallback decided it. */
+export interface UpdateAssessment {
+  readonly status: "unknown" | "current" | "update available";
+  readonly fallbackReason?: string;
+}
+
+export function assessUpdate(...args: Parameters<typeof classifyUpdate>): UpdateAssessment {
+  return { status: classifyUpdate(...args) };
+}
