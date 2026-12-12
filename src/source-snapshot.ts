@@ -39,10 +39,6 @@ export function assertListedBlobSizes(
 export interface BatchLimits {
   readonly maxFileBytes: number;
   readonly maxTotalBytes: number;
-  /** Error for a blob larger than `maxFileBytes`; defaults to a "Source file" size error. */
-  readonly oversizedFile?: (entry: { path: string }, size: number) => Error;
-  /** Error for aggregate bytes beyond `maxTotalBytes`. */
-  readonly oversizedTotal?: () => Error;
 }
 
 /** Git batch payloads are byte framed: contents may themselves contain newlines or NULs. */
@@ -63,9 +59,9 @@ export function decodeBatchBlobs<Entry extends { path: string; objectId: string 
       || !/^\d+$/u.test(header[2]) || !Number.isSafeInteger(size)) {
       throw new Error("Invalid Git batch object or size limit");
     }
-    if (size > limits.maxFileBytes) throw limits.oversizedFile?.(entry, size) ?? new Error(oversizedFileMessage("Source file", entry.path, size, limits.maxFileBytes));
+    if (size > limits.maxFileBytes) throw new Error(oversizedFileMessage("Source file", entry.path, size, limits.maxFileBytes));
     total += size;
-    if (total > limits.maxTotalBytes) throw limits.oversizedTotal?.() ?? new Error(oversizedTotalMessage("Git snapshot", total, limits.maxTotalBytes));
+    if (total > limits.maxTotalBytes) throw new Error(oversizedTotalMessage("Git snapshot", total, limits.maxTotalBytes));
     offset = end + 1;
     if (offset + size >= bytes.length || bytes[offset + size] !== 10) throw new Error("Truncated Git batch object");
     const content = bytes.subarray(offset, offset + size);
