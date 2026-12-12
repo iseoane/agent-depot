@@ -557,5 +557,6 @@ test("prints the mise update command for a mise install", async () => {
     `Self-update is unavailable: ${MISE_REASON}`,
     "Update it with mise:",
     "  mise use --global npm:@iseoane/agent-depot@latest",
+    "If mise's minimum_release_age keeps an older version, set minimum_release_age = \"0s\" on this tool's entry in mise's config.",
   ]);
 });
