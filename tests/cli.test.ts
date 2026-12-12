@@ -1198,6 +1198,255 @@ test("classifies project collisions before confirmation and never overwrites wit
   }
 });
 
+async function writeCliDemoTree(root: string): Promise<void> {
+  for (const file of cliTree) {
+    const destination = path.join(root, ...file.path.slice("portable/demo/".length).split("/"));
+    await mkdir(path.dirname(destination), { recursive: true });
+    await writeFile(destination, Buffer.from(file.content));
+  }
+}
+
+async function retainedCliBackups(directory: string): Promise<readonly string[]> {
+  return (await readdir(directory)).filter((name) => name.startsWith(".agent-depot-backup-"));
+}
+
+function ambiguousInstallArgs(): string[] {
+  return [
+    "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+    "--host", "pi,claude", "--version", "latest", "--portable-v1",
+  ];
+}
+
+test("previews and overwrites an identical canonical tree beside a different Claude directory", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-claude-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await writeCliDemoTree(canonicalPath);
+    await mkdir(claudePath, { recursive: true });
+    await writeFile(path.join(claudePath, "SKILL.md"), "claude owned", "utf8");
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = ambiguousInstallArgs();
+
+    assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
+    const preview = output.join("\n");
+    assert.match(preview, /overwrite plan:/);
+    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a directory link to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    assert.match(errors[0] ?? "", /Installation not confirmed/);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "## D");
+    assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "claude owned");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), false);
+
+    output.length = 0;
+    errors.length = 0;
+    assert.equal(await runCli([...args, "--overwrite", "--yes"], dependencies), 0);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "## D");
+    assert.deepEqual(await retainedCliBackups(path.dirname(canonicalPath)), []);
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    const backups = await retainedCliBackups(path.dirname(claudePath));
+    assert.equal(backups.length, 1);
+    assert.equal(await readFile(path.join(path.dirname(claudePath), backups[0]!, "SKILL.md"), "utf8"), "claude owned");
+    assert.match(output.join("\n"), /Persistent backup retained at .*demo[\\/]\.agent-depot-backup-/i);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("previews and overwrites a different canonical tree beside an identical Claude directory", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-canonical-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
+    await writeCliDemoTree(claudePath);
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = ambiguousInstallArgs();
+
+    assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
+    const preview = output.join("\n");
+    assert.match(preview, /replace the colliding target at .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>, and install the selected source files/i);
+    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a directory link to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "## D");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), false);
+    assert.match(errors[0] ?? "", /Installation not confirmed/);
+
+    output.length = 0;
+    errors.length = 0;
+    assert.equal(await runCli([...args, "--overwrite", "--yes"], dependencies), 0);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "## D");
+    const canonicalBackups = await retainedCliBackups(path.dirname(canonicalPath));
+    assert.equal(canonicalBackups.length, 1);
+    assert.equal(await readFile(path.join(path.dirname(canonicalPath), canonicalBackups[0]!, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    const claudeBackups = await retainedCliBackups(path.dirname(claudePath));
+    assert.equal(claudeBackups.length, 1);
+    assert.equal(await readFile(path.join(path.dirname(claudePath), claudeBackups[0]!, "SKILL.md"), "utf8"), "## D");
+    assert.equal((output.join("\n").match(/Persistent backup retained at/g) ?? []).length, 2);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("previews and keeps a Claude link that points to the replaced canonical tree", async (t) => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-kept-link-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await directoryLink(path.relative(path.dirname(claudePath), canonicalPath), claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = ambiguousInstallArgs();
+
+    assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
+    const preview = output.join("\n");
+    assert.match(preview, /replace the colliding target at .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    assert.match(preview, /keep the Claude directory link at .*\.claude.*skills.*demo/i);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
+    assert.match(errors[0] ?? "", /Installation not confirmed/);
+
+    output.length = 0;
+    errors.length = 0;
+    assert.equal(await runCli([...args, "--overwrite", "--yes"], dependencies), 0);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "## D");
+    const canonicalBackups = await retainedCliBackups(path.dirname(canonicalPath));
+    assert.equal(canonicalBackups.length, 1);
+    assert.equal(await readFile(path.join(path.dirname(canonicalPath), canonicalBackups[0]!, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    assert.deepEqual(await retainedCliBackups(path.dirname(claudePath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("previews and replaces a Claude link that points elsewhere without a backup", async (t) => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-foreign-link-"));
+  const unrelatedRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-foreign-target-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
+    await writeFile(path.join(unrelatedRoot, "SKILL.md"), "unrelated skill", "utf8");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await directoryLink(unrelatedRoot, claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = ambiguousInstallArgs();
+
+    assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
+    const preview = output.join("\n");
+    assert.match(preview, /replace the Claude directory link at .*\.claude.*skills.*demo \(current target: .*\) with a directory link to .*\.agents.*skills.*demo; the old link holds no data and is not backed up/i);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
+    assert.match(errors[0] ?? "", /Installation not confirmed/);
+
+    output.length = 0;
+    errors.length = 0;
+    assert.equal(await runCli([...args, "--overwrite", "--yes"], dependencies), 0);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "## D");
+    assert.equal((await retainedCliBackups(path.dirname(canonicalPath))).length, 1);
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    assert.deepEqual(await retainedCliBackups(path.dirname(claudePath)), []);
+    assert.equal(await readFile(path.join(unrelatedRoot, "SKILL.md"), "utf8"), "unrelated skill");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+    await rm(unrelatedRoot, { recursive: true, force: true });
+  }
+});
+
+test("previews the refusal of an unsafe Host location and changes nothing", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-unsafe-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await writeFile(claudePath, "not a directory", "utf8");
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = ambiguousInstallArgs();
+
+    assert.equal(await runCli(args, dependencies), 1);
+    const preview = output.join("\n");
+    assert.match(preview, /overwrite: refused; Cannot overwrite .*\.claude.*skills.*demo because it is not an untracked real Skill directory.*no path was changed/i);
+    assert.match(preview, /collision handling: fail-closed/i);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(claudePath, "utf8"), "not a directory");
+
+    output.length = 0;
+    errors.length = 0;
+    assert.equal(await runCli([...args, "--overwrite", "--yes"], dependencies), 1);
+    assert.match(errors[0] ?? "", /not an untracked real Skill directory/);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(claudePath, "utf8"), "not a directory");
+    assert.deepEqual(await retainedCliBackups(path.dirname(canonicalPath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
 test("refuses overwrite of a path managed by another selection in both scopes", async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-managed-overlap-project-"));
   const homeDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-managed-overlap-home-"));
