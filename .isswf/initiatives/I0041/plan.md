@@ -70,13 +70,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V002 pass at fd8f418; PR #9 check, windows, identities green at 15178b7; low risk
 
 ## J005
-- Status: pending
-- Size: S
+- Status: in-progress
+- Size: M
 - Objective: CLI `--overwrite --yes` en ubicaciones de Host ambiguas (research G1, casos A, B y C): reemplazar todas las rutas en conflicto (canónica y `.claude`) con backup de cada una, mostrando cada ruta en el preview; el preview nunca promete un reemplazo que la ejecución rechace. Los conflictos inseguros (symlinks o ficheros especiales dentro de la Skill) siguen rechazados.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J004.
+- Next step: Pi worker dispatch, then independent review.
 
 ### Acceptance
 - Tests para A, B y C: preview con cada ruta y su backup, reemplazo con `--overwrite --yes`, nada cambia sin `--yes`; pnpm typecheck, lint, test pasan.
@@ -113,6 +113,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Coordinator 2026-12-12: not asked, kept as today (research Q4.6, Q4.7): empty directories are not compared (Git cannot carry them in a Source) and unsafe collisions (symlinks or special files inside an existing Skill) stay refused; profile import keeps refusing collisions.
 - Coordinator 2026-12-12: J002 per-file Skill limit raised to 16 MiB (total stays 32 MiB); fits archify's 9.9 MB file with margin.
 - Coordinator 2026-12-12: Integration: per-job-pr, as in I0043/I0044; worker attempt records are committed on the job branches.
+- Coordinator 2026-12-12: J004 V002 F6 (an unsafe target's overwrite preview also announces a refused replacement) added to J005 scope; J005 sized M (transactional two-location replacement with rollback).
 
 ## Proposals
 - Install a conflicting Skill under another name (managed alias: folder and `name:` rewritten, reapplied on updates). Operator 2026-12-12: left out for now.
