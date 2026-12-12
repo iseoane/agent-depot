@@ -12,11 +12,15 @@ import { describeProjectTarget } from "./project-target.js";
 import {
   inspectProjectSkillInstallation,
   installProjectSkillTransaction,
+  planProjectSkillOverwrite,
+  ProjectInstallationError,
   validateProjectSkillInstallationPreview,
   type ProjectInstallationOptions,
   type ProjectSkillInstallationInspection,
   type ProjectSkillInstallationResult,
   type ProjectSkillInstallationTransaction,
+  type ProjectSkillOverwriteAction,
+  type ProjectSkillOverwritePlan,
   type ProjectSkillTreeAccess,
 } from "./project-installation.js";
 import {
@@ -257,20 +261,38 @@ export function outputInstallPreview(
   const skillName = path.posix.basename(selection.path);
   const canonicalPath = path.join(projectRoot, ".agents", "skills", skillName);
   const claudePath = path.join(projectRoot, ".claude", "skills", skillName);
+  const overwriteOutcome = inspection?.collision === undefined ? undefined : overwriteOutcomeFor(inspection, selection.hosts);
+  const writePlan = overwriteOutcome !== undefined && "plan" in overwriteOutcome ? overwriteOutcome.plan : undefined;
+  const canonicalInstalled = writePlan?.actions.some((action) =>
+    action.path === canonicalPath && (action.kind === "install" || action.kind === "replace-with-backup")) === true;
   output(`Preview: reconcile Skill ${JSON.stringify(skillName)} from ${source.id} (destination determined by safe inspection)`);
   output(`  scope: ${scope}; hosts: ${selection.hosts.join(",")}; version policy: ${formatVersionPolicy(selection.version)}`);
   if (inspection) {
     output(`  target: ${inspection.targetPath}`);
     if (inspection.collision) {
       output(`  COLLISION: ${inspection.collision.path} (${inspection.collision.reason})`);
-      if (overwrite && confirmed) {
-        output("  collision handling: target will be replaced because --overwrite --yes was supplied");
-        output(`  overwrite backup: old Skill will be moved to a retained backup at ${backupPreviewPath(inspection.targetPath)} (generated at transaction time; never pruned automatically)`);
-      } else if (overwrite) {
-        output("  collision handling: fail-closed; no path will be changed without --yes; rerun with --overwrite --yes to replace the target");
-        output(`  if confirmed: old Skill would be moved to a retained backup at ${backupPreviewPath(inspection.targetPath)}`);
-      } else {
-        output("  collision handling: fail-closed; no path will be changed; explicit overwrite requires --overwrite --yes");
+      if (overwriteOutcome !== undefined && "refusal" in overwriteOutcome) {
+        output(`  overwrite: refused; ${overwriteOutcome.refusal}`);
+        output("  collision handling: fail-closed; the refusal above stands and no path will be changed");
+      } else if (writePlan !== undefined) {
+        const replaced = writePlan.actions.filter((action) => action.kind === "replace-with-backup");
+        const singleTarget = writePlan.actions.length === 1 && replaced.length === 1 && replaced[0]?.path === inspection.targetPath;
+        if (singleTarget) {
+          output(`  overwrite backup: old Skill will be moved to a retained backup at ${backupPreviewPath(inspection.targetPath)} (generated at transaction time; never pruned automatically)`);
+        } else {
+          output("  overwrite plan:");
+          for (const action of writePlan.actions) output(`    ${describeOverwriteAction(action, inspection)}`);
+        }
+        if (overwrite && confirmed) {
+          output("  collision handling: target will be replaced because --overwrite --yes was supplied");
+        } else if (overwrite) {
+          output("  collision handling: fail-closed; no path will be changed without --yes; rerun with --overwrite --yes to apply the overwrite plan");
+          output(singleTarget
+            ? `  if confirmed: old Skill would be moved to a retained backup at ${backupPreviewPath(inspection.targetPath)}`
+            : "  if confirmed: every path listed above would change as described");
+        } else {
+          output("  collision handling: fail-closed; no path will be changed; explicit overwrite requires --overwrite --yes");
+        }
       }
     } else if (inspection.locations.some((location) => location.status === "identical")) {
       output("  collision status: existing content is identical and can be adopted without replacement");
@@ -282,15 +304,23 @@ export function outputInstallPreview(
     ? "  confirmation: --yes supplied; changes remain subject to final safety checks"
     : "  confirmation: no --yes supplied; zero files or installation state will be changed");
   output("  intended filesystem changes:");
-  if (inspection?.collision && overwrite) {
+  const singleReplacement = writePlan?.actions.length === 1 && writePlan.actions[0]?.kind === "replace-with-backup" &&
+    writePlan.actions[0].path === inspection?.targetPath;
+  if (writePlan !== undefined && inspection !== undefined && singleReplacement) {
     output(`    replace the colliding target at ${inspection.targetPath}, retain a backup of the existing Skill at ${backupPreviewPath(inspection.targetPath)}, and install the selected source files`);
+  } else if (writePlan !== undefined) {
+    output("    apply the overwrite plan above in order; no other path changes");
+  } else if (overwriteOutcome !== undefined && "refusal" in overwriteOutcome) {
+    output("    nothing; the overwrite is refused");
   } else {
     output("    reconcile the selected source files below: adopt identical files, create missing files, and refuse conflicts");
   }
   output("  selected source files:");
+  const fileAction = canonicalInstalled
+    ? "install into the replacement target"
+    : writePlan !== undefined ? "kept in the identical canonical tree; only the Claude location changes" : "adopt if identical, create if missing";
   for (const file of files) {
-    const action = inspection?.collision && overwrite ? "install into the replacement target" : "adopt if identical, create if missing";
-    output(`    ${file.path} (${file.content.byteLength} bytes${file.executable ? ", executable" : ""}; ${action})`);
+    output(`    ${file.path} (${file.content.byteLength} bytes${file.executable ? ", executable" : ""}; ${fileAction})`);
   }
   output(`  possible ${scope} locations:`);
   output(`    ${canonicalPath} (canonical Host location; safe inspection determines whether this is used)`);
@@ -300,6 +330,38 @@ export function outputInstallPreview(
   if (method) {
     const cwd = path.resolve(projectRoot, method.cwd ?? ".");
     output(`  run external method: argv=${JSON.stringify(method.argv)} executable=${JSON.stringify(method.argv[0])} args=${JSON.stringify(method.argv.slice(1))} cwd=${JSON.stringify(cwd)}`);
+  }
+}
+
+function overwriteOutcomeFor(
+  inspection: ProjectSkillInstallationInspection,
+  hosts: readonly ProjectHost[],
+): { readonly plan: ProjectSkillOverwritePlan } | { readonly refusal: string } {
+  try {
+    return { plan: planProjectSkillOverwrite(inspection, hosts) };
+  } catch (error) {
+    if (!(error instanceof ProjectInstallationError)) throw error;
+    return { refusal: error.message };
+  }
+}
+
+function describeOverwriteAction(
+  action: ProjectSkillOverwriteAction,
+  inspection: ProjectSkillInstallationInspection,
+): string {
+  switch (action.kind) {
+    case "install":
+      return `install the selected source files at ${action.path}`;
+    case "replace-with-backup":
+      return action.path === inspection.canonicalPath
+        ? `replace the colliding target at ${action.path}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}, and install the selected source files`
+        : `replace the Claude Skill directory at ${action.path} with a directory link to ${inspection.canonicalPath}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}`;
+    case "replace-link":
+      return `replace the Claude directory link at ${action.path} (current target: ${action.linkTarget}) with a directory link to ${inspection.canonicalPath}; the old link holds no data and is not backed up`;
+    case "keep-link":
+      return `keep the Claude directory link at ${action.path} (already points to ${inspection.canonicalPath})`;
+    case "create-link":
+      return `create the Claude directory link at ${action.path} -> ${inspection.canonicalPath}`;
   }
 }
 
@@ -320,7 +382,11 @@ export function assertNoManagedInstallationOverlap(
       ? []
       : [path.resolve(projectRoot, ...candidate.installation.path.split("/"))]);
   if (!overwrite) return Object.freeze(protectedPaths);
-  const conflicting = protectedPaths.find((candidate) => pathsOverlap(path.resolve(candidate), path.resolve(inspection.targetPath)));
+  const mutatedPaths = inspection.locations
+    .filter((location) => location.status !== "missing" || location.path === inspection.canonicalPath)
+    .map((location) => location.path);
+  const conflicting = protectedPaths.find((candidate) =>
+    mutatedPaths.some((mutated) => pathsOverlap(path.resolve(candidate), path.resolve(mutated))));
   if (conflicting !== undefined) {
     throw new CliUsageError(
       `Cannot overwrite ${JSON.stringify(inspection.targetPath)} because it overlaps the managed installation ${JSON.stringify(conflicting)} belonging to another Source/Skill selection; no path was changed.`,
@@ -362,8 +428,8 @@ export function outputInstallationResult(
     : [result.canonicalPath];
   const rendered = locations.map((location) => relativeProjectPath(projectRoot, location)).join(", ");
   output(`${result.adopted ? "Adopted" : "Installed"} Skill ${JSON.stringify(result.skillName)} at ${rendered}`);
-  if (result.backupPath !== undefined) {
-    output(`  Persistent backup retained at ${result.backupPath}`);
+  for (const backupPath of result.backupPaths) {
+    output(`  Persistent backup retained at ${backupPath}`);
   }
 }
 

@@ -1255,7 +1255,7 @@ test("previews and overwrites an identical canonical tree beside a different Cla
     const backups = await retainedCliBackups(path.dirname(claudePath));
     assert.equal(backups.length, 1);
     assert.equal(await readFile(path.join(path.dirname(claudePath), backups[0]!, "SKILL.md"), "utf8"), "claude owned");
-    assert.match(output.join("\n"), /Persistent backup retained at .*demo[\\/]\.agent-depot-backup-/i);
+    assert.match(output.join("\n"), /Persistent backup retained at .*\.claude.*skills.*\.agent-depot-backup-/i);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -1430,7 +1430,7 @@ test("previews the refusal of an unsafe Host location and changes nothing", asyn
 
     assert.equal(await runCli(args, dependencies), 1);
     const preview = output.join("\n");
-    assert.match(preview, /overwrite: refused; Cannot overwrite .*\.claude.*skills.*demo because it is not an untracked real Skill directory.*no path was changed/i);
+    assert.match(preview, /overwrite: refused; Cannot overwrite .*\.claude.*skills.*demo.*because it is not an untracked real Skill directory.*no path was changed/i);
     assert.match(preview, /collision handling: fail-closed/i);
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
     assert.equal(await readFile(claudePath, "utf8"), "not a directory");

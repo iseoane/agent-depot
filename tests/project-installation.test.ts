@@ -560,11 +560,11 @@ test("native Windows overwrite exposes a junction and transaction rollback resto
     assert.equal(inspection.collision?.reason, "content-mismatch");
 
     const transaction = await installProjectSkillTransaction({ ...request, inspection }, options);
-    const backupPath = transaction.result.backupPath;
+    const [backupPath] = transaction.result.backupPaths;
     assert.ok(backupPath);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "SKILL");
     assert.deepEqual(await readFile(path.join(existing, "assets", "data.bin")), Buffer.from([0x00, 0xff, 0x80]));
-    assert.equal(await readFile(path.join(backupPath!, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(path.join(backupPath, "SKILL.md"), "utf8"), "locally owned");
     const aliasInfo = await lstat(claudePath);
     assert.equal(aliasInfo.isSymbolicLink(), true);
     const target = await readlink(claudePath);
@@ -574,7 +574,7 @@ test("native Windows overwrite exposes a junction and transaction rollback resto
     await transaction.rollback();
     await assert.rejects(lstat(claudePath), { code: "ENOENT" });
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "locally owned");
-    await assert.rejects(lstat(backupPath!), { code: "ENOENT" });
+    await assert.rejects(lstat(backupPath), { code: "ENOENT" });
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -596,11 +596,11 @@ test("overwrites one untracked real directory with a retained exact backup", asy
       resolvedVersion: { kind: "builtin-package", version: "0.1.0" },
     }, { projectRoot, sourceAccess: accessFor() });
 
-    assert.ok(result.backupPath);
+    assert.equal(result.backupPaths.length, 1);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "SKILL");
-    assert.equal(await readFile(path.join(result.backupPath!, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(path.join(result.backupPaths[0]!, "SKILL.md"), "utf8"), "locally owned");
     if (process.platform !== "win32") { // Windows has no POSIX mode bits
-      assert.equal((await lstat(path.join(result.backupPath!, "SKILL.md"))).mode & 0o111, 0o111);
+      assert.equal((await lstat(path.join(result.backupPaths[0]!, "SKILL.md"))).mode & 0o111, 0o111);
     }
     assert.equal(await readFile(path.join(existing, "assets", "data.bin")).then((value) => value[1]), 0xff);
   } finally {
@@ -887,11 +887,11 @@ test("fails closed when rollback backup content changes", async () => {
       portableV1: true,
       overwrite: true,
     }, { projectRoot, sourceAccess: accessFor() });
-    await writeFile(path.join(transaction.result.backupPath!, "SKILL.md"), "concurrent backup mutation");
+    await writeFile(path.join(transaction.result.backupPaths[0]!, "SKILL.md"), "concurrent backup mutation");
 
     await assert.rejects(transaction.rollback(), /Rollback was incomplete.*retained backup.*differs/i);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "SKILL");
-    assert.equal(await readFile(path.join(transaction.result.backupPath!, "SKILL.md"), "utf8"), "concurrent backup mutation");
+    assert.equal(await readFile(path.join(transaction.result.backupPaths[0]!, "SKILL.md"), "utf8"), "concurrent backup mutation");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -914,35 +914,7 @@ test("preserves a concurrently modified replacement during rollback", async () =
 
     await assert.rejects(transaction.rollback(), /Rollback was incomplete.*concurrently modified Skill/i);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "concurrent replacement mutation");
-    assert.equal(await readFile(path.join(transaction.result.backupPath!, "SKILL.md"), "utf8"), "locally owned");
-  } finally {
-    await rm(projectRoot, { recursive: true, force: true });
-  }
-});
-
-test("rejects canonical overwrite when Claude is a separate identical real directory", async () => {
-  const projectRoot = await makeProject();
-  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
-  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
-  try {
-    await mkdir(canonicalPath, { recursive: true });
-    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
-    await mkdir(claudePath, { recursive: true });
-    for (const file of tree) {
-      const destination = path.join(claudePath, ...file.path.slice("portable/demo/".length).split("/"));
-      await mkdir(path.dirname(destination), { recursive: true });
-      await writeFile(destination, Buffer.from(file.content));
-    }
-
-    await assert.rejects(
-      installProjectSkill({ selection: { ...selection, hosts: ["pi", "claude"] }, source, previewTree: tree, portableV1: true, overwrite: true }, {
-        projectRoot,
-        sourceAccess: accessFor(),
-      }),
-      /Claude location is a separate real directory.*ambiguous|separate real directory/i,
-    );
-    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
-    assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal(await readFile(path.join(transaction.result.backupPaths[0]!, "SKILL.md"), "utf8"), "locally owned");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -1491,7 +1463,7 @@ test("adoption refuses an existing Skill with different content", async () => {
     await writeDemoTree(canonicalPath);
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally edited");
   });
-  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); when it is the only conflicting location, a single install with --overwrite --yes replaces it.*backup\. No path was changed\.$/u);
+  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); a single install with --overwrite --yes replaces every conflicting Skill location.*backup\. No path was changed\.$/u);
 });
 
 test("adoption refuses an existing Skill path that is not a directory", async () => {
