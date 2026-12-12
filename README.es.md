@@ -445,7 +445,9 @@ La CLI lee el árbol inmutable del Skill seleccionado antes de pedir `--yes`.
 
 Agent Depot copia el árbol completo del Skill byte a byte y conserva los modos
 ejecutables. Antes de la confirmación inspecciona las ubicaciones de Host existentes y
-muestra los conflictos:
+muestra los conflictos. Solo se inspeccionan `.agents/skills/<name>` y
+`.claude/skills/<name>` en busca de un Skill existente; no se busca ninguna otra ruta de
+Host.
 
 | Ruta existente | Qué ocurre |
 | --- | --- |

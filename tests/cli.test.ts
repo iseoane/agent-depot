@@ -1135,7 +1135,7 @@ test("previews project selection before confirmation, then installs and persists
   }
 });
 
-test("classifies project collisions before confirmation and never overwrites without the future flag", async () => {
+test("classifies project collisions before confirmation and never overwrites without --overwrite", async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-project-collision-"));
   const target = path.join(projectRoot, ".agents", "skills", "demo");
   const output: string[] = [];

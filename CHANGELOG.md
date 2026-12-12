@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Package update checks fall back to the manifest versions when the installed commit is no longer in the Source (rewritten history), instead of reporting "unknown".
+- Install errors for an existing project Skill no longer claim that the safe install flow has no overwrite operation; they name `--overwrite --yes`, which replaces the Skill and keeps the original directory as a backup.
 
 ### Changed
 
