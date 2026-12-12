@@ -599,6 +599,34 @@ test("reports a native Git update only when cached Source history proves ancestr
   });
 });
 
+test("a version fallback after an unproven installed commit says so in the check reason", async () => {
+  await withHarness({}, async (harness) => {
+    const selection = piSelection();
+    harness.setPiPackages([`${PI_IDENTITY}@${COMMIT}`]);
+    harness.setPiCheckoutEvidence({ commit: COMMIT, version: "1.0.0" });
+    const install = await harness.operations.planLifecycle(selection, "install");
+    await harness.operations.approve(selection, "install");
+    assert.equal((await harness.operations.executeLifecycle(install, true)).status, "installed");
+
+    harness.setCommit("c".repeat(40));
+    harness.setFiles(piFiles("1.1.0"));
+    const [newer] = await harness.operations.checkUpdates();
+    assert.equal(newer?.status, "update available");
+    assert.match(newer?.reason ?? "", /not found in Source history.*manifest version/i);
+
+    harness.setFiles(piFiles("1.0.0"));
+    const [same] = await harness.operations.checkUpdates();
+    assert.equal(same?.status, "current");
+    assert.match(same?.reason ?? "", /not found in Source history.*manifest version/i);
+
+    harness.setCommit(NEXT_COMMIT);
+    harness.setFiles(piFiles("1.1.0"));
+    const [proven] = await harness.operations.checkUpdates();
+    assert.equal(proven?.status, "update available");
+    assert.equal(proven?.reason, undefined, "a proven ancestor needs no caveat");
+  });
+});
+
 test("versioned Claude updates follow the host version, not repository ancestry", async () => {
   await withHarness({ files: claudeFiles() }, async (harness) => {
     const selection = claudeSelection();

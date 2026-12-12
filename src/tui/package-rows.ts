@@ -1,4 +1,4 @@
-import { classifyUpdate } from "../package-host-plans.js";
+import { assessUpdate, type UpdateAssessment } from "../package-host-plans.js";
 import { quoteText } from "../preview-model.js";
 import {
   displayPackageCoordinates,
@@ -86,6 +86,14 @@ export interface PackageRow {
 }
 
 export function packageRow(record: InstalledPackage, inspection: PackageInspection): PackageRow {
+  const assessment = assessUpdate(
+    inspection.installed,
+    inspection.available,
+    inspection.availableCommit,
+    inspection.installedCommitIsAncestor,
+    record.selection.host,
+  );
+  const updateReason = assessment.fallbackReason ?? inspection.updateReason;
   return {
     selection: record.selection,
     name: inspection.descriptor?.name ?? displayPackageSelection(record.selection),
@@ -96,20 +104,13 @@ export function packageRow(record: InstalledPackage, inspection: PackageInspecti
         ? { installedVersion: `commit ${inspection.installed.commit.slice(0, 7)}` }
         : {}),
     available: packageVersionLabel(inspection.available, inspection.availableCommit),
-    status: packageRowStatus(record.selection, inspection),
-    ...(inspection.updateReason === undefined ? {} : { updateReason: inspection.updateReason }),
+    status: packageRowStatus(assessment.status, inspection),
+    ...(updateReason === undefined ? {} : { updateReason }),
     ...(inspection.drift === undefined ? {} : { drift: inspection.drift }),
   };
 }
 
-function packageRowStatus(selection: PackageSelection, inspection: PackageInspection): PackageRowStatus {
-  const status = classifyUpdate(
-    inspection.installed,
-    inspection.available,
-    inspection.availableCommit,
-    inspection.installedCommitIsAncestor,
-    selection.host,
-  );
+function packageRowStatus(status: UpdateAssessment["status"], inspection: PackageInspection): PackageRowStatus {
   if (status === "unknown") {
     return {
       kind: "unknown",
