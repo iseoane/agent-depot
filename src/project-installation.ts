@@ -1437,7 +1437,7 @@ async function assertExistingSkillMatches(
   if (!comparison.identical) {
     throw new ProjectInstallationError(
       "adoption-conflict",
-      `Cannot adopt because an existing Skill already exists at ${JSON.stringify(candidate)} with different content (${comparison.reason}); --overwrite --yes replaces the Skill and keeps the original directory as a backup. No path was changed.`,
+      `Cannot adopt because an existing Skill already exists at ${JSON.stringify(candidate)} with different content (${comparison.reason}); when it is the only conflicting location, a single install with --overwrite --yes replaces it and keeps the original directory as a backup. No path was changed.`,
     );
   }
 }
@@ -1815,7 +1815,7 @@ async function assertMissing(
   }
   throw new ProjectInstallationError(
     "target-conflict",
-    `Cannot install because the target already exists at ${JSON.stringify(displayPath)}; if it is an untracked real Skill directory, re-run install with --overwrite --yes to replace it and keep the original as a backup. No path was changed.`,
+    `Cannot install because the target already exists at ${JSON.stringify(displayPath)}; if it is an untracked real Skill directory, re-run a single install with --overwrite --yes to replace it and keep the original as a backup. No path was changed.`,
   );
 }
 

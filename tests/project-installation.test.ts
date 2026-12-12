@@ -1303,7 +1303,7 @@ test("adoption refuses an existing Skill with different content", async () => {
     await writeDemoTree(canonicalPath);
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally edited");
   });
-  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); --overwrite --yes replaces the Skill.*backup\. No path was changed\.$/u);
+  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); when it is the only conflicting location, a single install with --overwrite --yes replaces it.*backup\. No path was changed\.$/u);
 });
 
 test("adoption refuses an existing Skill path that is not a directory", async () => {
