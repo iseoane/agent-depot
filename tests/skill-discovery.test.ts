@@ -274,7 +274,7 @@ test("rejects symbolic links and oversized files in a selected built-in Skill tr
 
     await rm(path.join(directory, "skill", "linked.md"));
     await writeFile(path.join(directory, "skill", "large.bin"), "x".repeat(SKILL_TREE_LIMITS.maxFileBytes + 1));
-    await assert.rejects(access.readSkillTree(builtin, "skill"), /size limit/i);
+    await assert.rejects(access.readSkillTree(builtin, "skill"), /large\.bin is 16777217 bytes; the limit is 16777216 bytes \(16 MiB\)/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
