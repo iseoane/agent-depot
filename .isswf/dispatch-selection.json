@@ -45,8 +45,8 @@
         "effort": "high"
       },
       "isswf-reviewer": {
-        "model": "nan/glm5.3-flash",
-        "effort": "medium"
+        "model": "openai-codex/gpt-6.2-sol",
+        "effort": "high"
       },
       "isswf-planner": {
         "model": "nan/glm5.3-flash",

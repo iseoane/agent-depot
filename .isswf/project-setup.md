@@ -104,7 +104,7 @@ Claude Code host guide), selection in `.isswf/dispatch-selection.json` under `pi
 | --- | --- | --- |
 | isswf-worker | nan/deepseek-v4-flash | high |
 | isswf-researcher | nan/deepseek-v4-flash | high |
-| isswf-reviewer | nan/glm5.3-flash | medium |
+| isswf-reviewer | openai-codex/gpt-6.2-sol | high |
 | isswf-planner | nan/glm5.3-flash | medium |
 
 From Claude, planner and reviewer stay native Claude. The Pi worker is outside Claude's permission
