@@ -7,7 +7,7 @@ import { claudeMarketplaceName, discoverBundlesInSnapshot } from "./package-bund
 import { sourceBundleScope } from "./package-content.js";
 import {
   affectedBy,
-  classifyUpdate,
+  assessUpdate,
   claudeVersionUpdateNotice,
   hostInstallId,
   packageApprovalDigest,
@@ -332,7 +332,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
   async function checkOne(record: InstalledPackage): Promise<PackageUpdateCheck> {
     try {
       const inspection = await inspect(record.selection);
-      const status = classifyUpdate(
+      const { status, fallbackReason } = assessUpdate(
         inspection.installed,
         inspection.available,
         inspection.availableCommit,
@@ -347,7 +347,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
         ...(inspection.availableCommit === undefined ? {} : { availableCommit: inspection.availableCommit }),
         ...(status === "unknown"
           ? { reason: inspection.drift ?? describeEvidence(inspection.installed) }
-          : inspection.updateReason === undefined ? {} : { reason: inspection.updateReason }),
+          : (fallbackReason ?? inspection.updateReason) === undefined ? {} : { reason: fallbackReason ?? inspection.updateReason }),
       });
     } catch (error) {
       return Object.freeze({

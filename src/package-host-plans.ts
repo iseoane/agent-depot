@@ -215,35 +215,49 @@ export function packageApprovalDigest(declaration: PackageDeclaration): string {
  * Unversioned bundles compare commits only with proven Source ancestry; when
  * the installed commit is not a proven ancestor the manifest versions decide.
  */
-export function classifyUpdate(
+export function classifyUpdate(...args: Parameters<typeof assessUpdate>): UpdateAssessment["status"] {
+  return assessUpdate(...args).status;
+}
+
+/** Update status plus the caveat to show when the version fallback decided it. */
+export interface UpdateAssessment {
+  readonly status: "unknown" | "current" | "update available";
+  readonly fallbackReason?: string;
+}
+
+const VERSION_FALLBACK_REASON = "installed commit not found in Source history; compared by manifest version";
+
+/** `classifyUpdate` with the reason a caller must show when the manifest versions replaced unproven commit ancestry. */
+export function assessUpdate(
   installed: InstalledBundleEvidence,
   available: PackageVersionEvidence | undefined,
   availableCommit?: string,
   installedCommitIsAncestor?: boolean,
   host: PackageHost = "pi",
-): "unknown" | "current" | "update available" {
+): UpdateAssessment {
   if (installed.kind !== "installed" || installed.reason !== undefined || available === undefined) {
-    return "unknown";
+    return { status: "unknown" };
   }
   if (host === "claude" && available.kind === "manifest-version") {
-    if (installed.version === undefined) return "unknown";
-    return installed.version === available.version ? "current" : "update available";
+    if (installed.version === undefined) return { status: "unknown" };
+    return { status: installed.version === available.version ? "current" : "update available" };
   }
   if (installed.commit !== undefined) {
     const sourceCommit = availableCommit ?? (available.kind === "git-commit" ? available.commit : undefined);
-    if (sourceCommit === undefined) return "unknown";
-    if (normalizeCommit(installed.commit) === normalizeCommit(sourceCommit)) return "current";
-    if (installedCommitIsAncestor === true) return "update available";
+    if (sourceCommit === undefined) return { status: "unknown" };
+    if (normalizeCommit(installed.commit) === normalizeCommit(sourceCommit)) return { status: "current" };
+    if (installedCommitIsAncestor === true) return { status: "update available" };
     // The installed commit may be gone from the Source (rewritten history): the manifest versions are the remaining evidence.
-    return classifyByVersion(installed, available);
+    const status = classifyByVersion(installed, available);
+    return status === "unknown" ? { status } : { status, fallbackReason: VERSION_FALLBACK_REASON };
   }
-  return classifyByVersion(installed, available);
+  return { status: classifyByVersion(installed, available) };
 }
 
 function classifyByVersion(
   installed: Extract<InstalledBundleEvidence, { kind: "installed" }>,
   available: PackageVersionEvidence,
-): "unknown" | "current" | "update available" {
+): UpdateAssessment["status"] {
   if (installed.version === undefined || available.kind !== "manifest-version") return "unknown";
   if (sameAppVersion(installed.version, available.version)) return "current";
   const order = compareAppVersions(installed.version, available.version);
@@ -371,14 +385,4 @@ function canonicalJson(value: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Update status plus the caveat to show when the version fallback decided it. */
-export interface UpdateAssessment {
-  readonly status: "unknown" | "current" | "update available";
-  readonly fallbackReason?: string;
-}
-
-export function assessUpdate(...args: Parameters<typeof classifyUpdate>): UpdateAssessment {
-  return { status: classifyUpdate(...args) };
 }
