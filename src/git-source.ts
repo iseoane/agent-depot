@@ -5,7 +5,7 @@ import path from "node:path";
 import { isLockContention } from "./atomic-file.js";
 import { assertNoSymlinkPath } from "./path-safety.js";
 import { runProcess, type ProcessRunResult } from "./process-runner.js";
-import { decodeBatchBlobs, decodeSnapshotBatch, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
+import { decodeBatchBlobs, decodeSnapshotBatch, MAX_SOURCE_FILE_BYTES, oversizedFileMessage, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
 
 export interface GitSource {
   readonly id: string;
@@ -67,7 +67,7 @@ export interface GitSourceSkillTreeSnapshot {
 
 export const SKILL_TREE_LIMITS = Object.freeze({
   maxFiles: 1024,
-  maxFileBytes: 2 * 1024 * 1024,
+  maxFileBytes: MAX_SOURCE_FILE_BYTES,
   maxTotalBytes: 32 * 1024 * 1024,
   maxPathBytes: 4096,
   maxDepth: 32,
@@ -363,7 +363,7 @@ export class GitSourceSnapshotAccess {
       });
       const contents = decodeBatchBlobs(output, batchEntries, {
         ...SKILL_TREE_LIMITS,
-        oversizedFile: (entry) => new Error(`Selected Skill file exceeds the safe size limit: ${entry.path}`),
+        oversizedFile: (entry, size) => new Error(oversizedFileMessage("Selected Skill file", entry.path, size)),
         oversizedTotal: () => new Error("Selected Skill tree exceeds the safe total size limit"),
       });
       entries.forEach((entry, index) => {
@@ -523,8 +523,9 @@ export class GitSourceSnapshotAccess {
       const content = await this.runner.run("git", [
         "--git-dir", destination, "cat-file", "blob", objectId,
       ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
-      if (Buffer.byteLength(content, "utf8") > SKILL_TREE_LIMITS.maxFileBytes) {
-        throw new Error(`Source file exceeds the safe size limit: ${safePath}`);
+      const size = Buffer.byteLength(content, "utf8");
+      if (size > SKILL_TREE_LIMITS.maxFileBytes) {
+        throw new Error(oversizedFileMessage("Source file", safePath, size));
       }
       return content;
     }

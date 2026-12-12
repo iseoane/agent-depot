@@ -1,14 +1,23 @@
 import type { GitSourceSnapshotFile } from "./git-source.js";
 
+/** Per-file limit shared by Skill trees and Source snapshots; large vendored bundles of real Skills exceed 2 MiB. */
+export const MAX_SOURCE_FILE_BYTES = 16 * 1024 * 1024;
+
 export const SOURCE_SNAPSHOT_LIMITS = Object.freeze({
-  maxFiles: 4096, maxFileBytes: 2 * 1024 * 1024, maxTotalBytes: 32 * 1024 * 1024,
+  maxFiles: 4096, maxFileBytes: MAX_SOURCE_FILE_BYTES, maxTotalBytes: 32 * 1024 * 1024,
 });
+
+/** Reason for a file above the per-file limit: names the file, its size and the limit. */
+export function oversizedFileMessage(subject: string, filePath: string, size: number): string {
+  const limit = MAX_SOURCE_FILE_BYTES;
+  return `${subject} exceeds the safe size limit: ${filePath} is ${size} bytes; the limit is ${limit} bytes (${limit / (1024 * 1024)} MiB)`;
+}
 
 export interface BatchLimits {
   readonly maxFileBytes: number;
   readonly maxTotalBytes: number;
-  /** Error for a blob larger than `maxFileBytes`; defaults to the generic batch error. */
-  readonly oversizedFile?: (entry: { path: string }) => Error;
+  /** Error for a blob larger than `maxFileBytes`; defaults to a "Source file" size error. */
+  readonly oversizedFile?: (entry: { path: string }, size: number) => Error;
   /** Error for aggregate bytes beyond `maxTotalBytes`. */
   readonly oversizedTotal?: () => Error;
 }
@@ -31,7 +40,7 @@ export function decodeBatchBlobs<Entry extends { path: string; objectId: string 
       || !/^\d+$/u.test(header[2]) || !Number.isSafeInteger(size)) {
       throw new Error("Invalid Git batch object or size limit");
     }
-    if (size > limits.maxFileBytes) throw limits.oversizedFile?.(entry) ?? new Error("Invalid Git batch object or size limit");
+    if (size > limits.maxFileBytes) throw limits.oversizedFile?.(entry, size) ?? new Error(oversizedFileMessage("Source file", entry.path, size));
     total += size;
     if (total > limits.maxTotalBytes) throw limits.oversizedTotal?.() ?? new Error("Git snapshot exceeds total size limit");
     offset = end + 1;

@@ -1466,6 +1466,9 @@ For an interrupted Skill replacement, see the recovery steps in
   list and update project installations but not remove them.
 - Sources must be Git repository URLs that use `git:`, `http:`, `https:` or `ssh:`, and
   a confirmed refresh needs network access. See [Sources](#sources).
+- A Skill file can be at most 16 MiB and a Skill tree at most 32 MiB. Agent Depot refuses
+  a Skill with a larger file and names the file, its size and the limit; a Skill that
+  cannot be read shows under "cannot be checked".
 - Agent Depot cannot preview or roll back the side effects of delegated commands (Skill
   methods, App recipes and Package Host commands).
 
