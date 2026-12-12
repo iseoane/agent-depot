@@ -34,16 +34,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - archify se puede comprobar y actualizar; el límite elegido queda documentado y cubierto por tests; pnpm typecheck, lint, test pasan.
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Updates de Packages cuando el commit instalado ya no existe en la Source (historial reescrito; observado con isSWF en Pi: instalado `d51e46f`, 1.12.0, disponible 1.12.1): `classifyUpdate` (src/package-host-plans.ts:217) devuelve "unknown"; usar la comparación de versiones del manifiesto como respaldo.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Worker dispatch in its own worktree, then independent review.
+- Next step: None.
 
 ### Acceptance
 - Con commit instalado desconocido para la Source y versiones de manifiesto comparables, el estado es "update available" o "current" según la versión; sin versiones sigue "unknown"; tests y pnpm typecheck, lint, test pasan.
+
+### Evidence
+
+- V003 pass at dd773b6; PR #8 check, windows, identities green at f39fea8; low risk
 
 ## J004
 - Status: pending
