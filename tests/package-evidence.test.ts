@@ -18,7 +18,8 @@ const verified = { ...previous, commit: "b".repeat(40) };
 test("host-aware comparison preserves unknown, dirty and unversioned evidence safety", () => {
   const available = { kind: "manifest-version", version: "1.6.1", declaredBy: "bundle" } as const;
   assert.equal(classifyUpdate(previous, available, verified.commit, true, "pi"), "update available");
-  assert.equal(classifyUpdate(previous, available, verified.commit, undefined, "pi"), "unknown");
+  assert.equal(classifyUpdate(previous, available, verified.commit, undefined, "pi"), "current",
+    "same manifest version with an unproven commit falls back to the version");
   assert.equal(classifyUpdate(previous, available, verified.commit, true, "claude"), "current");
   assert.equal(classifyUpdate({ ...previous, version: "v1.6.1" }, available, verified.commit, true, "claude"), "update available",
     "Claude compares literal cache keys, not normalized semver");
@@ -31,6 +32,20 @@ test("host-aware comparison preserves unknown, dirty and unversioned evidence sa
     assert.equal(classifyUpdate(previous, { kind: "git-commit", commit: verified.commit }, undefined, true, host), "update available");
     assert.equal(classifyUpdate(previous, { kind: "git-commit", commit: verified.commit }, undefined, false, host), "unknown");
   }
+});
+
+test("an installed commit missing from the Source falls back to manifest versions", () => {
+  const gone = { kind: "installed", version: "1.12.0", commit: "d51e46f" } as const;
+  const sourceCommit = "b".repeat(40);
+  const at = (version: string) => ({ kind: "manifest-version", version, declaredBy: "bundle" }) as const;
+  assert.equal(classifyUpdate(gone, at("1.12.1"), sourceCommit, undefined, "pi"), "update available");
+  assert.equal(classifyUpdate(gone, at("1.12.1"), sourceCommit, false, "pi"), "update available");
+  assert.equal(classifyUpdate(gone, at("1.12.0"), sourceCommit, undefined, "pi"), "current");
+  assert.equal(classifyUpdate(gone, at("1.11.0"), sourceCommit, undefined, "pi"), "current");
+  assert.equal(classifyUpdate(gone, at("not-a-version"), sourceCommit, undefined, "pi"), "unknown");
+  assert.equal(classifyUpdate({ kind: "installed", commit: "d51e46f" }, at("1.12.1"), sourceCommit, undefined, "pi"), "unknown");
+  assert.equal(classifyUpdate(gone, { kind: "git-commit", commit: sourceCommit }, undefined, undefined, "pi"), "unknown");
+  assert.equal(classifyUpdate(gone, at("1.12.1"), sourceCommit, true, "pi"), "update available", "ancestor case unchanged");
 });
 
 test("Package presentation retains version and commit on both sides of a same-version update", () => {
