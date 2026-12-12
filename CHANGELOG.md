@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `agent-depot self update` warns mise users that mise's `minimum_release_age` can keep an older version and shows how to skip it for Agent Depot.
+
 ## [0.6.21] - 2026-12-08
 
 ### Changed

@@ -1068,6 +1068,7 @@ async function runSelfUpdate(
       if (status.installer === "mise") {
         output("Update it with mise:");
         output(`  mise use --global npm:${AGENT_DEPOT_PACKAGE_NAME ?? "@iseoane/agent-depot"}@latest`);
+        output("If mise's minimum_release_age keeps an older version, set minimum_release_age = \"0s\" on this tool's entry in mise's config.");
         return 0;
       }
       output("For a persistent global installation, use the package manager that installed it:");
