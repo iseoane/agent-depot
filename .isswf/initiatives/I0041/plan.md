@@ -1,18 +1,18 @@
 # I0041: Conflicto de Skill con mismo nombre y distinto contenido
 
 Type: enhancement
-Status: proposed
+Status: in-progress
 
 Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-compatibility.md`: definir la comparación exacta y la resolución del conflicto cuando ya existe una Skill con el mismo nombre y distinto contenido (hoy no se sobrescribe sin confirmación explícita).
 
 ## J001
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Research sobre `src/skill-install.ts` (adopción en sitio y detección de conflictos); después, interview si hacen falta decisiones de producto y plan.
 - Depends on: None
-- Brief: [brief-r1.md](jobs/J001/brief-r1.md) (pending until prepared)
-- Blocker: None
-- Next step: Prepare the brief once the operator prioritizes this initiative.
+- Brief: [brief-r1.md](jobs/J001/brief-r1.md)
+- Blocker: None.
+- Next step: Dispatch the researcher with brief-r1.
 
 ### Acceptance
 - Research report with evidence (files and lines) and a recommended plan for the following jobs.
@@ -43,3 +43,4 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 
 ## Decisions
 - Operator 2026-12-08: add J002 (large Skill files, archify) and J003 (Package update with an installed commit missing from the Source) to I0041; not started. The isSWF package update was handled by the operator.
+- Operator 2026-12-12: initiative start ("/isswf-coordinator I0044, I004", clarified by answer "I0041"); grants J001-J003 through brief, dispatch, review, corrections and integration. No release is granted.
