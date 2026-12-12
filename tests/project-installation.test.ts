@@ -469,9 +469,39 @@ test("never overwrites an existing canonical target", async () => {
     await writeFile(path.join(existing, "SKILL.md"), "keep me");
     await assert.rejects(
       installProjectSkill({ selection, source, portableV1: true }, { projectRoot, sourceAccess: accessFor() }),
-      /already exists.*explicit confirmation.*no overwrite operation.*no path was changed/i,
+      /already exists.*--overwrite --yes replaces.*backup.*no path was changed/i,
     );
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "keep me");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("refuses a canonical target that appears after the adoption check", async () => {
+  const projectRoot = await makeProject();
+  const existing = path.join(projectRoot, ".agents", "skills", "demo");
+  let canonicalReads = 0;
+  const fileSystem = adoptionFileSystem({
+    lstat: async (candidate) => {
+      // The ancestor check and the adoption read both see a missing target; only the later existence check sees it.
+      if (candidate === existing && canonicalReads++ < 2) {
+        throw Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" });
+      }
+      return lstat(candidate);
+    },
+  });
+  try {
+    await mkdir(existing, { recursive: true });
+    await writeFile(path.join(existing, "SKILL.md"), "appeared");
+    await assert.rejects(
+      installProjectSkill({ selection: { ...selection, hosts: ["pi"] }, source, portableV1: true }, {
+        projectRoot,
+        sourceAccess: accessFor(),
+        fileSystem,
+      }),
+      /target already exists.*--overwrite --yes.*backup.*no path was changed/i,
+    );
+    assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "appeared");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -1273,7 +1303,7 @@ test("adoption refuses an existing Skill with different content", async () => {
     await writeDemoTree(canonicalPath);
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally edited");
   });
-  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); explicit confirmation would be required to overwrite it.*No path was changed\.$/u);
+  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); when it is the only conflicting location, a single install with --overwrite --yes replaces it.*backup\. No path was changed\.$/u);
 });
 
 test("adoption refuses an existing Skill path that is not a directory", async () => {
@@ -1281,7 +1311,7 @@ test("adoption refuses an existing Skill path that is not a directory", async ()
     await mkdir(path.dirname(canonicalPath), { recursive: true });
     await writeFile(canonicalPath, "not a directory");
   });
-  assert.match(error?.message ?? "", /the existing Skill path .* is not a directory; explicit confirmation would be required.*No path was changed\.$/u);
+  assert.match(error?.message ?? "", /the existing Skill path .* is not a directory; --overwrite --yes replaces only a real Skill directory.*No path was changed\.$/u);
 });
 
 test("adoption reports an uninspectable existing Skill and a missing reader adapter", async () => {

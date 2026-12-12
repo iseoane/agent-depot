@@ -1437,7 +1437,7 @@ async function assertExistingSkillMatches(
   if (!comparison.identical) {
     throw new ProjectInstallationError(
       "adoption-conflict",
-      `Cannot adopt because an existing Skill already exists at ${JSON.stringify(candidate)} with different content (${comparison.reason}); explicit confirmation would be required to overwrite it, but this safe install flow has no overwrite operation. No path was changed.`,
+      `Cannot adopt because an existing Skill already exists at ${JSON.stringify(candidate)} with different content (${comparison.reason}); when it is the only conflicting location, a single install with --overwrite --yes replaces it and keeps the original directory as a backup. No path was changed.`,
     );
   }
 }
@@ -1536,7 +1536,7 @@ async function adoptExistingProjectSkill(
     } else if (!information.isDirectory()) {
       throw new ProjectInstallationError(
         "adoption-conflict",
-        `Cannot adopt because the existing Skill path ${JSON.stringify(candidate)} is not a directory; explicit confirmation would be required to overwrite it, but this safe install flow has no overwrite operation. No path was changed.`,
+        `Cannot adopt because the existing Skill path ${JSON.stringify(candidate)} is not a directory; --overwrite --yes replaces only a real Skill directory and keeps the original as a backup, so remove or rename this path before installing. No path was changed.`,
       );
     } else {
       await assertExistingSkillMatches(candidate, sourceSkillPath, expectedTree, treeAccess);
@@ -1815,7 +1815,7 @@ async function assertMissing(
   }
   throw new ProjectInstallationError(
     "target-conflict",
-    `Cannot install because the target already exists at ${JSON.stringify(displayPath)}; explicit confirmation would be required to overwrite it, but this safe install flow has no overwrite operation. No path was changed.`,
+    `Cannot install because the target already exists at ${JSON.stringify(displayPath)}; if it is an untracked real Skill directory, re-run a single install with --overwrite --yes to replace it and keep the original as a backup. No path was changed.`,
   );
 }
 

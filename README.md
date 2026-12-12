@@ -420,7 +420,9 @@ The CLI reads the selected immutable Skill tree before it asks for `--yes`.
 - External Git Sources are refreshed only after confirmation.
 
 Agent Depot copies the complete Skill tree byte for byte and preserves executable
-modes. Before confirmation it inspects the existing Host locations and shows conflicts:
+modes. Before confirmation it inspects the existing Host locations and shows conflicts.
+Only `.agents/skills/<name>` and `.claude/skills/<name>` are inspected for an existing
+Skill; no other Host path is searched.
 
 | Existing path | What happens |
 | --- | --- |
