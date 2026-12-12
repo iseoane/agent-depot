@@ -95,7 +95,12 @@ Agent Depot solo admite este flujo si la ruta del paquete cargado coincide con e
 directorio global que informa npm. Para cualquier otra instalación (pnpm, npx, local de
 proyecto, mediante enlace o de procedencia desconocida) muestra instrucciones manuales.
 Si la instaló mise (`mise use --global npm:@iseoane/agent-depot`), lo indica y muestra
-el comando de mise que la actualiza.
+el comando de mise que la actualiza. mise omite las versiones más recientes que su
+ajuste `minimum_release_age`, así que ese comando puede quedarse en una versión
+anterior; para tomar siempre la última, añade `minimum_release_age = "0s"` a la
+entrada de la herramienta, por ejemplo
+`"npm:@iseoane/agent-depot" = { version = "latest", minimum_release_age = "0s" }`
+en `[tools]` de la configuración global de mise.
 La actualización invoca npm sin shell, desactiva los scripts del paquete y no solicita
 privilegios elevados ni cambia la configuración de npm. Si npm falla durante la
 instalación, el paquete global puede quedar actualizado solo en parte; Agent Depot no
