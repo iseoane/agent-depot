@@ -136,7 +136,7 @@ test("a Skill tree above the 32 MiB total is still refused", async () => {
     await commitAndMirror(root, mirror);
     await assert.rejects(
       access.readSkillTree(source, "big"),
-      /Selected Skill tree exceeds the safe total size limit: 47185939 bytes; the limit is 33554432 bytes \(32 MiB\)/,
+      /Selected Skill tree exceeds the safe total size limit: 47185938 bytes; the limit is 33554432 bytes \(32 MiB\)/,
     );
   });
 });
@@ -173,7 +173,7 @@ test("snapshot bounds reject excessive aggregate data and file counts", async ()
   await fixture(async (root, _mirror, source) => {
     class ExcessiveListing extends CountingRunner {
       async run(command: string, args: readonly string[], options?: Input): Promise<string> {
-        if (args.includes("ls-tree")) return Array.from({ length: 4097 }, (_, i) => `100644 blob ${id}\t${i}/SKILL.md\0`).join("");
+        if (args.includes("ls-tree")) return Array.from({ length: 4097 }, (_, i) => `100644 blob ${id}       1\t${i}/SKILL.md\0`).join("");
         return super.run(command, args, options);
       }
     }

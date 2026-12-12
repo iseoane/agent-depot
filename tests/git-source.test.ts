@@ -22,6 +22,16 @@ import {
 import { runProcess } from "../src/process-runner.js";
 import { directoryLink } from "./link-helpers.js";
 
+/** Gives each blob record of a fake `ls-tree -z` listing the size column that `ls-tree -l` prints. */
+function withListedSizes(tree: string, sizeOf: (objectId: string) => number): string {
+  return tree.split("\0").map((record) => {
+    const separator = record.indexOf("\t");
+    const head = record.slice(0, separator).split(" ");
+    if (separator < 0 || head.length !== 3 || head[1] !== "blob") return record;
+    return `${record.slice(0, separator)} ${String(sizeOf(head[2]!)).padStart(7)}${record.slice(separator)}`;
+  }).join("\0");
+}
+
 class FakeSnapshotRunner {
   readonly calls: Array<{ command: string; args: readonly string[] }> = [];
 
@@ -31,14 +41,14 @@ class FakeSnapshotRunner {
       return `${"a".repeat(40)}\n`;
     }
     if (args.includes("ls-tree")) {
-      return [
+      return withListedSizes([
         `100644 blob ${"1".repeat(40)}\tgood/SKILL.md\0`,
         "100644 blob four\tgood/notes.txt\0",
         "100644 blob five\tREADME.md\0",
         "120000 blob two\tlinked/SKILL.md\0",
         "100644 blob six\tdeprecated/hidden/SKILL.md\0",
         "100644 blob three\tdeprecated/SKILL.md\0",
-      ].join("");
+      ].join(""), () => 1);
     }
     if (args[args.length - 1] === `${"a".repeat(40)}:good/SKILL.md`) {
       return "---\nname: Good\ndescription: Good skill\n---\n";
@@ -78,7 +88,10 @@ class FakeSelectedSnapshotRunner implements GitSnapshotCommandRunner {
       throw new Error("the commits are not proven related");
     }
     if (args.includes("ls-tree")) {
-      return this.tree;
+      return withListedSizes(this.tree, (objectId) => {
+        const blob = this.blobs.get(objectId);
+        return blob === undefined ? 0 : Buffer.byteLength(blob);
+      });
     }
     if (args.includes("cat-file")) {
       const content = this.blobs.get(args[args.length - 1]);

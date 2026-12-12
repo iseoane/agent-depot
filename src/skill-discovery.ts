@@ -433,7 +433,7 @@ async function readSelectedSkillDirectory(
     readBinaryFile,
     (byteLength, relativePath) => {
       if (byteLength > SKILL_TREE_LIMITS.maxFileBytes) {
-        throw new Error(oversizedFileMessage("Selected Skill file", relativePath, byteLength));
+        throw new Error(oversizedFileMessage("Selected Skill file", relativePath, byteLength, SKILL_TREE_LIMITS.maxFileBytes));
       }
     },
     (byteLength) => {
