@@ -212,7 +212,8 @@ export function packageApprovalDigest(declaration: PackageDeclaration): string {
  * Compares installed evidence with available evidence. Manifest versions compare
  * through `sameAppVersion` and `compareAppVersions` for Pi. Claude's explicit
  * plugin version keys its cache: only a different version installs a new copy.
- * Unversioned bundles compare commits only with proven Source ancestry.
+ * Unversioned bundles compare commits only with proven Source ancestry; when
+ * the installed commit is not a proven ancestor the manifest versions decide.
  */
 export function classifyUpdate(
   installed: InstalledBundleEvidence,
@@ -232,19 +233,22 @@ export function classifyUpdate(
     const sourceCommit = availableCommit ?? (available.kind === "git-commit" ? available.commit : undefined);
     if (sourceCommit === undefined) return "unknown";
     if (normalizeCommit(installed.commit) === normalizeCommit(sourceCommit)) return "current";
-    return installedCommitIsAncestor === true ? "update available" : "unknown";
+    if (installedCommitIsAncestor === true) return "update available";
+    // The installed commit may be gone from the Source (rewritten history): the manifest versions are the remaining evidence.
+    return classifyByVersion(installed, available);
   }
-  if (installed.version !== undefined && available.kind === "manifest-version") {
-    if (sameAppVersion(installed.version, available.version)) {
-      return "current";
-    }
-    const order = compareAppVersions(installed.version, available.version);
-    if (order === undefined) {
-      return "unknown";
-    }
-    return order < 0 ? "update available" : "current";
-  }
-  return "unknown";
+  return classifyByVersion(installed, available);
+}
+
+function classifyByVersion(
+  installed: Extract<InstalledBundleEvidence, { kind: "installed" }>,
+  available: PackageVersionEvidence,
+): "unknown" | "current" | "update available" {
+  if (installed.version === undefined || available.kind !== "manifest-version") return "unknown";
+  if (sameAppVersion(installed.version, available.version)) return "current";
+  const order = compareAppVersions(installed.version, available.version);
+  if (order === undefined) return "unknown";
+  return order < 0 ? "update available" : "current";
 }
 
 /** A different Source commit is not a deliverable update to Claude's versioned cache. */
