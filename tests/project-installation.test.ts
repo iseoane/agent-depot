@@ -793,7 +793,7 @@ test("restores a replaced Claude directory link when the managed link is not cre
         portableV1: true,
         overwrite: true,
       }, { projectRoot, sourceAccess: accessFor(), fileSystem }),
-      /managed link creation failed/i,
+      (error: Error) => /managed link creation failed/i.test(error.message) && !/rollback was incomplete/i.test(error.message),
     );
 
     assert.equal((await lstat(claudePath)).isSymbolicLink(), true);

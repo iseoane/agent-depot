@@ -1344,6 +1344,9 @@ async function restoreOverwrite(
         await collectError(errors, async () => {
           await assertMissing(entry.targetPath, fileSystem, entry.targetPath);
           await createClaudeDirectoryLink(fileSystem, entry.targetPath, entry.linkTarget);
+          // The restored user link now owns the path, so the failed managed
+          // create is no longer an uncertain ownership case.
+          progress.uncertainCreates.delete(entry.targetPath);
         });
       }
     } else {
