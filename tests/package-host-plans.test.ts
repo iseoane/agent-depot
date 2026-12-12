@@ -284,7 +284,7 @@ test("the approval digest is canonical over the declaration and its exact argv o
   );
 });
 
-test("classifyUpdate compares like evidence and reports a mixed pair unknown", () => {
+test("classifyUpdate compares like evidence and reports a mixed pair unknown, falling back to versions for an unproven commit", () => {
   const bundle = { kind: "manifest-version", declaredBy: "bundle" } as const;
   assert.equal(classifyUpdate({ kind: "installed", version: "1.0.0" }, { ...bundle, version: "1.0.1" }), "update available");
   assert.equal(classifyUpdate(
@@ -297,7 +297,7 @@ test("classifyUpdate compares like evidence and reports a mixed pair unknown", (
     { kind: "installed", version: "1.0.0", commit: "installed-commit" },
     { ...bundle, version: "1.0.0" },
     "available-commit",
-  ), "unknown");
+  ), "current");
   assert.equal(classifyUpdate(
     { kind: "installed", version: "1.0.0", commit: "installed-commit" },
     { ...bundle, version: "1.0.1" },
@@ -318,7 +318,7 @@ test("classifyUpdate compares like evidence and reports a mixed pair unknown", (
     { kind: "installed", version: "1.0.0", commit: "a40" },
     { ...bundle, version: "1.0.0" },
     "b40",
-  ), "unknown");
+  ), "current");
   assert.equal(classifyUpdate(
     { kind: "installed", commit: "abc" },
     { kind: "git-commit", commit: "def" },
