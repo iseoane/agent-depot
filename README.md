@@ -92,8 +92,8 @@ Agent Depot supports this flow only when its loaded package directory matches th
 global directory that npm reports. For any other installation (pnpm, npx,
 project-local, linked or unknown) it prints manual guidance instead. When mise
 installed it (`mise use --global npm:@iseoane/agent-depot`), it says so and prints the
-mise command that updates it. mise skips releases newer than its
-`minimum_release_age` setting, so that command can keep an older version; to always
+mise command that updates it. mise skips releases published more recently than
+its `minimum_release_age` setting, so that command can keep an older version; to always
 take the newest release, set `minimum_release_age = "0s"` on the tool's entry, for
 example `"npm:@iseoane/agent-depot" = { version = "latest", minimum_release_age = "0s" }`
 under `[tools]` in mise's global config. The update uses
