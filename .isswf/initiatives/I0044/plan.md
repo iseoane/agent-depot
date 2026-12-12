@@ -24,4 +24,4 @@ Propuesta del coordinador aceptada por el operador (2026-12-08): con mise, `mise
 - Operator 2026-12-12: initiative start ("/isswf-coordinator I0044, I004", clarified as I0044 and I0041); grants J001 through review, PR, CI and integration. No release is granted.
 - Coordinator 2026-12-12: asked "¿Cuál querías arrancar junto a I0044?" (options I0040, I0041, solo I0044) because "I004" names no open initiative; operator answered I0041.
 - Coordinator 2026-12-12: refreshed .isswf/verification.json derivedFrom hash of .github/workflows/ci.yml after c46d88c (pack only in workflow_dispatch runs); checks unchanged, pack stays a ci check run at initiative close.
-- Coordinator 2026-12-12: retrospective proposed at close; awaiting operator answer.
+- Operator 2026-12-12: retrospective skipped at close ("No mejor para cuando acabemos la sesión"); deferred to the session-close retrospective.
