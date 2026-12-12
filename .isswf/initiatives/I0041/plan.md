@@ -54,13 +54,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V003 pass at dd773b6; PR #8 check, windows, identities green at f39fea8; low risk
 
 ## J004
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Registrar la regla de conflicto: ADR en `docs/adr/` con las decisiones del operador 2026-12-12; actualizar docs/research/host-resource-compatibility.md:33 (comparación y resolución ya definidas); corregir los mensajes obsoletos "this safe install flow has no overwrite operation" (src/project-installation.ts:1440, 1539, 1818) y sus tests (project-installation.test.ts:1276, título cli.test.ts:1138); README/README.es documentan que solo se inspeccionan `.agents/skills` y `.claude/skills`.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief.
+- Next step: Pi worker dispatch, then independent review.
 
 ### Acceptance
 - ADR presente; `grep -r "no overwrite operation" src` vacío; README/README.es explican el alcance; pnpm typecheck, lint, test pasan.
