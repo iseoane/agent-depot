@@ -1271,7 +1271,7 @@ interface ReplacedCanonicalUndo {
   replacementIdentity: PathIdentity | undefined;
 }
 
-/** A Claude directory moved to a backup and replaced by the managed link. */
+/** A Claude directory link moved to a backup and replaced by the managed link. */
 interface MovedDirectoryUndo {
   readonly kind: "moved-directory";
   readonly targetPath: string;
@@ -1280,11 +1280,19 @@ interface MovedDirectoryUndo {
   replacementCreated: boolean;
 }
 
+/** A Claude directory link unlinked for a replanned managed link; rollback recreates it. */
+interface RemovedLinkUndo {
+  readonly kind: "removed-link";
+  readonly targetPath: string;
+  readonly linkTarget: string;
+}
+
 type OverwriteUndo =
   | { readonly kind: "created"; readonly created: CreatedPath }
   | InstalledTreeUndo
   | ReplacedCanonicalUndo
-  | MovedDirectoryUndo;
+  | MovedDirectoryUndo
+  | RemovedLinkUndo;
 
 interface OverwriteProgress {
   stageCreated: boolean;
@@ -1310,6 +1318,12 @@ async function restoreOverwrite(
   fileSystem: ProjectInstallationFileSystem,
 ): Promise<string[]> {
   const errors: string[] = [];
+  // The staging tree sits inside directories this overwrite may have created,
+  // so it is removed first or their rollback would see them as non-empty.
+  if (progress.stageCreated) {
+    await fileSystem.rm(stagePath).catch((error: unknown) => errors.push(`could not remove staging tree: ${errorMessage(error)}`));
+    progress.stageCreated = false;
+  }
   for (const entry of [...progress.undo].reverse()) {
     if (entry.kind === "created") {
       await removeCreatedPath(entry.created, fileSystem, errors);
@@ -1325,6 +1339,13 @@ async function restoreOverwrite(
       }
     } else if (entry.kind === "replaced-canonical") {
       await restoreReplacedCanonical(entry, request, files, fileSystem, errors);
+    } else if (entry.kind === "removed-link") {
+      if (errors.length === 0) {
+        await collectError(errors, async () => {
+          await assertMissing(entry.targetPath, fileSystem, entry.targetPath);
+          await createClaudeDirectoryLink(fileSystem, entry.targetPath, entry.linkTarget);
+        });
+      }
     } else {
       if (entry.replacementCreated) {
         await collectError(errors, () => assertBackupMatchesInspection(entry.backupPath, request, entry.location, fileSystem));
@@ -1335,9 +1356,6 @@ async function restoreOverwrite(
         });
       }
     }
-  }
-  if (progress.stageCreated) {
-    await fileSystem.rm(stagePath).catch((error: unknown) => errors.push(`could not remove staging tree: ${errorMessage(error)}`));
   }
   await reportUncertainCreates(progress.uncertainCreates, fileSystem, errors);
   return errors;
@@ -1452,6 +1470,7 @@ async function executeOverwriteAction(action: ProjectSkillOverwriteAction, conte
   if (action.kind === "replace-link") {
     await assertInspectedOverwriteLink(action.path, action.linkTarget, fileSystem);
     await unlinkManagedSymlink(action.path, fileSystem);
+    progress.undo.push({ kind: "removed-link", targetPath: action.path, linkTarget: action.linkTarget });
     await createManagedClaudeLink(canonicalPath, action.path, context);
     return;
   }
@@ -1538,9 +1557,13 @@ async function overwriteProjectSkillTransaction(
 
   const progress: OverwriteProgress = { stageCreated: false, undo: [], created: [], uncertainCreates: new Set<string>() };
   const restore = (): Promise<string[]> => restoreOverwrite(request, files, progress, stagePath, fileSystem);
+  const context: OverwriteActionContext = { request, inspection, projectRoot, canonicalPath, stagePath, backups, progress, fileSystem };
 
   try {
     if (canonicalAction !== undefined) {
+      // The stage and the installed tree both live in `.agents/skills`, which an
+      // overwrite that only found the Claude location still has to create.
+      await ensureOverwriteDirectoryTree([".agents", "skills"], context);
       await fileSystem.mkdir(stagePath);
       progress.stageCreated = true;
       await writeStagedTree(stagePath, files, fileSystem);
@@ -1550,7 +1573,7 @@ async function overwriteProjectSkillTransaction(
     // installation method has run at this point.
     await assertOverwriteInspectionUnchanged(request, options, inspection);
     for (const action of plan.actions) {
-      await executeOverwriteAction(action, { request, inspection, projectRoot, canonicalPath, stagePath, backups, progress, fileSystem });
+      await executeOverwriteAction(action, context);
     }
   } catch (error) {
     const rollbackErrors = await restore();

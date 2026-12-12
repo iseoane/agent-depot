@@ -1548,8 +1548,8 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
     outputInstallPreview(item.selection, item.source, projectRoot, output, item.files, item.method, "project", inspections[index], false, options.confirmed);
   }
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
-  for (const inspection of inspections) {
-    rejectInstallationCollision(inspection, false);
+  for (const [index, inspection] of inspections.entries()) {
+    rejectInstallationCollision(inspection, resolved[index]!.selection.hosts, false);
   }
 
   const transactions: ProjectSkillInstallationTransaction[] = [];

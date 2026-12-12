@@ -262,7 +262,8 @@ export function outputInstallPreview(
   const canonicalPath = path.join(projectRoot, ".agents", "skills", skillName);
   const claudePath = path.join(projectRoot, ".claude", "skills", skillName);
   const overwriteOutcome = inspection?.collision === undefined ? undefined : overwriteOutcomeFor(inspection, selection.hosts);
-  const writePlan = overwriteOutcome !== undefined && "plan" in overwriteOutcome ? overwriteOutcome.plan : undefined;
+  const refusal = overwriteOutcome !== undefined && "refusal" in overwriteOutcome ? overwriteOutcome.refusal : undefined;
+  const writePlan = overwrite && overwriteOutcome !== undefined && "plan" in overwriteOutcome ? overwriteOutcome.plan : undefined;
   const canonicalInstalled = writePlan?.actions.some((action) =>
     action.path === canonicalPath && (action.kind === "install" || action.kind === "replace-with-backup")) === true;
   output(`Preview: reconcile Skill ${JSON.stringify(skillName)} from ${source.id} (destination determined by safe inspection)`);
@@ -271,8 +272,8 @@ export function outputInstallPreview(
     output(`  target: ${inspection.targetPath}`);
     if (inspection.collision) {
       output(`  COLLISION: ${inspection.collision.path} (${inspection.collision.reason})`);
-      if (overwriteOutcome !== undefined && "refusal" in overwriteOutcome) {
-        output(`  overwrite: refused; ${overwriteOutcome.refusal}`);
+      if (refusal !== undefined) {
+        output(`  overwrite: refused; ${refusal}`);
         output("  collision handling: fail-closed; the refusal above stands and no path will be changed");
       } else if (writePlan !== undefined) {
         const replaced = writePlan.actions.filter((action) => action.kind === "replace-with-backup");
@@ -283,16 +284,16 @@ export function outputInstallPreview(
           output("  overwrite plan:");
           for (const action of writePlan.actions) output(`    ${describeOverwriteAction(action, inspection)}`);
         }
-        if (overwrite && confirmed) {
+        if (confirmed) {
           output("  collision handling: target will be replaced because --overwrite --yes was supplied");
-        } else if (overwrite) {
+        } else {
           output("  collision handling: fail-closed; no path will be changed without --yes; rerun with --overwrite --yes to apply the overwrite plan");
           output(singleTarget
             ? `  if confirmed: old Skill would be moved to a retained backup at ${backupPreviewPath(inspection.targetPath)}`
             : "  if confirmed: every path listed above would change as described");
-        } else {
-          output("  collision handling: fail-closed; no path will be changed; explicit overwrite requires --overwrite --yes");
         }
+      } else {
+        output("  collision handling: fail-closed; no path will be changed; explicit overwrite requires --overwrite --yes");
       }
     } else if (inspection.locations.some((location) => location.status === "identical")) {
       output("  collision status: existing content is identical and can be adopted without replacement");
@@ -401,15 +402,25 @@ export function sameSelectionIdentity(left: ProjectSkillSelection, right: Projec
 
 export function rejectInstallationCollision(
   inspection: ProjectSkillInstallationInspection,
+  hosts: readonly ProjectHost[],
   overwrite: boolean,
 ): void {
   if (!inspection.collision) return;
+  if (overwrite) {
+    // The plan decides every overwrite: accepting here exactly what the
+    // transaction executes keeps a link replacement or a kept link from being
+    // refused as an unsafe target.
+    try {
+      planProjectSkillOverwrite(inspection, hosts);
+      return;
+    } catch (error) {
+      if (!(error instanceof ProjectInstallationError)) throw error;
+      throw new CliUsageError(error.message);
+    }
+  }
   const detail = `Cannot install because ${JSON.stringify(inspection.collision.path)} has a ${inspection.collision.reason} collision; no path was changed.`;
   if (inspection.collision.reason !== "missing-file" && inspection.collision.reason !== "extra-file" && inspection.collision.reason !== "content-mismatch") {
     throw new CliUsageError(`${detail} Unsafe targets cannot be overwritten.`);
-  }
-  if (overwrite) {
-    return;
   }
   throw new CliUsageError(`${detail} Explicit overwrite requires --overwrite --yes.`);
 }
@@ -611,7 +622,7 @@ export async function executeSingleInstall(
   await assertInstallNotAppOwned(request, context, inspection);
   await assertInstallNotPackageOwned(request, selection, resolvedSource, context);
   const protectedPaths = assertNoManagedInstallationOverlap(context.existing, selection, inspection, context.root, request.overwrite);
-  rejectInstallationCollision(inspection, request.overwrite);
+  rejectInstallationCollision(inspection, selection.hosts, request.overwrite);
   const transaction = await installOne(
     selection,
     resolvedSource,
