@@ -134,7 +134,32 @@ test("a Skill tree above the 32 MiB total is still refused", async () => {
       await writeFile(path.join(root, "big", `part${index}.bin`), Buffer.alloc(15 * 1024 * 1024, byte));
     }
     await commitAndMirror(root, mirror);
-    await assert.rejects(access.readSkillTree(source, "big"), /size limit/);
+    await assert.rejects(
+      access.readSkillTree(source, "big"),
+      /Selected Skill tree exceeds the safe total size limit: 47185939 bytes; the limit is 33554432 bytes \(32 MiB\)/,
+    );
+  });
+});
+
+test("an oversized file is named with its size and limit even when the tree is too large to batch-read", async () => {
+  await fixture(async (root, mirror, source) => {
+    const access = new GitSourceSnapshotAccess({ cachePath: path.join(root, "cache") });
+    await mkdir(path.join(root, "big"));
+    await mkdir(path.join(root, "pad"));
+    await writeFile(path.join(root, "big", "SKILL.md"), Buffer.alloc(17 * 1024 * 1024, 97));
+    await writeFile(path.join(root, "pad", "SKILL.md"), Buffer.alloc(16 * 1024 * 1024, 98));
+    await writeFile(path.join(root, "big", "extra.bin"), Buffer.alloc(8 * 1024 * 1024, 99));
+    await commitAndMirror(root, mirror);
+    const oversized = /big\/SKILL\.md is 17825792 bytes; the limit is 16777216 bytes \(16 MiB\)/;
+    await assert.rejects(access.readSkillTree(source, "big"), oversized);
+    await assert.rejects(access.readSnapshot(source), oversized);
+
+    await writeFile(path.join(root, "big", "SKILL.md"), Buffer.alloc(40 * 1024 * 1024, 97));
+    await commitAndMirror(root, mirror);
+    await assert.rejects(
+      access.readSkillTree(source, "big"),
+      /big\/SKILL\.md is 41943040 bytes; the limit is 16777216 bytes \(16 MiB\)/,
+    );
   });
 });
 

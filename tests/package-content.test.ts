@@ -269,11 +269,14 @@ test("readFile returns undefined for an absent or symlinked path and rejects an 
     const oversized = new GitSourceSnapshotAccess({
       cachePath,
       runner: new FakeSnapshotRunner(
-        `100644 blob ${objectId}\tbig.md\0`,
-        new Map([[objectId, "x".repeat(SKILL_TREE_LIMITS.maxFileBytes + 1)]]),
+        `100644 blob ${objectId} ${SKILL_TREE_LIMITS.maxFileBytes + 1}\tbig.md\0`,
+        new Map([[objectId, "x"]]),
       ),
     });
-    await assert.rejects(oversized.readFile(source, "big.md"), /size limit/u);
+    await assert.rejects(
+      oversized.readFile(source, "big.md"),
+      /Source file exceeds the safe size limit: big\.md is 16777217 bytes; the limit is 16777216 bytes \(16 MiB\)/u,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
