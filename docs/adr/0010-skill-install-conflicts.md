@@ -28,12 +28,16 @@ Two Skill trees are identical when they have the exact same set of relative file
 | Identical tree | Adopt it in place and record the selection; nothing is moved or copied. A missing Claude location is created as a link only with `--confirm-additional-host --yes`. |
 | Missing location | Install. |
 | Skill already recorded as managed | Change it with `update apply`, not a repeat install. |
-| Real untracked directory with different content | Refused by default. `--overwrite --yes` replaces it and keeps the original directory as a `.agent-depot-backup-*` beside the installation. |
+| Real untracked directory with different content | Refused by default. `--overwrite --yes` replaces it and keeps the original directory as a `.agent-depot-backup-*` beside the installation. A directory that exists only at the Claude location receives no selected tree: it is replaced by the managed directory link to the canonical location and keeps its own backup beside it. |
 | Real directories at both inspected locations, with any content | Refused by default. `--overwrite --yes` installs the selected tree at the canonical location, replaces the Claude directory with the managed directory link, and keeps one backup beside each replaced directory. |
 | Claude directory link | Refused by default. `--overwrite --yes` keeps it when it already points to the canonical location and replaces it with the managed directory link otherwise; a replaced link moves no data, so it retains no backup and the preview names its old target. |
 | Symbolic link at the canonical location, a path that is not a directory, special file or unsafe tree | Refused (fails closed). |
 
-The preview and the transaction use the same ordered plan. The preview lists every path it will change with its action and backup, and it states the refusal and its reason for a plan that execution refuses, so it never announces a replacement that does not happen.
+The preview and the transaction use the same ordered plan. The preview lists every path it will change with its action and backup, and it states the refusal and its reason for a plan that execution refuses, so it never announces a replacement that does not happen. The plan is the only eligibility source: `--overwrite` accepts exactly the paths the transaction would change and refuses the rest.
+
+### Standing limits
+
+Detection stays limited to the two locations above. Empty directories remain uncompared. Unsafe collisions remain refused: a symbolic link at the canonical location, a path that is not a directory, a special file or an unsafe tree inside an existing Skill. Profile import keeps refusing collisions, and installing a conflicting Skill under another name is out of scope.
 
 ## Consequences
 
