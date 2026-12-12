@@ -38,12 +38,26 @@
     "pi": {
       "isswf-worker": {
         "model": "nan/deepseek-v4-flash",
-        "effort": "medium"
+        "effort": "high"
       },
       "isswf-researcher": {
         "model": "nan/deepseek-v4-flash",
         "effort": "high"
+      },
+      "isswf-reviewer": {
+        "model": "nan/glm5.3-flash",
+        "effort": "medium"
+      },
+      "isswf-planner": {
+        "model": "nan/glm5.3-flash",
+        "effort": "medium"
       }
+    }
+  },
+  "routes": {
+    "claude": {
+      "isswf-worker": "pi-launch",
+      "isswf-researcher": "pi-launch"
     }
   }
 }

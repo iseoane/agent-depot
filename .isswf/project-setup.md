@@ -14,17 +14,20 @@ Applied per delegation through the Agent tool's `model`/`effort` parameters
 
 | Role | Model | Effort |
 | --- | --- | --- |
-| isswf-worker | sonnet (Sonnet 5.5) | medium |
+| isswf-worker | pi-launch → Pi entry (nan/deepseek-v4-flash) | high |
 | isswf-reviewer | opus (Opus 5.5) | medium |
-| isswf-researcher | haiku (Haiku 5.5) | high |
+| isswf-researcher | pi-launch → Pi entry (nan/deepseek-v4-flash) | high |
 | isswf-planner | opus (Opus 5.5) | low |
+
+Operator 2026-12-12: worker and researcher run through `tools/isswf-pi-launch.mjs`
+on their Pi entries (`routes.claude` = `pi-launch` in `dispatch-selection.json`).
 
 ## Delivery
 
 - Default: feature branch → PR against `main` on `origin`; no direct push to `main` except records-only commits.
 - Records-only direct push: granted
 - Records-only direct push granted on: 2026-11-30
-- Integration: low-risk PRs are merged into `main` by the coordinator without asking once independent review passes and CI is green on the exact head; medium or high risk waits for the operator. Use a merge commit (`gh pr merge --merge`), never squash or rebase. No auto-merge.
+- Integration: low- and medium-risk PRs are merged into `main` by the coordinator without asking once independent review passes and CI is green on the exact head; high risk waits for the operator (operator 2026-12-12; before that, only low risk). Use a merge commit (`gh pr merge --merge`), never squash or rebase. No auto-merge.
 - Cleanup after merge: delete the merged branch on `origin` and locally, and remove its worktree if any. Before deleting, confirm the PR is MERGED and the branch content is in `main` (`git cherry`/`--merged`).
 - Review budget: up to 3 review rounds per functional unit with up to 2 correction cycles (ceiling, not mandatory rounds); beyond that, stop for an explicit extension.
 - Checks: `pnpm typecheck`, `pnpm lint`, `pnpm test`; CI `.github/workflows/ci.yml` on the PR head.
@@ -99,8 +102,10 @@ Claude Code host guide), selection in `.isswf/dispatch-selection.json` under `pi
 
 | Role | Model | Effort |
 | --- | --- | --- |
-| isswf-worker | nan/deepseek-v4-flash | medium |
+| isswf-worker | nan/deepseek-v4-flash | high |
 | isswf-researcher | nan/deepseek-v4-flash | high |
+| isswf-reviewer | nan/glm5.3-flash | medium |
+| isswf-planner | nan/glm5.3-flash | medium |
 
-Planner and reviewer stay native Claude. The Pi worker is outside Claude's permission
+From Claude, planner and reviewer stay native Claude. The Pi worker is outside Claude's permission
 system (unattended `bash`, `edit`, `write`; only the isSWF record/command guards apply).
