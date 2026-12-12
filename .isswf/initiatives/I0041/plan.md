@@ -22,16 +22,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Research report [research-r1.md](jobs/J001/research-r1.md) (researcher run claude agent=a7df0db53fc47a7a9, base 48bbce3885d0ae2e6851fffcba8c4c4ab2ea0094); operator product answers in Decisions; follow-up jobs J004-J007.
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Skills con ficheros grandes: hoy un fichero de más de 2 MB (`SKILL_TREE_LIMITS.maxFileBytes`, src/git-source.ts:70) deja la Skill como "cannot be checked" (archify: `archify/modules/code-analysis/vendor/typescript.cjs`, 9,9 MB). Decidir y aplicar un límite por fichero mayor dentro del total de 32 MB, con mensaje claro cuando se supere.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Worker dispatch in its own worktree, then independent review.
+- Next step: None.
 
 ### Acceptance
 - archify se puede comprobar y actualizar; el límite elegido queda documentado y cubierto por tests; pnpm typecheck, lint, test pasan.
+
+### Evidence
+
+- V003 pass at 7ca0a9e; PR #7 check, windows, identities green at 86def96; medium risk, integration granted by operator 2026-12-12
 
 ## J003
 - Status: completed
