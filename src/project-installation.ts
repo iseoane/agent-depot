@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readFile, readlink, readdir, rename, rmdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readlink, readdir, realpath, rename, rmdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import path from "node:path";
@@ -25,6 +25,8 @@ export interface ProjectInstallationFileSystem {
   chmod(candidate: string, mode: number): Promise<void>;
   symlink(target: string, candidate: string, type: "dir" | "junction"): Promise<void>;
   readlink(candidate: string): Promise<string>;
+  /** Optional resolver for a path's real spelling, which expands links and Windows short names. */
+  realpath?(candidate: string): Promise<string>;
   rm(candidate: string): Promise<void>;
   rmdir(candidate: string): Promise<void>;
   /** Removes exactly one non-directory entry (a symlink); never recursive. Defaults to the Node implementation. */
@@ -290,7 +292,7 @@ export async function inspectProjectSkillRemoval(
         );
       }
       const target = await fileSystem.readlink(claudePath);
-      if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform)) {
+      if (!await linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform, fileSystem)) {
         throw new ProjectInstallationError(
           "unsafe-target",
           `Cannot remove the tracked Skill because its Claude directory link does not point to the canonical installation: ${claudePath}; no path was changed`,
@@ -471,7 +473,7 @@ export async function inspectProjectSkillHostAddition(
       createPaths.push(claudePath);
     } else {
       const target = existing.isSymbolicLink() ? await fileSystem.readlink(claudePath) : undefined;
-      if (target === undefined || !linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform)) {
+      if (target === undefined || !await linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform, fileSystem)) {
         throw new ProjectInstallationError(
           "target-conflict",
           `Cannot expose ${JSON.stringify(removal.skillName)} to Claude because ${JSON.stringify(claudePath)} already exists and is not the managed directory link to the installed Skill; no path was changed.`,
@@ -704,6 +706,7 @@ const nodeFileSystem: ProjectInstallationFileSystem = {
   },
   rename,
   readlink,
+  realpath,
   unlink,
   rm: async (candidate) => {
     await rm(candidate, { recursive: true, force: true });
@@ -805,7 +808,7 @@ async function inspectSkillLocation(
   if (information.isSymbolicLink()) {
     const linkTarget = await readLinkText(candidate, fileSystem);
     const linkResolvesToCanonical = linkTarget !== undefined && candidate === context.claudePath &&
-      linkNamesCanonicalSkill(candidate, linkTarget, context.canonicalPath, context.platform);
+      await linkNamesCanonicalSkill(candidate, linkTarget, context.canonicalPath, context.platform, fileSystem);
     const exposure = linkResolvesToCanonical && context.canonicalIdentical;
     if (exposure && linkTarget !== undefined) {
       return Object.freeze({
@@ -859,8 +862,22 @@ async function readLinkText(candidate: string, fileSystem: ProjectInstallationFi
  * `<canonical>/legacy/..` or `alias/..` can dangle after this transaction moves
  * a directory, so it is not the managed link. The final leaf may be absent
  * because this transaction installs it.
+ *
+ * A win32 spelling difference is not a different Skill, but the filesystem must
+ * prove it: when both paths resolve, `realpath` returns the real casing, so two
+ * distinct case variants stay distinct, and the resolution must reach the
+ * canonical directory without passing through any other link entry, so a
+ * differently named or differently cased alias stays foreign. Only a canonical
+ * leaf this transaction has not created yet falls back to the folded text, and a
+ * lookup that fails for another reason is never managed.
  */
-function linkNamesCanonicalSkill(linkPath: string, linkTarget: string, canonicalPath: string, platform: NodeJS.Platform): boolean {
+async function linkNamesCanonicalSkill(
+  linkPath: string,
+  linkTarget: string,
+  canonicalPath: string,
+  platform: NodeJS.Platform,
+  fileSystem: ProjectInstallationFileSystem,
+): Promise<boolean> {
   let named = false;
   for (const segment of linkTarget.split(platform === "win32" ? /[\\/]/u : "/")) {
     if (segment === "..") {
@@ -869,7 +886,83 @@ function linkNamesCanonicalSkill(linkPath: string, linkTarget: string, canonical
       named = true;
     }
   }
+  const resolved = path.resolve(path.dirname(linkPath), linkTarget);
+  if (platform !== "win32") return resolved === canonicalPath;
+  if (resolved === canonicalPath) return true;
+  const resolveRealPath = fileSystem.realpath;
+  if (resolveRealPath === undefined) return false;
+  // `resolved` keeps the host's separator style, which is the link's own on a
+  // Windows host, so `realpath` receives the path that filesystem accepts.
+  const [realResolved, realCanonical] = await Promise.all([
+    realPathOutcome(resolveRealPath, resolved),
+    realPathOutcome(resolveRealPath, canonicalPath),
+  ]);
+  if (realCanonical.kind === "absent") {
+    // Nothing exists at the canonical leaf yet, so no resolution can prove the
+    // spelling; the transaction installs that leaf and replaces a non-literal
+    // link rather than keeping it.
+    return realResolved.kind !== "unavailable" && windowsLinkSpelling(linkPath, linkTarget, canonicalPath);
+  }
+  if (realCanonical.kind === "unavailable" || realResolved.kind !== "resolved") return false;
+  return realResolved.path === realCanonical.path &&
+    !await pathPassesThroughLinkEntry(resolved, canonicalPath, fileSystem);
+}
+
+/** The resolver's answer for a path: its real spelling, no entry (ENOENT), or a failed lookup. */
+type RealPathOutcome =
+  | { readonly kind: "resolved"; readonly path: string }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unavailable" };
+
+async function realPathOutcome(
+  resolve: (candidate: string) => Promise<string>,
+  candidate: string,
+): Promise<RealPathOutcome> {
+  try {
+    return { kind: "resolved", path: await resolve(candidate) };
+  } catch (error) {
+    return isMissing(error) ? { kind: "absent" } : { kind: "unavailable" };
+  }
+}
+
+/** Whether the link's stored target text resolves to the canonical path with no spelling difference. */
+function linkTextNamesCanonical(linkPath: string, linkTarget: string, canonicalPath: string): boolean {
   return path.resolve(path.dirname(linkPath), linkTarget) === canonicalPath;
+}
+
+/** Whether `path.win32` resolves the link's own text to a case/separator spelling of the canonical path. */
+function windowsLinkSpelling(linkPath: string, linkTarget: string, canonicalPath: string): boolean {
+  return windowsPathKey(path.win32.resolve(path.win32.dirname(linkPath), linkTarget)) === windowsPathKey(canonicalPath);
+}
+
+/**
+ * Whether `resolved` reaches the canonical directory through an entry that is
+ * itself a link. Every component must be a real directory entry (such as an 8.3
+ * short name or a differently cased spelling), not an alias hop.
+ */
+async function pathPassesThroughLinkEntry(
+  resolved: string,
+  canonicalPath: string,
+  fileSystem: ProjectInstallationFileSystem,
+): Promise<boolean> {
+  const resolvedRoot = path.parse(resolved).root;
+  const canonicalRoot = path.parse(canonicalPath).root;
+  if (resolvedRoot.toLowerCase() !== canonicalRoot.toLowerCase()) return true;
+  const resolvedParts = resolved.slice(resolvedRoot.length).split(path.sep).filter((part) => part !== "");
+  const canonicalParts = canonicalPath.slice(canonicalRoot.length).split(path.sep).filter((part) => part !== "");
+  if (resolvedParts.length !== canonicalParts.length) return true;
+  let prefix = resolvedRoot;
+  for (const part of resolvedParts) {
+    prefix = path.join(prefix, part);
+    const information = await fileSystem.lstat(prefix).catch(() => undefined);
+    if (information === undefined || information.isSymbolicLink()) return true;
+  }
+  return false;
+}
+
+/** The identity of a Windows directory, which distinguishes neither separator style nor case. */
+function windowsPathKey(candidate: string): string {
+  return candidate.replace(/[\\/]+/gu, "/").toLowerCase();
 }
 
 /**
@@ -1214,7 +1307,11 @@ export function planProjectSkillOverwrite(
   } else if (claude.status === "collision") {
     if (claude.collision?.reason === "symbolic-link") {
       if (claude.linkTarget === undefined || claude.linkType === undefined) refuseUnsafeOverwrite(claude.path, "symbolic-link");
-      actions.push(claude.linkResolvesToCanonical === true
+      // A link is kept without writing only when its own target text names the
+      // canonical path with no spelling difference; any other spelling that
+      // reaches it is replaced through the previewed replace-link plan.
+      actions.push(claude.linkResolvesToCanonical === true &&
+        linkTextNamesCanonical(claude.path, claude.linkTarget, inspection.canonicalPath)
         ? { kind: "keep-link", path: claude.path, linkTarget: claude.linkTarget, linkType: claude.linkType }
         : {
           kind: "replace-link",
@@ -1596,6 +1693,8 @@ async function createManagedClaudeLink(canonicalPath: string, claudePath: string
 async function executeOverwriteAction(action: ProjectSkillOverwriteAction, context: OverwriteActionContext): Promise<void> {
   const { inspection, canonicalPath, stagePath, backups, progress, fileSystem } = context;
   if (action.kind === "keep-link") {
+    // The plan keeps only a link whose own target text is the canonical path, so
+    // the swap at that path leaves it exposed without a write.
     return;
   }
   if (action.kind === "replace-link") {
@@ -1946,7 +2045,8 @@ async function assertClaudeSymlinkTargetsCanonical(
       `Cannot inspect the Claude Skill symlink at ${JSON.stringify(claudePath)}: ${errorMessage(error)}. No path was changed.`,
     );
   }
-  if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform) || !existingPaths.includes(canonicalPath)) {
+  const namesCanonical = await linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform, fileSystem);
+  if (!namesCanonical || !existingPaths.includes(canonicalPath)) {
     throw new ProjectInstallationError(
       "unsafe-target",
       `Cannot adopt the Claude Skill symlink at ${JSON.stringify(claudePath)} because it does not point to the existing canonical Skill; no path was changed.`,
