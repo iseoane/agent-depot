@@ -1125,20 +1125,91 @@ test("keeps a managed Claude link whose win32 target differs only by separator s
   }
 });
 
-test("keeps a managed Claude link that realpath-resolves to the canonical Skill on win32", async () => {
+test("refuses a Claude link that reaches the canonical Skill through a sibling alias on win32", async (t) => {
   const projectRoot = await makeProject();
   const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
-  // A second name for the same directory inside the canonical parent, like an 8.3
-  // short name, which only realpath expands.
-  const spelledPath = path.join(path.dirname(canonicalPath), "demo-spelled");
+  const aliasPath = path.join(path.dirname(canonicalPath), "demo-spelled");
   try {
     await writeDemoTree(canonicalPath);
-    await directoryLink(canonicalPath, spelledPath);
+    try {
+      await directoryLink(canonicalPath, aliasPath);
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await directoryLink(aliasPath, claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    const storedText = await readlink(claudePath);
+
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+      }, { projectRoot, sourceAccess: accessFor(), platform: "win32" }),
+      /does not point to the existing canonical Skill/i,
+    );
+    assert.equal(await readlink(claudePath), storedText);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("refuses a Claude link that enters the canonical parent through an alias on win32", async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const parentAliasPath = path.join(projectRoot, "skills-alias");
+  try {
+    await writeDemoTree(canonicalPath);
+    try {
+      await directoryLink(path.dirname(canonicalPath), parentAliasPath);
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await directoryLink(path.join(parentAliasPath, "demo"), claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    const storedText = await readlink(claudePath);
+
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+      }, { projectRoot, sourceAccess: accessFor(), platform: "win32" }),
+      /does not point to the existing canonical Skill/i,
+    );
+    assert.equal(await readlink(claudePath), storedText);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("keeps a managed Claude link whose win32 target is a spelling-only short name", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  // A real directory beside the canonical one whose name the filesystem resolves
+  // to the canonical directory, as an 8.3 short name does on NTFS.
+  const spelledPath = path.join(path.dirname(canonicalPath), "DEMO~1");
+  try {
+    await mkdir(spelledPath, { recursive: true });
+    await writeDemoTree(canonicalPath);
     await mkdir(path.dirname(claudePath), { recursive: true });
     await directoryLink(spelledPath, claudePath);
     const storedText = await readlink(claudePath);
     const fileSystem = adoptionFileSystem({
+      realpath: async (candidate: string) => candidate === spelledPath ? canonicalPath : realpath(candidate),
       symlink: async () => { throw new Error("recreated a managed link that should be kept"); },
     });
 
@@ -1152,6 +1223,70 @@ test("keeps a managed Claude link that realpath-resolves to the canonical Skill 
     assert.equal(result.adopted, true);
     assert.deepEqual(result.adoptedPaths, [canonicalPath, claudePath]);
     assert.equal(await readlink(claudePath), storedText);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("refuses a case-variant Claude link to a distinct directory on case-sensitive win32 storage", { skip: process.platform === "win32" }, async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const variantPath = path.join(projectRoot, ".agents", "skills", "DEMO");
+  try {
+    await writeDemoTree(canonicalPath);
+    await writeDemoTree(variantPath);
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await directoryLink(variantPath, claudePath);
+    const storedText = await readlink(claudePath);
+
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+      }, { projectRoot, sourceAccess: accessFor(), platform: "win32" }),
+      /does not point to the existing canonical Skill/i,
+    );
+    assert.equal(await readlink(claudePath), storedText);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("recreates a kept win32 link whose non-literal spelling no longer exposes the overwritten canonical Skill", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const spelledPath = path.join(path.dirname(canonicalPath), "DEMO~1");
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    await mkdir(spelledPath, { recursive: true });
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await directoryLink(spelledPath, claudePath);
+    const storedText = await readlink(claudePath);
+    let canonicalMoved = false;
+    const fileSystem = adoptionFileSystem({
+      realpath: async (candidate: string) => candidate === spelledPath && !canonicalMoved ? canonicalPath : realpath(candidate),
+      rename: async (from: string, to: string) => {
+        await rename(from, to);
+        if (from === canonicalPath) canonicalMoved = true;
+      },
+    });
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor(), fileSystem, platform: "win32" });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.notEqual(await readlink(claudePath), storedText);
+    assert.equal(await realpath(claudePath), canonicalPath);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
