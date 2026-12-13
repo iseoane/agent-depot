@@ -85,6 +85,11 @@ export interface ProjectInstallationOptions {
   readonly confirmedNonCanonicalPath?: string;
 }
 
+/** The injected platform, or the process platform when the caller did not pin one. */
+function platformOf(options: ProjectInstallationOptions): NodeJS.Platform {
+  return options.platform ?? process.platform;
+}
+
 export type ProjectSkillInstallationCollisionReason =
   | SkillTreeComparisonReason
   | "not-directory"
@@ -228,6 +233,7 @@ export async function inspectProjectSkillRemoval(
     throw new ProjectInstallationError("removal-unavailable", "Cannot remove a Skill without a recorded installation");
   }
   const fileSystem = options.fileSystem ?? nodeFileSystem;
+  const platform = platformOf(options);
   if (!fileSystem.readdir || !fileSystem.readFile) {
     throw new ProjectInstallationError("removal-unavailable", "Skill removal requires filesystem read support");
   }
@@ -279,7 +285,7 @@ export async function inspectProjectSkillRemoval(
         );
       }
       const target = await fileSystem.readlink(claudePath);
-      if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath)) {
+      if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform)) {
         throw new ProjectInstallationError(
           "unsafe-target",
           `Cannot remove the tracked Skill because its Claude directory link does not point to the canonical installation: ${claudePath}; no path was changed`,
@@ -420,6 +426,7 @@ export async function inspectProjectSkillHostAddition(
 ): Promise<ProjectSkillHostAdditionInspection> {
   const removal = await inspectProjectSkillRemoval(selection, options);
   const fileSystem = options.fileSystem ?? nodeFileSystem;
+  const platform = platformOf(options);
   const projectRoot = path.resolve(options.projectRoot);
   const canonicalPath = path.join(projectRoot, ".agents", "skills", removal.skillName);
   const claudePath = path.join(projectRoot, ".claude", "skills", removal.skillName);
@@ -441,7 +448,7 @@ export async function inspectProjectSkillHostAddition(
       createPaths.push(claudePath);
     } else {
       const target = existing.isSymbolicLink() ? await fileSystem.readlink(claudePath) : undefined;
-      if (target === undefined || !linkNamesCanonicalSkill(claudePath, target, canonicalPath)) {
+      if (target === undefined || !linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform)) {
         throw new ProjectInstallationError(
           "target-conflict",
           `Cannot expose ${JSON.stringify(removal.skillName)} to Claude because ${JSON.stringify(claudePath)} already exists and is not the managed directory link to the installed Skill; no path was changed.`,
@@ -472,7 +479,7 @@ export async function addProjectSkillHosts(
   const uncertainCreates = new Set<string>();
   try {
     if (current.createPaths.includes(current.claudePath)) {
-      await createAdditionalClaudeExposure(path.resolve(options.projectRoot), current.canonicalPath, current.claudePath, fileSystem, createdPaths, uncertainCreates);
+      await createAdditionalClaudeExposure(path.resolve(options.projectRoot), current.canonicalPath, current.claudePath, fileSystem, createdPaths, uncertainCreates, platformOf(options));
     }
   } catch (error) {
     return rollbackAndRethrow(error, createdPaths, uncertainCreates, fileSystem);
@@ -700,6 +707,7 @@ export async function inspectProjectSkillInstallation(
 
   const skillName = skillNameFromSelection(request.selection);
   const projectRoot = path.resolve(options.projectRoot);
+  const platform = platformOf(options);
   await assertNoSymlinkComponents(projectRoot, fileSystem);
   await assertDirectory(projectRoot, fileSystem, "project root");
   const files = await readAndValidateTree(request, skillName, options.sourceAccess);
@@ -723,6 +731,7 @@ export async function inspectProjectSkillInstallation(
       expectedTree,
       fileSystem,
       treeAccess,
+      platform,
     }));
   }
 
@@ -746,6 +755,7 @@ interface SkillLocationContext {
   readonly expectedTree: readonly SkillTreeFile[];
   readonly fileSystem: ProjectInstallationFileSystem;
   readonly treeAccess: SkillTreeFileSystem;
+  readonly platform: NodeJS.Platform;
 }
 
 function collisionLocation(
@@ -772,19 +782,19 @@ async function inspectSkillLocation(
   if (information.isSymbolicLink()) {
     const linkTarget = await readLinkText(candidate, fileSystem);
     const linkResolvesToCanonical = linkTarget !== undefined && candidate === context.claudePath &&
-      linkNamesCanonicalSkill(candidate, linkTarget, context.canonicalPath);
+      linkNamesCanonicalSkill(candidate, linkTarget, context.canonicalPath, context.platform);
     const exposure = linkResolvesToCanonical && context.canonicalIdentical;
     if (exposure && linkTarget !== undefined) {
       return Object.freeze({
         path: candidate,
         status: "identical",
         linkTarget,
-        linkType: linkTypeFor(linkTarget),
+        linkType: linkTypeFor(linkTarget, context.platform),
         linkResolvesToCanonical: true,
       });
     }
     return collisionLocation(candidate, "symbolic-link", {
-      ...(linkTarget === undefined ? {} : { linkTarget, linkType: linkTypeFor(linkTarget) }),
+      ...(linkTarget === undefined ? {} : { linkTarget, linkType: linkTypeFor(linkTarget, context.platform) }),
       ...(linkResolvesToCanonical ? { linkResolvesToCanonical } : {}),
     });
   }
@@ -827,9 +837,9 @@ async function readLinkText(candidate: string, fileSystem: ProjectInstallationFi
  * a directory, so it is not the managed link. The final leaf may be absent
  * because this transaction installs it.
  */
-function linkNamesCanonicalSkill(linkPath: string, linkTarget: string, canonicalPath: string): boolean {
+function linkNamesCanonicalSkill(linkPath: string, linkTarget: string, canonicalPath: string, platform: NodeJS.Platform): boolean {
   let named = false;
-  for (const segment of linkTarget.split(process.platform === "win32" ? /[\\/]/u : "/")) {
+  for (const segment of linkTarget.split(platform === "win32" ? /[\\/]/u : "/")) {
     if (segment === "..") {
       if (named) return false;
     } else if (segment !== "" && segment !== ".") {
@@ -845,8 +855,20 @@ function linkNamesCanonicalSkill(linkPath: string, linkTarget: string, canonical
  * absolute target, while a relative target can only come from a directory
  * symlink.
  */
-function linkTypeFor(linkTarget: string): "dir" | "junction" {
-  return process.platform === "win32" && path.isAbsolute(linkTarget) ? "junction" : "dir";
+function linkTypeFor(linkTarget: string, platform: NodeJS.Platform): "dir" | "junction" {
+  return platform === "win32" && path.isAbsolute(linkTarget) ? "junction" : "dir";
+}
+
+/** The link type Agent Depot creates for the Claude Host location on `platform`. */
+export function claudeLinkTypeName(platform: NodeJS.Platform): "directory junction" | "directory symlink" {
+  return platform === "win32" ? "directory junction" : "directory symlink";
+}
+
+/** The one next step for a failed Claude link creation, phrased for the platform's link type. */
+function claudeLinkFailureNextStep(platform: NodeJS.Platform, claudePath: string): string {
+  return platform === "win32"
+    ? "check that the path is on a local NTFS volume and that the canonical directory exists"
+    : `check that this process can create directory symlinks in ${path.dirname(claudePath)}`;
 }
 
 /** Validates the immutable preview tree and its requested Host compatibility without writing. */
@@ -899,6 +921,7 @@ export async function installProjectSkillTransaction(
   const fileSystem = options.fileSystem ?? nodeFileSystem;
   const skillName = skillNameFromSelection(request.selection);
   const projectRoot = path.resolve(options.projectRoot);
+  const platform = platformOf(options);
   await assertNoSymlinkComponents(projectRoot, fileSystem);
   await assertDirectory(projectRoot, fileSystem, "project root");
   const earlyHosts = validateEarlyCompatibility(request, skillName);
@@ -944,6 +967,7 @@ export async function installProjectSkillTransaction(
       request.confirmAdditionalHostExposure === true,
       createdPaths,
       uncertainCreates,
+      platform,
     );
     if (adoption) {
       return Object.freeze({
@@ -970,7 +994,7 @@ export async function installProjectSkillTransaction(
       await writeInstalledFile(canonicalPath, file, createdPaths, uncertainCreates, fileSystem);
     }
     if (hosts.includes("claude")) {
-      await createClaudeSkillSymlink(claudePath, canonicalPath, createdPaths, uncertainCreates, fileSystem);
+      await createClaudeSkillSymlink(claudePath, canonicalPath, createdPaths, uncertainCreates, fileSystem, platform);
     }
 
     return Object.freeze({
@@ -1072,16 +1096,17 @@ async function createClaudeSkillSymlink(
   createdPaths: CreatedPath[],
   uncertainCreates: Set<string>,
   fileSystem: ProjectInstallationFileSystem,
+  platform: NodeJS.Platform,
 ): Promise<void> {
   uncertainCreates.add(claudePath);
   try {
-    await createClaudeDirectoryLink(fileSystem, claudePath, canonicalPath);
+    await createClaudeDirectoryLink(fileSystem, claudePath, canonicalPath, platform);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new ProjectInstallationError(
       "claude-symlink-failed",
-      `Cannot create the Claude Skill directory link at ${JSON.stringify(claudePath)}: ${reason}. ` +
-      (process.platform === "win32" ? "Windows junctions do not require symlink privileges; check the target path and filesystem instead. " : "Check that this process can create directory symlinks. ") +
+      `Cannot create the Claude Skill ${claudeLinkTypeName(platform)} at ${JSON.stringify(claudePath)}: ${reason}. ` +
+      `Next step: ${claudeLinkFailureNextStep(platform, claudePath)}. ` +
       "No duplicate managed copy was created; the canonical installation was rolled back.",
     );
   }
@@ -1155,14 +1180,14 @@ export function planProjectSkillOverwrite(
     actions.push({ kind: "replace-with-backup", path: claude.path });
   } else if (claude.status === "collision") {
     if (claude.collision?.reason === "symbolic-link") {
-      if (claude.linkTarget === undefined) refuseUnsafeOverwrite(claude.path, "symbolic-link");
+      if (claude.linkTarget === undefined || claude.linkType === undefined) refuseUnsafeOverwrite(claude.path, "symbolic-link");
       actions.push(claude.linkResolvesToCanonical === true
         ? { kind: "keep-link", path: claude.path, linkTarget: claude.linkTarget }
         : {
           kind: "replace-link",
           path: claude.path,
           linkTarget: claude.linkTarget,
-          linkType: claude.linkType ?? linkTypeFor(claude.linkTarget),
+          linkType: claude.linkType,
         });
     } else {
       assertReplaceableDirectory(claude);
@@ -1494,6 +1519,7 @@ interface OverwriteActionContext {
   readonly backups: ReadonlyMap<string, string>;
   readonly progress: OverwriteProgress;
   readonly fileSystem: ProjectInstallationFileSystem;
+  readonly platform: NodeJS.Platform;
 }
 
 async function assertInspectedOverwriteLink(
@@ -1529,7 +1555,7 @@ async function recordInstalledTree(targetPath: string, progress: OverwriteProgre
 async function createManagedClaudeLink(canonicalPath: string, claudePath: string, context: OverwriteActionContext): Promise<void> {
   const { progress, fileSystem } = context;
   progress.uncertainCreates.add(claudePath);
-  await createClaudeDirectoryLink(fileSystem, claudePath, canonicalPath);
+  await createClaudeDirectoryLink(fileSystem, claudePath, canonicalPath, context.platform);
   const created = await recordCreatedClaudeSymlink(claudePath, progress.created, progress.uncertainCreates, fileSystem);
   progress.undo.push({ kind: "created", created });
 }
@@ -1634,7 +1660,7 @@ async function overwriteProjectSkillTransaction(
 
   const progress: OverwriteProgress = { stageCreated: false, undo: [], created: [], uncertainCreates: new Set<string>() };
   const restore = (): Promise<string[]> => restoreOverwrite(request, files, progress, stagePath, fileSystem);
-  const context: OverwriteActionContext = { request, inspection, projectRoot, canonicalPath, stagePath, backups, progress, fileSystem };
+  const context: OverwriteActionContext = { request, inspection, projectRoot, canonicalPath, stagePath, backups, progress, fileSystem, platform: platformOf(options) };
 
   try {
     if (canonicalAction !== undefined) {
@@ -1742,8 +1768,9 @@ async function createClaudeDirectoryLink(
   fileSystem: ProjectInstallationFileSystem,
   claudePath: string,
   canonicalPath: string,
+  platform: NodeJS.Platform,
 ): Promise<void> {
-  const windows = process.platform === "win32";
+  const windows = platform === "win32";
   await recreateClaudeDirectoryLink(
     fileSystem,
     claudePath,
@@ -1769,16 +1796,18 @@ async function createAdditionalClaudeExposure(
   fileSystem: ProjectInstallationFileSystem,
   createdPaths: CreatedPath[],
   uncertainCreates: Set<string>,
+  platform: NodeJS.Platform,
 ): Promise<void> {
   await ensureDirectoryTree(projectRoot, [".claude", "skills"], createdPaths, uncertainCreates, fileSystem);
   await assertMissing(claudePath, fileSystem, claudePath);
   uncertainCreates.add(claudePath);
   try {
-    await createClaudeDirectoryLink(fileSystem, claudePath, canonicalPath);
+    await createClaudeDirectoryLink(fileSystem, claudePath, canonicalPath, platform);
   } catch (error) {
     throw new ProjectInstallationError(
       "claude-symlink-failed",
-      `Cannot create the additional Claude Skill directory link at ${JSON.stringify(claudePath)}: ${errorMessage(error)}. No existing path was changed.`,
+      `Cannot create the additional Claude Skill ${claudeLinkTypeName(platform)} at ${JSON.stringify(claudePath)}: ${errorMessage(error)}. ` +
+      `Next step: ${claudeLinkFailureNextStep(platform, claudePath)}. No existing path was changed.`,
     );
   }
   await recordCreatedClaudeSymlink(claudePath, createdPaths, uncertainCreates, fileSystem);
@@ -1817,6 +1846,7 @@ async function adoptExistingProjectSkill(
   confirmAdditionalHostExposure: boolean,
   createdPaths: CreatedPath[],
   uncertainCreates: Set<string>,
+  platform: NodeJS.Platform,
 ): Promise<ExistingProjectSkillAdoption | undefined> {
   const canonicalPath = path.join(projectRoot, ".agents", "skills", skillName);
   const claudePath = path.join(projectRoot, ".claude", "skills", skillName);
@@ -1839,7 +1869,7 @@ async function adoptExistingProjectSkill(
           `Cannot inspect existing Skill at ${JSON.stringify(candidate)} because it is a symbolic link; no path was changed.`,
         );
       }
-      await assertClaudeSymlinkTargetsCanonical(candidate, canonicalPath, existingPaths, fileSystem);
+      await assertClaudeSymlinkTargetsCanonical(candidate, canonicalPath, existingPaths, fileSystem, platform);
     } else if (!information.isDirectory()) {
       throw new ProjectInstallationError(
         "adoption-conflict",
@@ -1857,7 +1887,7 @@ async function adoptExistingProjectSkill(
   const missingCanonical = hosts.some((host) => host !== "claude") && !existingPaths.includes(canonicalPath);
   if (missingCanonical || missingClaude) {
     assertAdditionalExposureAllowed(existingPaths, canonicalPath, missingClaude, confirmAdditionalHostExposure);
-    await createAdditionalClaudeExposure(projectRoot, canonicalPath, claudePath, fileSystem, createdPaths, uncertainCreates);
+    await createAdditionalClaudeExposure(projectRoot, canonicalPath, claudePath, fileSystem, createdPaths, uncertainCreates, platform);
     existingPaths.push(claudePath);
   }
 
@@ -1872,6 +1902,7 @@ async function assertClaudeSymlinkTargetsCanonical(
   canonicalPath: string,
   existingPaths: readonly string[],
   fileSystem: ProjectInstallationFileSystem,
+  platform: NodeJS.Platform,
 ): Promise<void> {
   let target: string;
   try {
@@ -1882,7 +1913,7 @@ async function assertClaudeSymlinkTargetsCanonical(
       `Cannot inspect the Claude Skill symlink at ${JSON.stringify(claudePath)}: ${errorMessage(error)}. No path was changed.`,
     );
   }
-  if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath) || !existingPaths.includes(canonicalPath)) {
+  if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath, platform) || !existingPaths.includes(canonicalPath)) {
     throw new ProjectInstallationError(
       "unsafe-target",
       `Cannot adopt the Claude Skill symlink at ${JSON.stringify(claudePath)} because it does not point to the existing canonical Skill; no path was changed.`,

@@ -354,9 +354,10 @@ agent-depot source migrate <old-id> <new-id> --all --yes
 Las instalaciones globales de usuario usan las ubicaciones canónicas de Host bajo tu
 directorio personal: `.agents/skills/<skill>` y, cuando pides Claude, un enlace de
 directorio en `.claude/skills/<skill>` (enlace simbólico relativo en POSIX, junction de
-destino absoluto en Windows). Son independientes de los manifiestos de proyecto. Agent
-Depot las registra en el estado compartido de Sources de cada usuario, así que las
-distintas invocaciones de la CLI reutilizan los mismos registros.
+destino absoluto en Windows). Cada previsualización y cada fallo al crear el enlace
+nombra ese tipo de enlace para tu plataforma. Son independientes de los manifiestos de
+proyecto. Agent Depot las registra en el estado compartido de Sources de cada usuario,
+así que las distintas invocaciones de la CLI reutilizan los mismos registros.
 
 Antes de confirmar con `--yes`, la previsualización muestra la Source, el Skill, los
 Hosts y la ubicación real adoptada o instalada.
@@ -528,7 +529,11 @@ secundarios del método no pueden revertirse.
 
 Claude se expone mediante un enlace de directorio gestionado a la instalación canónica
 `.agents/skills/<skill>` (enlace simbólico relativo en POSIX, junction de destino
-absoluto en Windows).
+absoluto en Windows). La previsualización nombra ese tipo de enlace para tu plataforma y,
+si la creación falla, el error nombra el enlace, su ruta y un único paso siguiente:
+comprueba que la ruta está en un volumen NTFS local y que existe el directorio canónico
+en Windows, o que el proceso puede crear enlaces simbólicos de directorio en el
+directorio de destino en el resto de plataformas.
 
 ### Métodos de instalación proporcionados por el usuario
 
@@ -659,7 +664,8 @@ ni su versión, y registra los nuevos Hosts.
 - Los Hosts distintos de Claude comparten la ubicación canónica
   `~/.agents/skills/<skill>`. Claude usa un enlace de directorio gestionado hacia ella
   (enlace simbólico relativo en POSIX, junction de destino absoluto en Windows), así que
-  lo único que el comando crea es un enlace de Claude ausente.
+  lo único que el comando crea es un enlace de Claude ausente. La previsualización
+  nombra ese tipo de enlace para tu plataforma.
 - La previsualización lista las nuevas ubicaciones. Como expone el Skill a más Hosts,
   necesita `--yes` y `--confirm-additional-host`.
 - Rechaza una ubicación de Claude que ya contenga algo distinto del enlace gestionado, y

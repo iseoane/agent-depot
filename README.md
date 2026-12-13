@@ -337,7 +337,8 @@ agent-depot source migrate <old-id> <new-id> --all --yes
 User-global installations use the canonical Host locations under your home directory:
 `.agents/skills/<skill>` and, when you request Claude, a directory link at
 `.claude/skills/<skill>` (a relative symlink on POSIX, an absolute-target junction on
-Windows). They are independent of project manifests. Agent Depot records them in the
+Windows). Every preview and every link-creation failure names that link type for your
+platform. They are independent of project manifests. Agent Depot records them in the
 shared per-user Source state, so separate CLI invocations reuse the same records.
 
 Before you confirm with `--yes`, the preview shows the Source, the Skill, the Hosts and
@@ -498,7 +499,10 @@ effects cannot be rolled back.
 
 Claude is exposed through a managed directory link to the canonical
 `.agents/skills/<skill>` installation (a relative symlink on POSIX, an absolute-target
-junction on Windows).
+junction on Windows). The preview names that link type for your platform, and a failed
+creation names the link, its path and one next step: check that the path is on a local
+NTFS volume and the canonical directory exists on Windows, or that the process can
+create directory symlinks in the target directory elsewhere.
 
 ### User-provided installation methods
 
@@ -623,7 +627,7 @@ content or version, and records the new Hosts.
 - Non-Claude Hosts share the canonical `~/.agents/skills/<skill>` location. Claude uses
   a managed directory link to it (a relative symlink on POSIX, an absolute-target
   junction on Windows), so the only thing the command ever creates is a missing Claude
-  link.
+  link. The preview names that link type for your platform.
 - The preview lists the new locations. Because it exposes the Skill to more Hosts, it
   needs both `--yes` and `--confirm-additional-host`.
 - It refuses a Claude location that already holds anything other than the managed

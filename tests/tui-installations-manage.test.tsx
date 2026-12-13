@@ -278,7 +278,7 @@ test("the TUI host-add preview names the platform's Claude link type", async (t)
   const f = await fixture(t, ["pi"]);
   const skill = { sourceId: BUILT_IN_SOURCE.id, path: "portable/demo", name: "demo", description: "Demo skill" };
   const installed = { global: await f.operations.listUserGlobalInstallations!(), project: [], sources: [BUILT_IN_SOURCE], unmanagedNames: new Set<string>() };
-  for (const [platform, wording] of [["win32", "directory junction"], ["linux", "symlink"]] as const) {
+  for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
     const prepared = await prepareHostAddition(f.operations, { ...f.environment, installationOptions: { platform } }, skill, installed, ["claude"]);
     assert.ok(prepared.preview.some((line) => line.includes(`as a ${wording} to`)), prepared.preview.join("\n"));
   }

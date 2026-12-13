@@ -1547,7 +1547,7 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
   for (const line of await describeProjectTarget(projectRoot, manifestStore.path)) output(line);
   for (let index = 0; index < resolved.length; index += 1) {
     const item = resolved[index]!;
-    outputInstallPreview(item.selection, item.source, projectRoot, output, item.files, item.method, "project", inspections[index], options.overwrite, options.confirmed);
+    outputInstallPreview(item.selection, item.source, projectRoot, output, item.files, item.method, "project", inspections[index], options.overwrite, options.confirmed, dependencies.installationOptions?.platform ?? process.platform);
   }
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
   // The ownership guard reads every manifest record, including one this run

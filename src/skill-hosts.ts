@@ -2,6 +2,7 @@ import path from "node:path";
 
 import {
   addProjectSkillHosts,
+  claudeLinkTypeName,
   inspectProjectSkillHostAddition,
   inspectProjectSkillRemoval,
   removeProjectSkill,
@@ -78,9 +79,10 @@ export async function planHostAddition(
     throw new SkillSelectionError(`Skill ${JSON.stringify(selection.path)} is already exposed to ${present.join(", ")}`);
   }
   const inspection = await inspectProjectSkillHostAddition(selection, added, options);
+  const linkName = claudeLinkTypeName(options.platform ?? process.platform);
   const preview = [`  add hosts ${added.join(", ")} to ${JSON.stringify(selection.path)} (installed content and version are unchanged)`];
   for (const location of inspection.createPaths) {
-    preview.push(`    create ${location} as a symlink to ${inspection.canonicalPath}`);
+    preview.push(`    create ${location} as a ${linkName} to ${inspection.canonicalPath}`);
   }
   if (inspection.createPaths.length === 0) {
     preview.push(`    no files change: ${inspection.canonicalPath} already serves these hosts`);

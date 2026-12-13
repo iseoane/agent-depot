@@ -1108,9 +1108,11 @@ test("previews project selection before confirmation, then installs and persists
     assert.equal(output[0], `Project: ${projectRoot}`);
     assert.ok(output.some((line) => /Preview: reconcile Skill/.test(line)));
     assert.ok(output.some((line) => /fresh install.*(?:symlink|directory junction).*--yes/i.test(line)));
-    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "symlink"]] as const) {
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
       const platformOutput: string[] = [];
-      assert.equal(await runCli(args, { ...dependencies, stdout: (line) => platformOutput.push(line), installationOptions: { platform } }), 1);
+      const platformErrors: string[] = [];
+      assert.equal(await runCli(args, { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
       assert.ok(platformOutput.some((line) => line.includes(`by ${wording} with --yes`)), platformOutput.join("\n"));
     }
     assert.match(errors[0] ?? "", /Installation not confirmed/);
@@ -1243,10 +1245,12 @@ test("previews and overwrites an identical canonical tree beside a different Cla
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
     assert.match(preview, /overwrite plan:/);
-    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a (?:directory junction|symlink) to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
-    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "symlink"]] as const) {
+    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
       const platformOutput: string[] = [];
-      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), installationOptions: { platform } }), 1);
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
       assert.ok(platformOutput.some((line) => line.includes(`with a ${wording} to`)), platformOutput.join("\n"));
     }
     assert.match(errors[0] ?? "", /Installation not confirmed/);
@@ -1292,10 +1296,12 @@ test("previews and overwrites a different canonical tree beside an identical Cla
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
     assert.match(preview, /replace the colliding target at .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>, and install the selected source files/i);
-    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a (?:directory junction|symlink) to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
-    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "symlink"]] as const) {
+    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
       const platformOutput: string[] = [];
-      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), installationOptions: { platform } }), 1);
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
       assert.ok(platformOutput.some((line) => line.includes(`with a ${wording} to`)), platformOutput.join("\n"));
     }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
@@ -1352,10 +1358,12 @@ test("previews and keeps a Claude link that points to the replaced canonical tre
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
     assert.match(preview, /replace the colliding target at .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
-    assert.match(preview, /keep the Claude (?:directory junction|symlink) at .*\.claude.*skills.*demo/i);
-    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "symlink"]] as const) {
+    assert.match(preview, /keep the Claude (?:directory junction|directory symlink) at .*\.claude.*skills.*demo/i);
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
       const platformOutput: string[] = [];
-      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), installationOptions: { platform } }), 1);
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
       assert.ok(platformOutput.some((line) => line.includes(`keep the Claude ${wording} at`)), platformOutput.join("\n"));
     }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
@@ -1408,10 +1416,12 @@ test("previews and replaces a Claude link that points elsewhere without a backup
 
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
-    assert.match(preview, /replace the Claude (?:directory junction|symlink) at .*\.claude.*skills.*demo \(current target: .*\) with a (?:directory junction|symlink) to .*\.agents.*skills.*demo; the old link holds no data and is not backed up/i);
-    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "symlink"]] as const) {
+    assert.match(preview, /replace the Claude (?:directory junction|directory symlink) at .*\.claude.*skills.*demo \(current target: .*\) with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo; the old link holds no data and is not backed up/i);
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
       const platformOutput: string[] = [];
-      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), installationOptions: { platform } }), 1);
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
       assert.ok(platformOutput.some((line) => line.includes(`replace the Claude ${wording} at`) && line.includes(`with a ${wording} to`)), platformOutput.join("\n"));
     }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
