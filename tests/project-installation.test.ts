@@ -808,7 +808,7 @@ test("restores a replaced Claude directory link when the managed link is not cre
   }
 });
 
-test("does not keep a Claude link that only lexically resolves to the canonical path", async (t) => {
+test("does not keep a Claude link that only lexically resolves to the canonical path", { skip: process.platform === "win32" }, async (t) => {
   const projectRoot = await makeProject();
   const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
@@ -818,7 +818,8 @@ test("does not keep a Claude link that only lexically resolves to the canonical 
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
     try {
       await mkdir(path.dirname(claudePath), { recursive: true });
-      await symlink(originalLinkText, claudePath, process.platform === "win32" ? "junction" : "dir");
+      // A Windows junction normalizes this traversal, so the case is POSIX-only.
+      await symlink(originalLinkText, claudePath, "dir");
     } catch (error) {
       if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
         t.skip("symbolic links are unavailable in this environment");
@@ -900,7 +901,7 @@ test("replaces a Claude link whose own target traverses a symlinked alias", asyn
   const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
   const aliasPath = path.join(projectRoot, "alias");
-  const aliasTraversal = path.join(projectRoot, "alias", "..");
+  const aliasTraversal = `${projectRoot}${path.sep}alias${path.sep}..`;
   try {
     await mkdir(path.join(canonicalPath, "legacy"), { recursive: true });
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
