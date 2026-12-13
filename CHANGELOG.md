@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Full removal of a Skill unlinks its Claude directory link instead of passing the link to the recursive delete, so removal never deletes through a junction or another link into the canonical directory.
 - Overwrite rollback recreates a replaced Claude directory link from its stored text and recorded type: relative Windows directory symlinks are restored as symlinks with that text, and absolute targets are restored as junctions.
 - Package update checks fall back to the manifest versions when the installed commit is no longer in the Source (rewritten history), instead of reporting "unknown".
 - Install errors for an existing Skill no longer claim that the safe install flow has no overwrite operation; they name the single-install `--overwrite --yes` route, which replaces the conflicting Skill locations and keeps each replaced directory as a backup.
