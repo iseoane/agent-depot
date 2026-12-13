@@ -107,5 +107,5 @@ Claude Code host guide), selection in `.isswf/dispatch-selection.json` under `pi
 | isswf-reviewer | openai-codex/gpt-6.2-sol | medium |
 | isswf-planner | nan/glm5.3-flash | medium |
 
-From Claude, planner and reviewer stay native Claude. The Pi worker is outside Claude's permission
+From Claude, the planner stays native Claude; the reviewer runs through `isswf-pi-launch --agent isswf-reviewer` (operator 2026-12-13). The Pi worker is outside Claude's permission
 system (unattended `bash`, `edit`, `write`; only the isSWF record/command guards apply).
