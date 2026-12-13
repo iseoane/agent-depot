@@ -13,6 +13,7 @@ import {
   claudeLinkTypeName,
   inspectProjectSkillInstallation,
   installProjectSkillTransaction,
+  linkTypeName,
   planProjectSkillOverwrite,
   ProjectInstallationError,
   validateProjectSkillInstallationPreview,
@@ -365,9 +366,9 @@ function describeOverwriteAction(
         ? `replace the colliding target at ${action.path}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}, and install the selected source files`
         : `replace the Claude Skill directory at ${action.path} with a ${linkName} to ${inspection.canonicalPath}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}`;
     case "replace-link":
-      return `replace the Claude ${linkName} at ${action.path} (current target: ${action.linkTarget}) with a ${linkName} to ${inspection.canonicalPath}; the old link holds no data and is not backed up`;
+      return `replace the Claude ${linkTypeName(action.linkType)} at ${action.path} (current target: ${action.linkTarget}) with a ${linkName} to ${inspection.canonicalPath}; the old link holds no data and is not backed up`;
     case "keep-link":
-      return `keep the Claude ${linkName} at ${action.path} (already points to ${inspection.canonicalPath})`;
+      return `keep the Claude ${linkTypeName(action.linkType)} at ${action.path} (already points to ${inspection.canonicalPath})`;
     case "create-link":
       return `create the Claude ${linkName} at ${action.path} -> ${inspection.canonicalPath}`;
   }

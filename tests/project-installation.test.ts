@@ -1965,5 +1965,5 @@ test("adoption reports a failing additional Claude symlink", async () => {
     confirm: true,
     fileSystem: adoptionFileSystem({ symlink: async () => { throw new Error("denied"); } }),
   });
-  assert.match(error?.message ?? "", /^Cannot create the additional Claude Skill directory (?:junction|symlink) at .*: denied\..*No existing path was changed\.$/u);
+  assert.match(error?.message ?? "", /^Cannot create the additional Claude Skill directory (?:junction|symlink) at .*: denied\..*No duplicate managed copy was created; no existing path was changed\.$/u);
 });

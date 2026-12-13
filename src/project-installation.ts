@@ -108,7 +108,7 @@ export interface ProjectSkillInstallationLocationInspection {
   readonly linkTarget?: string;
   /** True when the inspected link's own target names the canonical Skill directory without a component traversal. */
   readonly linkResolvesToCanonical?: boolean;
-  /** Link type to recreate on rollback; Windows junctions cannot store relative text. */
+  /** Recorded link type: recreates the link on rollback and names it in a preview; Windows junctions cannot store relative text. */
   readonly linkType?: "dir" | "junction";
   /** Stable identity captured for the immediate pre-mutation race check. */
   readonly identity?: string;
@@ -121,7 +121,7 @@ export type ProjectSkillOverwriteAction =
   | { readonly kind: "install"; readonly path: string }
   | { readonly kind: "replace-with-backup"; readonly path: string }
   | { readonly kind: "replace-link"; readonly path: string; readonly linkTarget: string; readonly linkType: "dir" | "junction" }
-  | { readonly kind: "keep-link"; readonly path: string; readonly linkTarget: string }
+  | { readonly kind: "keep-link"; readonly path: string; readonly linkTarget: string; readonly linkType: "dir" | "junction" }
   | { readonly kind: "create-link"; readonly path: string };
 
 /** Ordered overwrite actions derived from one inspection, shared by the preview and the transaction. */
@@ -861,7 +861,12 @@ function linkTypeFor(linkTarget: string, platform: NodeJS.Platform): "dir" | "ju
 
 /** The link type Agent Depot creates for the Claude Host location on `platform`. */
 export function claudeLinkTypeName(platform: NodeJS.Platform): "directory junction" | "directory symlink" {
-  return platform === "win32" ? "directory junction" : "directory symlink";
+  return linkTypeName(platform === "win32" ? "junction" : "dir");
+}
+
+/** The user-facing name of one directory link type. */
+export function linkTypeName(type: "dir" | "junction"): "directory junction" | "directory symlink" {
+  return type === "junction" ? "directory junction" : "directory symlink";
 }
 
 /** The one next step for a failed Claude link creation, phrased for the platform's link type. */
@@ -1182,7 +1187,7 @@ export function planProjectSkillOverwrite(
     if (claude.collision?.reason === "symbolic-link") {
       if (claude.linkTarget === undefined || claude.linkType === undefined) refuseUnsafeOverwrite(claude.path, "symbolic-link");
       actions.push(claude.linkResolvesToCanonical === true
-        ? { kind: "keep-link", path: claude.path, linkTarget: claude.linkTarget }
+        ? { kind: "keep-link", path: claude.path, linkTarget: claude.linkTarget, linkType: claude.linkType }
         : {
           kind: "replace-link",
           path: claude.path,
@@ -1807,7 +1812,7 @@ async function createAdditionalClaudeExposure(
     throw new ProjectInstallationError(
       "claude-symlink-failed",
       `Cannot create the additional Claude Skill ${claudeLinkTypeName(platform)} at ${JSON.stringify(claudePath)}: ${errorMessage(error)}. ` +
-      `Next step: ${claudeLinkFailureNextStep(platform, claudePath)}. No existing path was changed.`,
+      `Next step: ${claudeLinkFailureNextStep(platform, claudePath)}. No duplicate managed copy was created; no existing path was changed.`,
     );
   }
   await recordCreatedClaudeSymlink(claudePath, createdPaths, uncertainCreates, fileSystem);
