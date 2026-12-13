@@ -113,16 +113,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V001 F1-F2 fixed in A002; V002 spec pass, standards inconclusive only for implementer-reported historical RED/GREEN; coordinator job tier green at 6bd8eb9b6639a6f03467f3c738f4ab1712cdf3ca
 
 ## J008
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: `install --as <name>`: one owner for the install name (`alias ?? basename(path)`), installs `.agents/skills/<alias>` with the `name:` field of SKILL.md rewritten to the alias and the Claude link named after it; previewed and confirmed; refuses unsafe or non-kebab names, a name already managed, and App-owned names under either the original or the alias.
 - Depends on: J007
 - Brief: [brief-r1.md](jobs/J008/brief-r1.md) (pending until prepared)
 - Blocker: None.
-- Next step: Worker run, then review.
+- Next step: None.
 
 ### Acceptance
 - CLI install with `--as` creates the alias folder and link, rewrites only `name:`, records the alias, and the preview shows alias, folder and link; refusals tested; no second basename computation.
+
+### Evidence
+
+- V003: F2-F5 resolved, F1 resolved except the comment-only name: case, dismissed by the operator 2026-12-13 (plan Decisions); F6 not-material; coordinator job tier green at 8977443d50a1cac78bfc64f53ae88a74d92519ef
 
 ## J009
 - Status: pending
