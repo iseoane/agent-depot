@@ -353,6 +353,7 @@ export function selectionWithInstallation(
         adopted: result.adopted,
         ...(result.resolvedVersion === undefined ? {} : { resolvedVersion: result.resolvedVersion }),
         baseline: result.baseline,
+        ...(result.sourceBaseline === undefined ? {} : { sourceBaseline: result.sourceBaseline }),
       },
     }],
   }).skills[0]!;

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import path from "node:path";
 
-import { HOST_PROJECT_DIRECTORIES, type ProjectHost, type ProjectSkillSelection } from "./project-manifest.js";
+import { HOST_PROJECT_DIRECTORIES, installedContentBaseline, type ProjectHost, type ProjectSkillSelection } from "./project-manifest.js";
 import { compareSkillTrees, readExistingSkillTree } from "./skill-adoption.js";
 import type { SkillTreeComparisonReason, SkillTreeFileSystem } from "./skill-adoption.js";
 import { pathsOverlap } from "./path-safety.js";
@@ -160,6 +160,8 @@ export interface ProjectSkillInstallationResult {
   readonly adoptedPaths: readonly string[];
   /** Content baseline for detecting later local modifications. */
   readonly baseline: SkillInstallationBaseline;
+  /** Source tree digest when a write flow rewrote the installed content; absent means it equals `baseline`. */
+  readonly sourceBaseline?: SkillInstallationBaseline;
   /** Resolved Source evidence, when the caller supplied trustworthy evidence. */
   readonly resolvedVersion?: ResolvedVersionEvidence;
 }
@@ -272,8 +274,9 @@ export async function inspectProjectSkillRemoval(
     readFile: fileSystem.readFile,
   });
   const actualBaseline = skillTreeBaseline(actualTree);
-  const modified = selection.installation.baseline === undefined ||
-    actualBaseline.digest !== selection.installation.baseline.digest;
+  const installedBaseline = installedContentBaseline(selection.installation);
+  const modified = installedBaseline === undefined ||
+    actualBaseline.digest !== installedBaseline.digest;
   const paths = [targetPath];
 
   // A Claude exposure created by Agent Depot is removable only when it is the
@@ -538,11 +541,11 @@ export async function inspectProjectSkillUpdate(
     readFile: fileSystem.readFile,
   });
   const actualBaseline = skillTreeBaseline(actualTree);
+  const recordedBaseline = installedContentBaseline(selection.installation);
   return Object.freeze({
     actualBaseline,
-    ...(selection.installation.baseline === undefined ? {} : { recordedBaseline: selection.installation.baseline }),
-    requiresOverwriteConfirmation: selection.installation.baseline === undefined ||
-      actualBaseline.digest !== selection.installation.baseline.digest,
+    ...(recordedBaseline === undefined ? {} : { recordedBaseline }),
+    requiresOverwriteConfirmation: recordedBaseline === undefined || actualBaseline.digest !== recordedBaseline.digest,
     ...(nonCanonicalPath === undefined ? {} : { nonCanonicalPath }),
   });
 }
@@ -594,7 +597,7 @@ export async function updateProjectSkillTransaction(
     readdir: fileSystem.readdir,
     readFile: fileSystem.readFile,
   });
-  const recordedBaseline = request.selection.installation.baseline;
+  const recordedBaseline = installedContentBaseline(request.selection.installation);
   if (!recordedBaseline) {
     throw new ProjectInstallationError("unknown-baseline", "The tracked Skill has no content baseline; refusing to overwrite it");
   }
@@ -1146,9 +1149,14 @@ interface InstallationResultParts {
 
 /** The result fields describing the installed tree, shared by the update and overwrite results. */
 function installedTreeSummary(request: ProjectSkillInstallationRequest, files: readonly ValidatedTreeFile[]) {
+  const installedBaseline = skillTreeBaseline(files.map((file) => file.source));
+  // A write flow that rewrites content installs bytes the Source does not hold, so
+  // update detection keeps the Source digest separately from the installed one.
+  const sourceBaseline = request.previewTree === undefined ? installedBaseline : skillTreeBaseline(request.previewTree);
   return {
     files: Object.freeze(files.map((file) => file.relativePath)),
-    baseline: skillTreeBaseline(files.map((file) => file.source)),
+    baseline: installedBaseline,
+    ...(sourceBaseline.digest === installedBaseline.digest ? {} : { sourceBaseline }),
     ...(request.resolvedVersion === undefined ? {} : { resolvedVersion: request.resolvedVersion }),
   };
 }

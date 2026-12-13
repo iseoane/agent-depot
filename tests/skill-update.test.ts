@@ -125,15 +125,26 @@ test("keeps an alias record current from its Source baseline and still guards la
     })).items[0]!;
     assert.equal(item.status, "current");
 
+    const changedSource = tree("demo", "name: demo\nnew\n");
+    const updateable = (await assessUpdateBatch([aliased], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() {
+          return { files: changedSource, resolvedVersion: newVersion };
+        },
+      },
+    })).items[0]!;
+    assert.equal(updateable.status, "updateable");
+
     const options = {
       projectRoot: root,
       scope: "project" as const,
       sourceAccess: { async readSkillTree(): Promise<never> { throw new Error("must use immutable preview"); } },
     };
-    assert.equal((await previewSkillUpdate(item, options)).overwriteRequired, false);
+    assert.equal((await previewSkillUpdate(updateable, options)).overwriteRequired, false);
 
     await writeFile(path.join(root, ".agents", "skills", "demo", "SKILL.md"), "locally edited");
-    assert.equal((await previewSkillUpdate(item, options)).overwriteRequired, true);
+    assert.equal((await previewSkillUpdate(updateable, options)).overwriteRequired, true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
