@@ -1428,7 +1428,7 @@ function recordingLinkFileSystem(links: Array<{ readonly target: string; readonl
     chmod,
     symlink: async (target, candidate, type) => {
       links.push({ target, type });
-      await symlink(target, candidate, "dir");
+      await directoryLink(target, candidate);
     },
     readlink,
     rm: async (candidate) => { await rm(candidate, { recursive: true, force: true }); },
@@ -1499,12 +1499,12 @@ async function additionalExposureFailure(platform: NodeJS.Platform): Promise<str
 
 test("the win32 additional-exposure failure names the directory junction, its path and the NTFS next step", async () => {
   assert.match(await additionalExposureFailure("win32"),
-    /^Cannot create the additional Claude Skill directory junction at ".*": denied\. Next step: check that the path is on a local NTFS volume and that the canonical directory exists\. No existing path was changed\.$/u);
+    /^Cannot create the additional Claude Skill directory junction at ".*": denied\. Next step: check that the path is on a local NTFS volume and that the canonical directory exists\. No duplicate managed copy was created; no existing path was changed\.$/u);
 });
 
 test("the linux additional-exposure failure names the symlink, its path and the symlink-permission next step", async () => {
   assert.match(await additionalExposureFailure("linux"),
-    /^Cannot create the additional Claude Skill directory symlink at ".*": denied\. Next step: check that this process can create directory symlinks in .*\. No existing path was changed\.$/u);
+    /^Cannot create the additional Claude Skill directory symlink at ".*": denied\. Next step: check that this process can create directory symlinks in .*\. No duplicate managed copy was created; no existing path was changed\.$/u);
 });
 
 test("does not delete a concurrently replaced file during rollback and reports incomplete cleanup", async () => {
