@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readFile, readlink, readdir, realpath, rename, rmdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readlink, readdir, rename, rmdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import path from "node:path";
@@ -99,8 +99,10 @@ export interface ProjectSkillInstallationLocationInspection {
   readonly collision?: ProjectSkillInstallationCollision;
   /** Original text of an inspected symbolic link exactly as read, so rollback can recreate it. */
   readonly linkTarget?: string;
-  /** True when the inspected link resolves through the filesystem to the canonical Skill directory. */
+  /** True when the inspected link's own target designates the canonical Skill directory through real directory components. */
   readonly linkResolvesToCanonical?: boolean;
+  /** Link type to recreate on rollback; Windows junctions cannot store relative text. */
+  readonly linkType?: "dir" | "junction";
   /** Stable identity captured for the immediate pre-mutation race check. */
   readonly identity?: string;
   /** Content digest captured for the immediate pre-mutation race check. */
@@ -111,7 +113,7 @@ export interface ProjectSkillInstallationLocationInspection {
 export type ProjectSkillOverwriteAction =
   | { readonly kind: "install"; readonly path: string }
   | { readonly kind: "replace-with-backup"; readonly path: string }
-  | { readonly kind: "replace-link"; readonly path: string; readonly linkTarget: string }
+  | { readonly kind: "replace-link"; readonly path: string; readonly linkTarget: string; readonly linkType: "dir" | "junction" }
   | { readonly kind: "keep-link"; readonly path: string; readonly linkTarget: string }
   | { readonly kind: "create-link"; readonly path: string };
 
@@ -275,7 +277,7 @@ export async function inspectProjectSkillRemoval(
         );
       }
       const target = await fileSystem.readlink(claudePath);
-      if (path.resolve(path.dirname(claudePath), target) !== canonicalPath) {
+      if (!await linkTargetsCanonicalDirectly(claudePath, target, canonicalPath, fileSystem)) {
         throw new ProjectInstallationError(
           "unsafe-target",
           `Cannot remove the tracked Skill because its Claude directory link does not point to the canonical installation: ${claudePath}; no path was changed`,
@@ -437,7 +439,7 @@ export async function inspectProjectSkillHostAddition(
       createPaths.push(claudePath);
     } else {
       const target = existing.isSymbolicLink() ? await fileSystem.readlink(claudePath) : undefined;
-      if (target === undefined || path.resolve(path.dirname(claudePath), target) !== canonicalPath) {
+      if (target === undefined || !await linkTargetsCanonicalDirectly(claudePath, target, canonicalPath, fileSystem)) {
         throw new ProjectInstallationError(
           "target-conflict",
           `Cannot expose ${JSON.stringify(removal.skillName)} to Claude because ${JSON.stringify(claudePath)} already exists and is not the managed directory link to the installed Skill; no path was changed.`,
@@ -747,7 +749,7 @@ interface SkillLocationContext {
 function collisionLocation(
   candidate: string,
   reason: ProjectSkillInstallationCollisionReason,
-  evidence: { readonly identity?: string; readonly digest?: string; readonly linkTarget?: string; readonly linkResolvesToCanonical?: boolean } = {},
+  evidence: { readonly identity?: string; readonly digest?: string; readonly linkTarget?: string; readonly linkResolvesToCanonical?: boolean; readonly linkType?: "dir" | "junction" } = {},
 ): ProjectSkillInstallationLocationInspection {
   const collision = Object.freeze({ path: candidate, reason });
   return Object.freeze({ path: candidate, status: "collision", collision, ...evidence });
@@ -768,13 +770,19 @@ async function inspectSkillLocation(
   if (information.isSymbolicLink()) {
     const linkTarget = await readLinkText(candidate, fileSystem);
     const linkResolvesToCanonical = linkTarget !== undefined && candidate === context.claudePath &&
-      await linkResolvesTo(candidate, context.canonicalPath);
+      await linkTargetsCanonicalDirectly(candidate, linkTarget, context.canonicalPath, fileSystem);
     const exposure = linkResolvesToCanonical && context.canonicalIdentical;
     if (exposure && linkTarget !== undefined) {
-      return Object.freeze({ path: candidate, status: "identical", linkTarget, linkResolvesToCanonical: true });
+      return Object.freeze({
+        path: candidate,
+        status: "identical",
+        linkTarget,
+        linkType: linkTypeFor(linkTarget),
+        linkResolvesToCanonical: true,
+      });
     }
     return collisionLocation(candidate, "symbolic-link", {
-      ...(linkTarget === undefined ? {} : { linkTarget }),
+      ...(linkTarget === undefined ? {} : { linkTarget, linkType: linkTypeFor(linkTarget) }),
       ...(linkResolvesToCanonical ? { linkResolvesToCanonical } : {}),
     });
   }
@@ -807,13 +815,56 @@ async function readLinkText(candidate: string, fileSystem: ProjectInstallationFi
   }
 }
 
-/** Whether the inspected link resolves through the filesystem to the canonical Skill directory. */
-async function linkResolvesTo(candidate: string, canonicalPath: string): Promise<boolean> {
-  try {
-    return await realpath(candidate) === await realpath(canonicalPath);
-  } catch {
-    return false;
+/**
+ * The one managed-link rule shared by inspection, preview, execution, adoption
+ * and Host lifecycle checks: the stored target must name the canonical Skill
+ * directory through real directory components. `..` is applied lexically, so a
+ * traversal through a symlinked alias is rejected even when it happens to
+ * resolve to the canonical directory at inspection time. The final leaf may be
+ * absent because this transaction installs it; an absent intermediate
+ * component, like a link inside the target, is rejected.
+ */
+async function linkTargetsCanonicalDirectly(
+  linkPath: string,
+  linkTarget: string,
+  canonicalPath: string,
+  fileSystem: ProjectInstallationFileSystem,
+): Promise<boolean> {
+  if (path.resolve(path.dirname(linkPath), linkTarget) !== canonicalPath) return false;
+  const absolute = path.isAbsolute(linkTarget);
+  const root = path.parse(linkTarget).root;
+  let current = absolute ? root : path.dirname(linkPath);
+  const segments = (absolute ? linkTarget.slice(root.length) : linkTarget)
+    .split(process.platform === "win32" ? /[\\/]/u : "/")
+    .filter((segment) => segment !== "" && segment !== ".");
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!;
+    if (segment === "..") {
+      current = path.dirname(current);
+      continue;
+    }
+    const next = path.join(current, segment);
+    let information: Stats;
+    try {
+      information = await fileSystem.lstat(next);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      return index === segments.length - 1 && next === canonicalPath;
+    }
+    if (information.isSymbolicLink() || !information.isDirectory()) return false;
+    current = next;
   }
+  return current === canonicalPath;
+}
+
+/**
+ * Link type to recreate on rollback. Only Windows distinguishes junctions, and
+ * portable Node APIs do not expose the reparse tag: a junction always stores an
+ * absolute target, while a relative target can only come from a directory
+ * symlink.
+ */
+function linkTypeFor(linkTarget: string): "dir" | "junction" {
+  return process.platform === "win32" && path.isAbsolute(linkTarget) ? "junction" : "dir";
 }
 
 /** Validates the immutable preview tree and its requested Host compatibility without writing. */
@@ -1125,7 +1176,12 @@ export function planProjectSkillOverwrite(
       if (claude.linkTarget === undefined) refuseUnsafeOverwrite(claude.path, "symbolic-link");
       actions.push(claude.linkResolvesToCanonical === true
         ? { kind: "keep-link", path: claude.path, linkTarget: claude.linkTarget }
-        : { kind: "replace-link", path: claude.path, linkTarget: claude.linkTarget });
+        : {
+          kind: "replace-link",
+          path: claude.path,
+          linkTarget: claude.linkTarget,
+          linkType: claude.linkType ?? linkTypeFor(claude.linkTarget),
+        });
     } else {
       assertReplaceableDirectory(claude);
       actions.push({ kind: "replace-with-backup", path: claude.path });
@@ -1171,6 +1227,7 @@ async function assertOverwriteInspectionUnchanged(
       location.collision?.reason === expectedLocation.collision?.reason &&
       location.linkTarget === expectedLocation.linkTarget &&
       location.linkResolvesToCanonical === expectedLocation.linkResolvesToCanonical &&
+      location.linkType === expectedLocation.linkType &&
       location.identity === expectedLocation.identity &&
       location.digest === expectedLocation.digest;
   });
@@ -1297,11 +1354,12 @@ interface MovedDirectoryUndo {
   replacementCreated: boolean;
 }
 
-/** A Claude directory link unlinked for a replanned managed link; rollback recreates its original text. */
+/** A Claude directory link unlinked for a replanned managed link; rollback recreates its original text and type. */
 interface RemovedLinkUndo {
   readonly kind: "removed-link";
   readonly targetPath: string;
   readonly linkTarget: string;
+  readonly linkType: "dir" | "junction";
 }
 
 type OverwriteUndo =
@@ -1362,7 +1420,7 @@ async function restoreOverwrite(
       if (errors.length === 0) {
         await collectError(errors, async () => {
           await assertMissing(entry.targetPath, fileSystem, entry.targetPath);
-          await recreateClaudeDirectoryLink(fileSystem, entry.targetPath, entry.linkTarget);
+          await recreateClaudeDirectoryLink(fileSystem, entry.targetPath, entry.linkTarget, entry.linkType);
           // The restored user link now owns the path, so the failed managed
           // create is no longer an uncertain ownership case.
           progress.uncertainCreates.delete(entry.targetPath);
@@ -1493,7 +1551,12 @@ async function executeOverwriteAction(action: ProjectSkillOverwriteAction, conte
   if (action.kind === "replace-link") {
     await assertInspectedOverwriteLink(action.path, action.linkTarget, fileSystem);
     await unlinkManagedSymlink(action.path, fileSystem);
-    progress.undo.push({ kind: "removed-link", targetPath: action.path, linkTarget: action.linkTarget });
+    progress.undo.push({
+      kind: "removed-link",
+      targetPath: action.path,
+      linkTarget: action.linkTarget,
+      linkType: action.linkType,
+    });
     await createManagedClaudeLink(canonicalPath, action.path, context);
     return;
   }
@@ -1694,16 +1757,18 @@ async function createClaudeDirectoryLink(
     fileSystem,
     claudePath,
     windows ? path.resolve(canonicalPath) : path.relative(path.dirname(claudePath), canonicalPath),
+    windows ? "junction" : "dir",
   );
 }
 
-/** Creates a directory link from its exact target text, preserving a user's link on rollback. */
+/** Creates a directory link from its exact target text and recorded link type. */
 async function recreateClaudeDirectoryLink(
   fileSystem: ProjectInstallationFileSystem,
   claudePath: string,
   linkText: string,
+  linkType: "dir" | "junction",
 ): Promise<void> {
-  await fileSystem.symlink(linkText, claudePath, process.platform === "win32" ? "junction" : "dir");
+  await fileSystem.symlink(linkText, claudePath, linkType);
 }
 
 async function createAdditionalClaudeExposure(
@@ -1826,8 +1891,7 @@ async function assertClaudeSymlinkTargetsCanonical(
       `Cannot inspect the Claude Skill symlink at ${JSON.stringify(claudePath)}: ${errorMessage(error)}. No path was changed.`,
     );
   }
-  const resolvedTarget = path.resolve(path.dirname(claudePath), target);
-  if (resolvedTarget !== canonicalPath || !existingPaths.includes(canonicalPath)) {
+  if (!await linkTargetsCanonicalDirectly(claudePath, target, canonicalPath, fileSystem) || !existingPaths.includes(canonicalPath)) {
     throw new ProjectInstallationError(
       "unsafe-target",
       `Cannot adopt the Claude Skill symlink at ${JSON.stringify(claudePath)} because it does not point to the existing canonical Skill; no path was changed.`,

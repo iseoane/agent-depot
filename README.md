@@ -430,7 +430,7 @@ Skill; no other Host path is searched.
 | Skill already recorded as managed | Change it with `update apply`, not a repeat install. |
 | Untracked real directory with different content | Refused by default. Replacement needs both `--overwrite` and `--yes`. |
 | Real directories at both inspected locations | Refused by default. With `--overwrite --yes`, the selected tree is installed at the canonical location (or kept when it already matches), the Claude directory becomes the managed directory link, and each replaced directory keeps its own backup. |
-| Claude directory link | Refused by default. With `--overwrite --yes`, a link that already points to the canonical location is kept; any other link is replaced without a backup, and the preview names its old target. |
+| Claude directory link | Refused by default. With `--overwrite --yes`, a link whose own target names the canonical location through real directory components is kept; any other link is replaced without a backup, and the preview names its old target. |
 | Symbolic link at the canonical location, a path that is not a directory, special file or unsafe tree | Refused (fails closed). The preview states the refusal and its reason, so it never announces a replacement that does not happen. |
 
 A race between preview and mutation also fails closed.

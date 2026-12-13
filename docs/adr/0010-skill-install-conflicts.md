@@ -30,7 +30,7 @@ Two Skill trees are identical when they have the exact same set of relative file
 | Skill already recorded as managed | Change it with `update apply`, not a repeat install. |
 | Real untracked directory with different content | Refused by default. `--overwrite --yes` replaces it and keeps the original directory as a `.agent-depot-backup-*` beside the installation. A directory that exists only at the Claude location receives no selected tree: it is replaced by the managed directory link to the canonical location and keeps its own backup beside it. |
 | Real directories at both inspected locations, with any content | Refused by default. `--overwrite --yes` installs the selected tree at the canonical location, replaces the Claude directory with the managed directory link, and keeps one backup beside each replaced directory. |
-| Claude directory link | Refused by default. `--overwrite --yes` keeps it when it already points to the canonical location and replaces it with the managed directory link otherwise; a replaced link moves no data, so it retains no backup and the preview names its old target. |
+| Claude directory link | Refused by default. `--overwrite --yes` keeps it when its own target names the canonical location through real directory components and replaces it with the managed directory link otherwise; a replaced link moves no data, so it retains no backup and the preview names its old target. |
 | Symbolic link at the canonical location, a path that is not a directory, special file or unsafe tree | Refused (fails closed). |
 
 The preview and the transaction use the same ordered plan. The preview lists every path it will change with its action and backup, and it states the refusal and its reason for a plan that execution refuses, so it never announces a replacement that does not happen. The plan is authoritative for collision disposition, subject to the separate ownership and managed-overlap guards: `--overwrite` accepts exactly the paths the transaction would change and refuses the rest.
@@ -42,7 +42,7 @@ Detection stays limited to the two locations above. Empty directories remain unc
 ## Consequences
 
 - A conflict never changes a path without `--yes`, and every overwrite retains each replaced real directory as a backup that Agent Depot does not delete automatically.
-- Every overwrite is one ordered plan executed with the existing backup, race-recheck and rollback primitives: a failure after the first replacement restores every path that already changed.
+- Every overwrite is one ordered plan executed with the existing backup, race-recheck and rollback primitives: a failure after the first replacement restores every path that already changed, including a replaced Claude link with its original type and stored text.
 - `install --manifest` still rejects an overwrite and the TUI still fails on a collision; that parity is scoped to I0041/J006 and I0041/J007.
 - Two trees that differ only by mode bits or empty directories count as identical and are adopted, not reported as a conflict.
 - A crash after the original was moved can leave the retained backup with no guaranteed replacement; the README describes the manual recovery.
