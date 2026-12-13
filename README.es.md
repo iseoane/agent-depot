@@ -455,7 +455,7 @@ Host.
 | Skill ya registrado como gestionado | Cámbialo con `update apply`, no con una reinstalación. |
 | Directorio real sin seguimiento con contenido distinto | Se rechaza por defecto. El reemplazo requiere `--overwrite` y `--yes`. |
 | Directorios reales en ambas ubicaciones inspeccionadas | Se rechaza por defecto. Con `--overwrite --yes`, el árbol seleccionado se instala en la ubicación canónica (o se conserva cuando ya coincide), el directorio de Claude pasa a ser el enlace de directorio gestionado y cada directorio reemplazado conserva su propia copia de seguridad. |
-| Enlace de directorio de Claude | Se rechaza por defecto. Con `--overwrite --yes`, un enlace cuyo propio destino nombra la ubicación canónica mediante componentes de directorio reales se conserva; cualquier otro enlace se reemplaza sin copia de seguridad y la previsualización nombra su destino anterior. |
+| Enlace de directorio de Claude | Se rechaza por defecto. Con `--overwrite --yes`, un enlace cuyo propio destino llega a la ubicación canónica sin atravesar un componente se conserva; cualquier otro enlace, incluido uno que atraviese un directorio, se reemplaza sin copia de seguridad y la previsualización nombra su destino anterior. |
 | Enlace simbólico en la ubicación canónica, una ruta que no es un directorio, archivo especial o árbol inseguro | Se rechaza (falla en cerrado). La previsualización indica el rechazo y su motivo, así que nunca anuncia un reemplazo que no ocurre. |
 
 Una carrera entre la previsualización y la mutación también falla en cerrado.

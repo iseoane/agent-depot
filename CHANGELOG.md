@@ -9,13 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Overwrite rollback recreates a replaced Claude directory link with its original type and stored text, so a relative directory symlink stays a relative symlink instead of being resolved against the process's working directory.
+- Overwrite rollback recreates a replaced Claude directory link from its stored text and recorded type: relative Windows directory symlinks are restored as symlinks with that text, and absolute targets are restored as junctions.
 - Package update checks fall back to the manifest versions when the installed commit is no longer in the Source (rewritten history), instead of reporting "unknown".
 - Install errors for an existing Skill no longer claim that the safe install flow has no overwrite operation; they name the single-install `--overwrite --yes` route, which replaces the conflicting Skill locations and keeps each replaced directory as a backup.
 
 ### Changed
 
-- `install --overwrite --yes` now overwrites ambiguous Host locations: it installs the selected tree at `.agents/skills/<name>`, replaces the Claude directory or link with the managed directory link, and keeps one `.agent-depot-backup-*` beside each replaced directory. A Claude link whose own target names the canonical location through real directory components is kept, and a replaced link gets no backup. The preview lists every path with its action and backup, and states the refusal and its reason for an unsafe target instead of announcing a replacement that execution rejects.
+- `install --overwrite --yes` now overwrites ambiguous Host locations: it installs the selected tree at `.agents/skills/<name>`, replaces the Claude directory or link with the managed directory link, and keeps one `.agent-depot-backup-*` beside each replaced directory. A Claude link whose own target reaches the canonical location without a component traversal is kept, and a replaced link gets no backup. The preview lists every path with its action and backup, and states the refusal and its reason for an unsafe target instead of announcing a replacement that execution rejects.
 - A Skill file can now be up to 16 MiB (was 2 MiB), so Skills that vendor large bundles, such as archify, can be checked and updated. The 32 MiB Skill tree limit is unchanged, and a file above the limit, or a tree above the total, is refused before any content is read, naming the file (or the tree total), its size and the limit. The limits are documented under Limitations.
 - `agent-depot self update` warns mise users that mise's `minimum_release_age` can keep an older version and shows how to skip it for Agent Depot.
 
