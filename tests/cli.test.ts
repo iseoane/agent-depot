@@ -1401,7 +1401,7 @@ test("refuses an alias install whose SKILL.md name is not a single-line value", 
         "--as", "demo-copy", "--host", "pi", "--version", "latest", "--portable-v1", "--yes",
       ];
       assert.equal(await runCli(args, dependencies), 1, header);
-      assert.match(errors[0] ?? "", /no single-line SKILL\.md frontmatter name value to rewrite as alias "demo-copy"/u);
+      assert.match(errors[0] ?? "", /cannot be installed under alias "demo-copy": SKILL\.md must be UTF-8 with a single-line frontmatter name value that reads back as the alias/u);
       await assert.rejects(readFile(path.join(projectRoot, ".agents", "skills", "demo-copy", "SKILL.md")), { code: "ENOENT" });
     } finally {
       await rm(projectRoot, { recursive: true, force: true });

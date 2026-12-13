@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { assertNoSymlinkPath } from "./path-safety.js";
 import { fileURLToPath } from "node:url";
+import { TextDecoder } from "node:util";
 import path from "node:path";
 
 import {
@@ -413,64 +414,86 @@ export function parseSkillFrontmatter(content: string): { name: string; descript
 }
 
 /**
- * Rewrites only the top-level `name:` frontmatter value as a string scalar,
- * preserving every other byte and the document's line endings. Returns
- * undefined when the document has no single-line `name:` value to rewrite.
+ * Rewrites only the top-level `name:` frontmatter value as a string scalar and
+ * leaves every byte outside that value untouched. Returns undefined when the
+ * document is not UTF-8 or has no single-line `name:` value to rewrite.
  */
 export function rewriteSkillFrontmatterName(content: Uint8Array, name: string): Uint8Array | undefined {
-  const text = Buffer.from(content).toString("utf8");
+  const text = decodeUtf8(content);
+  if (text === undefined) {
+    return undefined;
+  }
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
-  // Even indexes are lines, odd indexes are their separators, so joining them
-  // restores the original bytes outside the rewritten value.
+  // Even indexes are lines, odd indexes are their separators, so byte offsets
+  // accumulate over both and the original bytes outside the value survive.
   const parts = text.slice(bom.length).split(/(\r\n|\r|\n)/u);
   if (!/^---\s*$/u.test(parts[0] ?? "")) {
     return undefined;
   }
-  let found = false;
+  let lineStart = Buffer.byteLength(`${bom}${parts[0] ?? ""}${parts[1] ?? ""}`, "utf8");
+  let valueStart: number | undefined;
+  let valueEnd = 0;
   for (let index = 2; index < parts.length; index += 2) {
     const line = parts[index] ?? "";
     if (FRONTMATTER_DELIMITER.test(line)) {
       break;
     }
     const prefix = FRONTMATTER_ENTRY_PREFIX.exec(line);
-    if (prefix?.groups?.key !== "name") {
-      continue;
+    if (prefix?.groups?.key === "name") {
+      if (valueStart !== undefined) {
+        // A second top-level name entry makes the value ambiguous; refuse rather than guess.
+        return undefined;
+      }
+      const rest = line.slice(prefix[0].length);
+      const end = singleLineScalarEnd(rest);
+      if (end === undefined) {
+        return undefined;
+      }
+      valueStart = lineStart + Buffer.byteLength(prefix[0], "utf8");
+      valueEnd = valueStart + Buffer.byteLength(rest.slice(0, end), "utf8");
     }
-    if (found) {
-      // A second top-level name entry makes the value ambiguous; refuse rather than guess.
-      return undefined;
-    }
-    const rest = line.slice(prefix[0].length);
-    const end = singleLineScalarEnd(rest);
-    if (end === undefined) {
-      return undefined;
-    }
-    parts[index] = `${prefix[0]}${serializeSkillName(name)}${rest.slice(end)}`;
-    found = true;
+    lineStart += Buffer.byteLength(`${line}${parts[index + 1] ?? ""}`, "utf8");
   }
-  return found ? Buffer.from(`${bom}${parts.join("")}`, "utf8") : undefined;
+  if (valueStart === undefined) {
+    return undefined;
+  }
+  const bytes = Buffer.from(content.buffer, content.byteOffset, content.byteLength);
+  const rewritten = Buffer.concat([
+    bytes.subarray(0, valueStart),
+    Buffer.from(serializeSkillName(name), "utf8"),
+    bytes.subarray(valueEnd),
+  ]);
+  // The frontmatter reader this output feeds must read back the alias, or the result is refused.
+  return parseSkillFrontmatter(rewritten.toString("utf8"))?.name === name ? new Uint8Array(rewritten) : undefined;
+}
+
+/** Decodes strict UTF-8, or returns undefined so a non-UTF-8 document is refused rather than re-encoded. */
+function decodeUtf8(content: Uint8Array): string | undefined {
+  try {
+    // ignoreBOM keeps a leading byte-order mark in the text so the offsets match the input.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The end of the scalar in `rest`, excluding trailing spaces and a comment; undefined for a block or missing value. */
 function singleLineScalarEnd(rest: string): number | undefined {
-  const trimmed = rest.trim();
-  if (trimmed === "" || trimmed.startsWith("#") || FRONTMATTER_BLOCK_SCALAR.test(trimmed)) {
-    return undefined;
-  }
-  if (rest.startsWith("\"") || rest.startsWith("'")) {
-    const end = quotedScalarEnd(rest);
+  const start = rest.length - rest.trimStart().length;
+  const value = rest.slice(start);
+  if (value.startsWith("\"") || value.startsWith("'")) {
+    const end = quotedScalarEnd(value);
     if (end === undefined) {
       return undefined;
     }
-    const suffix = rest.slice(end);
-    return suffix.trim() === "" || /^[ \t]+#/u.test(suffix) ? end : undefined;
+    const suffix = value.slice(end);
+    return suffix.trim() === "" || /^[ \t]+#/u.test(suffix) ? start + end : undefined;
   }
-  const comment = /[ \t]+#/u.exec(rest);
-  let end = comment?.index ?? rest.length;
-  while (end > 0 && (rest[end - 1] === " " || rest[end - 1] === "\t")) {
-    end -= 1;
+  const bare = value.replace(/[ \t]+#.*$/u, "").replace(/[ \t]+$/u, "");
+  if (bare === "" || FRONTMATTER_BLOCK_SCALAR.test(bare)) {
+    return undefined;
   }
-  return end;
+  return start + bare.length;
 }
 
 /** Returns the index just after a closed quoted scalar, or undefined when the quote is unclosed. */
@@ -771,22 +794,25 @@ function consumeNestedBlockScalar(lines: readonly string[], start: number, inden
 
 function parseScalar(rawValue: string): string | boolean | undefined {
   const value = rawValue.trim();
-  if (value.startsWith("\"")) {
-    if (!value.endsWith("\"") || value.length < 2) {
+  if (value.startsWith("\"") || value.startsWith("'")) {
+    const end = quotedScalarEnd(value);
+    if (end === undefined) {
       return undefined;
     }
-    try {
-      const parsed: unknown = JSON.parse(value);
-      return typeof parsed === "string" ? parsed : undefined;
-    } catch {
+    const suffix = value.slice(end);
+    if (suffix !== "" && !/^[ \t]+#/u.test(suffix)) {
       return undefined;
     }
-  }
-  if (value.startsWith("'")) {
-    if (!value.endsWith("'") || value.length < 2) {
-      return undefined;
+    const literal = value.slice(0, end);
+    if (value.startsWith("\"")) {
+      try {
+        const parsed: unknown = JSON.parse(literal);
+        return typeof parsed === "string" ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
     }
-    return value.slice(1, -1).replace(/''/gu, "'");
+    return literal.slice(1, -1).replace(/''/gu, "'");
   }
   const plain = value.replace(/\s+#.*$/u, "").trim();
   if (!plain || /^(?:null|~|\[|\{|\]|\})$/iu.test(plain)) {
