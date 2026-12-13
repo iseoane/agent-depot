@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import type { ProjectInstallationFileSystem } from "../src/project-installation.js";
 import type { ProjectHost, ProjectSkillSelection } from "../src/project-manifest.js";
+import { skillTreeBaseline } from "../src/skill-discovery.js";
 import { executeHostAddition, executeHostRemoval, planHostAddition, planHostRemoval } from "../src/skill-hosts.js";
 import { userGlobalRemovalOptions } from "../src/skill-removal.js";
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceOperations } from "../src/sources.js";
@@ -155,6 +156,67 @@ test("removing every recorded host is a full removal", async () => {
     assert.equal(await exists(canonical(home)), false);
     assert.deepEqual(await operations.listUserGlobalInstallations!(), []);
   });
+});
+
+test("host changes and removal follow an alias and leave an original-named Skill byte-identical", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "agent-depot-hosts-alias-home-"));
+  const state = await mkdtemp(path.join(tmpdir(), "agent-depot-hosts-alias-state-"));
+  try {
+    const operations = createSourceOperations({ statePath: path.join(state, "sources.json") });
+    const aliasCanonical = path.join(home, ".agents", "skills", "demo-copy");
+    const aliasClaude = path.join(home, ".claude", "skills", "demo-copy");
+    const original = path.join(home, ".agents", "skills", "demo");
+    await mkdir(aliasCanonical, { recursive: true });
+    await writeFile(path.join(aliasCanonical, "SKILL.md"), "---\nname: demo-copy\n---\n", "utf8");
+    await mkdir(original, { recursive: true });
+    await writeFile(path.join(original, "SKILL.md"), "original bytes", "utf8");
+    const record: ProjectSkillSelection = {
+      source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+      path: "portable/demo",
+      alias: "demo-copy",
+      version: { policy: "latest" },
+      hosts: ["pi"],
+      installation: {
+        path: ".agents/skills/demo-copy",
+        adopted: false,
+        baseline: skillTreeBaseline([
+          { path: "portable/demo/SKILL.md", content: Buffer.from("---\nname: demo-copy\n---\n"), executable: false },
+        ]),
+      },
+    };
+    await operations.addUserGlobalInstallation!(record);
+    const options = userGlobalRemovalOptions(home);
+    const managed = async () => (await operations.listUserGlobalInstallations!())[0]!;
+
+    const addition = await planHostAddition(await managed(), ["claude"], options);
+    assert.match(addition.preview.join("\n"), /demo-copy/u);
+    assert.doesNotMatch(addition.preview.join("\n"), /skills[/\\]demo(?![-a-z0-9])/u);
+    await executeHostAddition(addition, operations, options, await operations.listUserGlobalInstallations!(), true);
+    assert.equal(path.resolve(path.dirname(aliasClaude), await readlink(aliasClaude)), aliasCanonical);
+    assert.equal(await exists(path.join(home, ".claude", "skills", "demo")), false);
+
+    const removal = await planHostRemoval(await managed(), ["claude"], options);
+    assert.equal(removal.kind, "hosts");
+    await executeHostRemoval(removal, operations, options, await operations.listUserGlobalInstallations!());
+    assert.equal(await exists(aliasClaude), false);
+    assert.equal(await readFile(path.join(aliasCanonical, "SKILL.md"), "utf8"), "---\nname: demo-copy\n---\n");
+    assert.equal(await readFile(path.join(original, "SKILL.md"), "utf8"), "original bytes");
+
+    const restored = await planHostAddition(await managed(), ["claude"], options);
+    await executeHostAddition(restored, operations, options, await operations.listUserGlobalInstallations!(), true);
+    assert.equal(path.resolve(path.dirname(aliasClaude), await readlink(aliasClaude)), aliasCanonical);
+
+    const full = await planHostRemoval(await managed(), ["claude", "pi"], options);
+    assert.equal(full.kind, "full");
+    await executeHostRemoval(full, operations, options, await operations.listUserGlobalInstallations!());
+    assert.equal(await exists(aliasCanonical), false);
+    assert.equal(await exists(aliasClaude), false);
+    assert.equal(await readFile(path.join(original, "SKILL.md"), "utf8"), "original bytes");
+    assert.deepEqual(await operations.listUserGlobalInstallations!(), []);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  }
 });
 
 test("removing an unrecorded host fails before anything changes", async () => {
