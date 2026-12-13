@@ -86,13 +86,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V001-V004 findings fixed in A002-A005; V005 F17 resolved wrong (rule wording, plan Decisions); job tier and CI (check, windows) green at b3830b475b0c4906c51e6f988c55e9f34ea44379
 
 ## J006
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: `install --manifest` acepta `--overwrite` con el mismo preview y backups (research G2); el mensaje de rechazo (src/cli.ts:1551) nombra la ruta real.
 - Depends on: J005
 - Brief: [brief-r1.md](jobs/J006/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J005.
+- Next step: Pi worker implements brief-r1 in worktree i0041-j006.
 
 ### Acceptance
 - Test: manifiesto con colisión rechaza sin `--overwrite --yes` (exit 1, nada cambia) y reemplaza con backup con ambos; pnpm typecheck, lint, test pasan.
