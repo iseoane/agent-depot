@@ -114,10 +114,14 @@ export function installPreview(items: readonly BatchItem[]): { readonly lines: r
   // The footer names the folder the confirmation creates, which is the alias for an alias install.
   const only = ready.length === 1 ? ready[0]!.prepared : undefined;
   const name = only === undefined ? describeSkills(ready.map((item) => item.skill)) : installName(only.plan.selection);
+  // The Catalog's collision step offers these keys; only this preview advertises them.
+  const choices = [...new Set(collidingItems(items).flatMap((item) => collisionNotice(item)?.keys ?? []))]
+    .map((keys) => `  CHOICE: y then asks for each colliding Skill: ${keys}`);
   const lines = [
     ...(ready[0]?.prepared?.projectTarget ?? []),
     ...items.flatMap(({ skill, prepared, error }) =>
       prepared === undefined ? [`Cannot install ${skill.name}: ${error}`] : [...(single ? [] : [skill.name]), ...prepared.preview]),
+    ...choices,
     ...(ready.some((item) => item.prepared?.runsExternalCommand) ? ["This install runs an external command (see above)."] : []),
   ];
   return { lines, chrome: { title: `Skill install preview · ${ready.length} ready`, action: `Install ${name}`, consequence: `Install ${name}? y/n` } };

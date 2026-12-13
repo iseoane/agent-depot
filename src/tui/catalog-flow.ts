@@ -1,7 +1,7 @@
 import type { Key } from "ink";
 
 import { formatProgressLabel } from "../flow-progress.js";
-import { isValidSkillAliasName } from "../project-installation.js";
+import { installName, isValidSkillAliasName } from "../project-installation.js";
 import type { SkillCandidate } from "../skill-discovery.js";
 import type { SourceOperations } from "../sources.js";
 import { BROWSE, describeSkills, installPreview, collidingItems, nextCollision, HOST_CHOICES, SCOPE_CHOICES, type ActionMode, type BatchItem, type CollisionChoice } from "./catalog-actions.js";
@@ -150,11 +150,34 @@ function handleAliasNameKey(context: CatalogFlowContext, mode: ModeOf<"alias-nam
   }
 }
 
+/**
+ * The destination folder another plan of the batch installs into, compared case-folded as the
+ * core compares a folder name. A Skill already decided to be skipped installs nothing.
+ */
+function batchClaimedDestination(
+  items: readonly BatchItem[],
+  decisions: readonly CollisionChoice[],
+  skill: SkillCandidate,
+  alias: string,
+): string | undefined {
+  const skipped = new Set(decisions.filter((decision) => !decision.overwrite).map((decision) => decision.key));
+  const wanted = alias.toLowerCase();
+  return items
+    .filter((item) => skillKey(item.skill) !== skillKey(skill) && !skipped.has(skillKey(item.skill)))
+    .flatMap((item) => item.prepared === undefined ? [] : [installName(item.prepared.plan.selection)])
+    .find((destination) => destination.toLowerCase() === wanted);
+}
+
 /** Plans that Skill as an alias install; the core owns the name rule, the preview and every refusal. */
 async function prepareAlias(context: CatalogFlowContext, mode: ModeOf<"alias-name">): Promise<void> {
   const alias = mode.value;
   if (!isValidSkillAliasName(alias)) {
     context.setAction({ ...mode, error: "Alias must be a lowercase kebab-case name of 1 to 64 characters" });
+    return;
+  }
+  const claimed = batchClaimedDestination(mode.items, mode.decisions, mode.skill, alias);
+  if (claimed !== undefined) {
+    context.setAction({ ...mode, error: `Cannot install ${mode.skill.name} as ${alias}: another Skill of this install already installs to ${claimed}; choose another name` });
     return;
   }
   context.setAction(busy(`Preparing install of ${mode.skill.name} as ${alias}…`));

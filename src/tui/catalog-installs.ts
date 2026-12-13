@@ -205,11 +205,6 @@ export async function prepareInstall(
   const collision: InstallCollision | undefined = overwrite === undefined
     ? undefined
     : { overwriteAllowed: "plan" in overwrite, ...("refusal" in overwrite ? { refusal: overwrite.refusal } : {}) };
-  if (collision !== undefined) {
-    preview.push(collision.overwriteAllowed
-      ? "  CHOICE: y asks you to skip (no change) or overwrite as previewed"
-      : "  CHOICE: y asks you to skip (no change); the overwrite is refused for this target");
-  }
   return {
     plan,
     manifestStore,
