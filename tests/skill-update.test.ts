@@ -64,6 +64,179 @@ async function setupSkill(
   };
 }
 
+async function setupAliasSkill(
+  root: string,
+  name: string,
+  alias: string,
+  content: string,
+): Promise<ProjectSkillSelection> {
+  const selection: ProjectSkillSelection = { ...baseSelection(name), alias };
+  const sourceFiles = tree(name, content);
+  const result = await installProjectSkill({
+    selection,
+    source: BUILT_IN_SOURCE,
+    previewTree: sourceFiles,
+    portableV1: true,
+    resolvedVersion: oldVersion,
+  }, {
+    projectRoot: root,
+    sourceAccess: { async readSkillTree() { return sourceFiles; } },
+  });
+  return {
+    ...selection,
+    installation: {
+      path: path.relative(root, result.canonicalPath).split(path.sep).join("/"),
+      adopted: result.adopted,
+      resolvedVersion: oldVersion,
+      baseline: result.baseline,
+      ...(result.sourceBaseline === undefined ? {} : { sourceBaseline: result.sourceBaseline }),
+    },
+  };
+}
+
+test("reapplies the alias on update, keeps update check current, and still guards later edits", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-update-alias-"));
+  try {
+    const selection = await setupAliasSkill(
+      root,
+      "demo",
+      "demo-copy",
+      "---\nname: demo\ndescription: Demo\n---\nold body\n",
+    );
+    const store = new ProjectManifestStore(path.join(root, "agent-depot.json"));
+    await store.save({ version: 1, skills: [selection] });
+    const updatedSource = tree("demo", "---\nname: demo\ndescription: Demo\n---\nnew body\n");
+    const item = (await assessUpdateBatch([selection], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() { return { files: updatedSource, resolvedVersion: newVersion }; },
+      },
+    })).items[0]!;
+    assert.equal(item.status, "updateable");
+
+    const result = await applySkillUpdate(item, {
+      projectRoot: root,
+      scope: "project",
+      sourceAccess: { async readSkillTree() { throw new Error("must use immutable preview"); } },
+      projectManifestStore: store,
+    });
+
+    assert.equal(
+      await readFile(path.join(root, ".agents", "skills", "demo-copy", "SKILL.md"), "utf8"),
+      "---\nname: demo-copy\ndescription: Demo\n---\nnew body\n",
+    );
+    await assert.rejects(lstat(path.join(root, ".agents", "skills", "demo")), { code: "ENOENT" });
+    const persisted = (await store.load()).skills[0]!;
+    assert.equal(persisted.alias, "demo-copy");
+    assert.deepEqual(persisted.installation?.baseline, result.installation.baseline);
+    assert.deepEqual(persisted.installation?.sourceBaseline, skillTreeBaseline(updatedSource));
+
+    const current = (await assessUpdateBatch([persisted], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() { return { files: updatedSource, resolvedVersion: newVersion }; },
+      },
+    })).items[0]!;
+    assert.equal(current.status, "current");
+
+    await writeFile(path.join(root, ".agents", "skills", "demo-copy", "SKILL.md"), "locally edited");
+    const nextSource = tree("demo", "---\nname: demo\ndescription: Demo\n---\nnext body\n");
+    const nextItem = (await assessUpdateBatch([persisted], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: { async readSkillTreeSnapshot() { return { files: nextSource, resolvedVersion: newVersion }; } },
+    })).items[0]!;
+    assert.equal(
+      (await previewSkillUpdate(nextItem, {
+        projectRoot: root,
+        scope: "project",
+        sourceAccess: { async readSkillTree() { throw new Error("must use immutable preview"); } },
+      })).overwriteRequired,
+      true,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses an update whose alias rewrite fails and leaves the installed Skill untouched", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-update-alias-refused-"));
+  try {
+    const selection = await setupAliasSkill(
+      root,
+      "demo",
+      "demo-copy",
+      "---\nname: demo\ndescription: Demo\n---\nold body\n",
+    );
+    const store = new ProjectManifestStore(path.join(root, "agent-depot.json"));
+    await store.save({ version: 1, skills: [selection] });
+    const installedSkill = path.join(root, ".agents", "skills", "demo-copy", "SKILL.md");
+    const before = await readFile(installedSkill, "utf8");
+    const malformedSource = tree("demo", "---\nname: |\ndescription: Demo\n---\nnew body\n");
+    const item = (await assessUpdateBatch([selection], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() { return { files: malformedSource, resolvedVersion: newVersion }; },
+      },
+    })).items[0]!;
+
+    await assert.rejects(applySkillUpdate(item, {
+      projectRoot: root,
+      scope: "project",
+      sourceAccess: { async readSkillTree() { throw new Error("must use immutable preview"); } },
+      projectManifestStore: store,
+    }), /cannot be installed under alias "demo-copy": SKILL\.md must be UTF-8 with a single-line frontmatter name value that reads back as the alias/u);
+    assert.equal(await readFile(installedSkill, "utf8"), before);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reapplies the alias on a user-global update and persists both digests", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-update-alias-global-"));
+  try {
+    const selection = await setupAliasSkill(
+      root,
+      "demo",
+      "demo-copy",
+      "---\nname: demo\ndescription: Demo\n---\nold body\n",
+    );
+    const operations = createSourceOperations({ statePath: path.join(root, "state", "sources.json") });
+    await operations.addUserGlobalInstallation!(selection);
+    const updatedSource = tree("demo", "---\nname: demo\ndescription: Demo\n---\nnew body\n");
+    const item = (await assessUpdateBatch([selection], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() { return { files: updatedSource, resolvedVersion: newVersion }; },
+      },
+    })).items[0]!;
+
+    const result = await applySkillUpdate(item, {
+      projectRoot: root,
+      scope: "user-global",
+      sourceAccess: { async readSkillTree() { throw new Error("must use immutable preview"); } },
+      sourceOperations: operations,
+    });
+
+    assert.equal(
+      await readFile(path.join(root, ".agents", "skills", "demo-copy", "SKILL.md"), "utf8"),
+      "---\nname: demo-copy\ndescription: Demo\n---\nnew body\n",
+    );
+    const persisted = (await operations.listUserGlobalInstallations!())[0]!;
+    assert.equal(persisted.alias, "demo-copy");
+    assert.deepEqual(persisted.installation?.baseline, result.installation.baseline);
+    assert.deepEqual(persisted.installation?.sourceBaseline, skillTreeBaseline(updatedSource));
+    const current = (await assessUpdateBatch([persisted], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() { return { files: updatedSource, resolvedVersion: newVersion }; },
+      },
+    })).items[0]!;
+    assert.equal(current.status, "current");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("previews an immutable update and requires explicit overwrite confirmation for local edits", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "agent-depot-update-"));
   try {
