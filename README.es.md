@@ -454,6 +454,7 @@ Host.
 | --- | --- |
 | Contenido idéntico | Agent Depot lo adopta en su sitio. |
 | Skill ya registrado como gestionado | Cámbialo con `update apply`, no con una reinstalación. |
+| Ruta registrada como instalación gestionada de otro Skill | Se rechaza incluso con `--overwrite --yes`; no cambia ninguna ruta. |
 | Directorio real sin seguimiento con contenido distinto | Se rechaza por defecto. El reemplazo requiere `--overwrite` y `--yes`. |
 | Directorios reales en ambas ubicaciones inspeccionadas | Se rechaza por defecto. Con `--overwrite --yes`, el árbol seleccionado se instala en la ubicación canónica (o se conserva cuando ya coincide), el directorio de Claude pasa a ser el enlace de directorio gestionado y cada directorio reemplazado conserva su propia copia de seguridad. |
 | Enlace de directorio de Claude | Se rechaza por defecto. Con `--overwrite --yes`, un enlace cuyo propio destino llega a la ubicación canónica sin atravesar un componente se conserva; cualquier otro enlace, incluido uno que atraviese un directorio, se reemplaza sin copia de seguridad y la previsualización nombra su destino anterior. |
@@ -1372,7 +1373,7 @@ confirmar):
 | Vista | Teclas |
 | --- | --- |
 | Sources | `j`/`k` recorren Sources de Git y App recipes. `Enter` abre el Catalog para una Source de Git o previsualiza/aprueba una App recipe. Aprobarla no instala la App. `n` añade una Source de Git o guía la creación de recipes; `r` refresca Sources o recarga el estado de las recipes; `d` elimina. `space`/`a` solo marcan Sources de Git. Las previsualizaciones de refresco muestran todas las Sources seleccionadas; revisa cada fila física antes de `y`. `n` cancela. |
-| Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. `/` filtra y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
+| Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. Una instalación en colisión pide `s` omitir u `o` sobrescribir antes de escribir nada. `/` filtra y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
 | Installations | `Enter`/flechas expanden y contraen. En filas globales de usuario, `u` inicia la desinstalación de una App o de un Skill gestionado, o elimina un Skill no gestionado; los Skills de proyecto no se pueden eliminar. `h` o `i` añade Hosts a una instalación de Skill global de usuario, y `A` o `Enter` adopta un Skill no gestionado. `space` marca una hoja y `a` marca todas las hojas visibles; las acciones por lotes omiten las instalaciones de proyecto con un motivo. En una fila de App, `u` previsualiza la desinstalación y `h` selecciona setup/teardown; las recipes modificadas deben aprobarse de nuevo antes de ejecutar comandos. En una fila de Package, `i` previsualiza el plan de instalación congelado y lo ejecuta, aprobando antes el recibo si falta; `Enter` solo aprueba la declaración de instalación, `U` actualiza, `u` desinstala y `f` olvida el registro de selección. Cada una abre su propio panel, que se pagina cuando es más alto que el terminal: las flechas o PageUp/PageDown avanzan una página visible, `j`/`k` una fila, y `Review N of M` con la ventana de filas indica dónde estás. `y` y `n` responden desde cualquier página. Las filas de Package no se pueden marcar para acciones por lotes. |
 | Updates | Las actualizaciones se agrupan por Source, con Packages y Skills bajo cada Source y las Apps al final; cada grupo empieza contraído. `→`/`←` y `Enter` expanden y contraen un grupo, y `←` sobre una fila selecciona su grupo. `space` marca una actualización, o todas las actualizaciones disponibles del grupo resaltado, aunque esté contraído. `a` marca todas las actualizaciones disponibles, y `t`/`p`/`g` selecciona todo, el ámbito de proyecto o el global de usuario. `u` previsualiza las filas marcadas desde cualquier lugar, y `Enter` sobre una fila de actualización también; ninguna aplica actualizaciones. `r` vuelve a comprobar, y `Enter` o `→`/`←` sobre la línea "cannot be checked" la pliegan o despliegan. En una previsualización, las flechas o PageUp/PageDown avanzan una página visible y `j`/`k` una fila. Revisa todas las filas antes de `y`; `n` cancela. Las filas desconocidas son informativas. Packages y Apps son solo globales de usuario; los Packages necesitan aprobación de acción antes de ejecutar una actualización. |
 | Profile | Pulsa `e` para exportar o `i` para importar. Consulta el [flujo de Profile](#flujo-de-profile) para ver la navegación, la selección, las previsualizaciones y las cancelaciones. |
@@ -1457,6 +1458,15 @@ Las demás previsualizaciones desplazables de la TUI muestran todas las declarac
 - No se escribe nada antes de una previsualización y un `y` explícito. Exponer un
   skill a un Host adicional necesita una segunda confirmación, separada, como
   `--confirm-additional-host`.
+- Un Skill que colisiona con contenido existente distinto no se escribe con `y`: la
+  previsualización muestra la colisión y el plan de sobrescritura, con cada ruta
+  reemplazada, su copia `.agent-depot-backup-*` y la acción sobre el enlace, o el
+  rechazo indicado para un destino inseguro o para una ruta que ya pertenece a otro
+  Skill gestionado. Después pulsas `s` para omitir ese Skill sin cambiar nada u `o`
+  para sobrescribirlo tal como se previsualizó. Un lote pregunta una vez por cada Skill
+  en colisión e instala los demás como siempre; una colisión rechazada solo ofrece `s`,
+  y una sobrescritura nunca reemplaza lo que el mismo lote acaba de adoptar para otro
+  Skill.
 - Una instalación refresca su Source Git antes de la previsualización, de modo que el
   contenido que confirmas es el contenido que se aplica. La vista Updates refresca
   las Sources Git en uso cuando entras en ella y con `r`.

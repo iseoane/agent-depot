@@ -3,7 +3,7 @@ import type { Key } from "ink";
 import { formatProgressLabel } from "../flow-progress.js";
 import type { SkillCandidate } from "../skill-discovery.js";
 import type { SourceOperations } from "../sources.js";
-import { BROWSE, describeSkills, installPreview, HOST_CHOICES, SCOPE_CHOICES, type ActionMode, type BatchItem } from "./catalog-actions.js";
+import { BROWSE, describeSkills, installPreview, collidingItems, nextCollision, HOST_CHOICES, SCOPE_CHOICES, type ActionMode, type BatchItem, type CollisionChoice } from "./catalog-actions.js";
 import { prepareInstall, runInstall } from "./catalog-installs.js";
 import { skillKey } from "./catalog-tree.js";
 import type { TuiEnvironment } from "./environment.js";
@@ -60,22 +60,39 @@ async function startInstall(
 }
 
 /** Applies the prepared items one by one; a failure is reported for that item and the rest still run. */
-async function confirmInstall(context: CatalogFlowContext, items: readonly BatchItem[], exposure: boolean): Promise<void> {
-  const running = busy(`Installing ${describeSkills(items.map((item) => item.skill))}…`);
-  context.setAction(running);
-  const outcomes = await runBatch(items, async ({ prepared, error }) => {
-    if (prepared === undefined) throw new Error(error);
-    return (await runInstall(prepared, context.operations, exposure && prepared.additionalHostExposure)).join(" ");
+async function confirmInstall(
+  context: CatalogFlowContext,
+  items: readonly BatchItem[],
+  exposure: boolean,
+  decisions: readonly CollisionChoice[],
+): Promise<void> {
+  const overwriteOf = (item: BatchItem) => decisions.find((decision) => decision.key === skillKey(item.skill))?.overwrite;
+  const skipped = items.filter((item) => overwriteOf(item) === false);
+  const installable = items.filter((item) => overwriteOf(item) !== false);
+  const running = busy(`Installing ${describeSkills(installable.map((item) => item.skill))}…`);
+  // Every Skill skipped needs no progress line; the result still names each skip.
+  if (installable.length > 0) context.setAction(running);
+  const outcomes = await runBatch(installable, async (item) => {
+    if (item.prepared === undefined) throw new Error(item.error);
+    return (await runInstall(item.prepared, context.operations, exposure && item.prepared.additionalHostExposure, overwriteOf(item) === true)).join(" ");
   }, ({ skill }, caught) => `Failed ${skill.name}: ${errorText(caught)}`, ({ skill }, position, total, finished) => {
     if (!context.isMounted()) return;
     const label = formatProgressLabel({ kind: "skill", name: skill.name, position, total, verb: "Installing" });
     context.setAction({ ...running, label, done: finished.map((outcome) => outcome.line) });
   });
-  const lines = outcomes.map((outcome) => outcome.line);
+  const lines = [...skipped.map((item) => `Skipped ${item.skill.name}`), ...outcomes.map((outcome) => outcome.line)];
   const failed = new Set(outcomes.filter((outcome) => !outcome.ok).map((outcome) => skillKey(outcome.item.skill)));
   // Installed Skills leave the list; only the failed ones stay marked for another try.
   context.keepMarked(failed);
   await context.finish({ kind: failed.size > 0 ? "error" : "ok", text: lines.join("\n") });
+}
+
+/** Once every collision is decided, the separate Host exposure confirmation still comes before installing. */
+function installDecided(context: CatalogFlowContext, items: readonly BatchItem[], decisions: readonly CollisionChoice[]): void {
+  const skipped = new Set(decisions.filter((decision) => !decision.overwrite).map((decision) => decision.key));
+  const exposure = items.some((item) => item.prepared?.additionalHostExposure === true && !skipped.has(skillKey(item.skill)));
+  if (exposure) context.setAction({ kind: "confirm-exposure", items, decisions });
+  else void confirmInstall(context, items, false, decisions);
 }
 
 /** Pages the preview like the other footer confirmations: `y` answers only once it has all been displayed. */
@@ -89,9 +106,24 @@ function handleInstallKey(context: CatalogFlowContext, mode: ModeOf<"confirm-ins
   }
   answerYesNo(input, key, () => {
     if (!viewport.reachedEnd) return;
-    if (mode.items.some((item) => item.prepared?.additionalHostExposure)) context.setAction({ kind: "confirm-exposure", items: mode.items });
-    else void confirmInstall(context, mode.items, false);
+    if (collidingItems(mode.items).length > 0) context.setAction({ kind: "collision", items: mode.items, decisions: [] });
+    else installDecided(context, mode.items, []);
   }, () => cancel(context));
+}
+
+/** The collision step never installs from a bare `y`; `o` overwrites as previewed and `s` leaves that Skill out. */
+function handleCollisionKey(context: CatalogFlowContext, mode: ModeOf<"collision">, input: string, key: Key): void {
+  const item = nextCollision(mode.items, mode.decisions);
+  if (item === undefined) return;
+  if (input === "n" || key.escape) {
+    cancel(context);
+    return;
+  }
+  const overwrite = input === "o" && item.prepared?.collision?.overwriteAllowed === true;
+  if (!overwrite && input !== "s") return;
+  const decisions = [...mode.decisions, { key: skillKey(item.skill), overwrite }];
+  if (nextCollision(mode.items, decisions) === undefined) installDecided(context, mode.items, decisions);
+  else context.setAction({ ...mode, decisions });
 }
 
 function handleHostKey(context: CatalogFlowContext, mode: ModeOf<"host">, input: string, key: Key): void {
@@ -141,8 +173,11 @@ export function handleCatalogActionKey(context: CatalogFlowContext, mode: Action
     case "confirm-install":
       handleInstallKey(context, mode, input, key);
       return;
+    case "collision":
+      handleCollisionKey(context, mode, input, key);
+      return;
     case "confirm-exposure":
-      answerYesNo(input, key, () => void confirmInstall(context, mode.items, true), () => cancel(context));
+      answerYesNo(input, key, () => void confirmInstall(context, mode.items, true, mode.decisions), () => cancel(context));
       return;
     default:
       return;

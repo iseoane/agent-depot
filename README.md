@@ -429,6 +429,7 @@ Skill; no other Host path is searched.
 | --- | --- |
 | Identical content | Agent Depot adopts it in place. |
 | Skill already recorded as managed | Change it with `update apply`, not a repeat install. |
+| Path recorded as another Skill's managed installation | Refused even with `--overwrite --yes`; no path is changed. |
 | Untracked real directory with different content | Refused by default. Replacement needs both `--overwrite` and `--yes`. |
 | Real directories at both inspected locations | Refused by default. With `--overwrite --yes`, the selected tree is installed at the canonical location (or kept when it already matches), the Claude directory becomes the managed directory link, and each replaced directory keeps its own backup. |
 | Claude directory link | Refused by default. With `--overwrite --yes`, a link whose own target reaches the canonical location without a component traversal is kept; any other link, including one that traverses a directory, is replaced without a backup, and the preview names its old target. |
@@ -1287,7 +1288,7 @@ Keys per view (prompts also accept `Esc` to cancel and `y`/`n` to confirm):
 | View | Keys |
 | --- | --- |
 | Sources | `j`/`k` move through Git Sources and App recipes. `Enter` opens the Catalog for a Git Source or previews/approves an App recipe. Approval does not install the App. `n` adds a Git Source or guides recipe authoring; `r` refreshes Sources or reloads recipe status; `d` removes. `space`/`a` mark Git Sources only. Refresh previews show every selected Source; review every physical row before `y`. `n` cancels. |
-| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. `/` filters and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
+| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip or `o` overwrite before writing anything. `/` filters and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
 | Installations | `Enter`/arrows expand and collapse. On user-global rows, `u` starts an App or managed Skill uninstall, or removes an unmanaged Skill; project Skills cannot be removed. `h` or `i` adds Hosts to a user-global Skill installation, and `A` or `Enter` adopts an unmanaged Skill. `space` marks a leaf and `a` marks all visible leaves; bulk actions skip project installations with a reason. On an App row, `u` previews uninstall and `h` selects setup/teardown; changed recipes must be approved again before commands run. On a Package row, `i` previews the frozen install plan and runs it, approving the receipt first when it is missing; `Enter` approves the install declaration only, `U` updates, `u` uninstalls, and `f` forgets the selection record. Each of these opens its own panel, which pages when it is taller than the terminal: arrows or PageUp/PageDown move by a visible page, `j`/`k` by one row, and `Review N of M` with the row window shows where you are. `y` and `n` answer from any page. Package rows are not markable for bulk actions. |
 | Updates | Updates are grouped by Source, with Packages and Skills below each Source and Apps last; every group starts collapsed. `→`/`←` and `Enter` expand and collapse a group, and `←` on a row selects its group. `space` marks an update, or every available update in the highlighted group, even when it is collapsed. `a` marks all available updates, and `t`/`p`/`g` selects all, project, or user-global scope. `u` previews the marked rows from anywhere, and `Enter` on an update row does too; neither applies updates. `r` checks again, and `Enter` or `→`/`←` on the "cannot be checked" line fold or unfold it. In a preview, arrows or PageUp/PageDown move by a visible page and `j`/`k` move one row. Review every row before `y`; `n` cancels. Unknown rows are informational. Packages and Apps are user-global only; Packages need action approval before update execution. |
 | Profile | Press `e` to export or `i` to import. See [Profile workflow](#profile-workflow) for navigation, selection, previews, and cancellation. |
@@ -1366,6 +1367,14 @@ Scrollable previews elsewhere in the TUI show every declaration and execution te
 
 - Nothing is written before a preview and an explicit `y`. Exposing a skill to an
   additional Host needs a second, separate confirmation, like `--confirm-additional-host`.
+- A Skill that collides with different existing content is not written by `y`: the
+  preview shows the collision and the overwrite plan, with every replaced path, its
+  `.agent-depot-backup-*` backup and the link action, or the stated refusal for an
+  unsafe target or for a path another managed Skill owns. You then press `s` to skip
+  that Skill without changing anything or `o` to overwrite it as previewed. A batch
+  asks once per colliding Skill and installs the others as usual; a refused collision
+  offers only `s`, and an overwrite never replaces what the same batch just adopted
+  for another Skill.
 - An install refreshes its Git Source before the preview, so the content you
   confirm is the content that is applied. The Updates view refreshes
   the Git Sources in use when you enter it and on `r`.

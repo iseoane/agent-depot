@@ -257,13 +257,14 @@ export function outputInstallPreview(
   inspection: ProjectSkillInstallationInspection | undefined,
   overwrite: boolean,
   confirmed: boolean,
+  managedRefusal?: string,
 ): void {
   const skillName = path.posix.basename(selection.path);
   const canonicalPath = path.join(projectRoot, ".agents", "skills", skillName);
   const claudePath = path.join(projectRoot, ".claude", "skills", skillName);
   const overwriteOutcome = inspection?.collision === undefined ? undefined : overwriteOutcomeFor(inspection, selection.hosts);
-  const refusal = overwriteOutcome !== undefined && "refusal" in overwriteOutcome ? overwriteOutcome.refusal : undefined;
-  const writePlan = overwrite && overwriteOutcome !== undefined && "plan" in overwriteOutcome ? overwriteOutcome.plan : undefined;
+  const refusal = managedRefusal ?? (overwriteOutcome !== undefined && "refusal" in overwriteOutcome ? overwriteOutcome.refusal : undefined);
+  const writePlan = overwrite && refusal === undefined && overwriteOutcome !== undefined && "plan" in overwriteOutcome ? overwriteOutcome.plan : undefined;
   const canonicalInstalled = writePlan?.actions.some((action) =>
     action.path === canonicalPath && (action.kind === "install" || action.kind === "replace-with-backup")) === true;
   output(`Preview: reconcile Skill ${JSON.stringify(skillName)} from ${source.id} (destination determined by safe inspection)`);
@@ -311,15 +312,16 @@ export function outputInstallPreview(
     output(`    replace the colliding target at ${inspection.targetPath}, retain a backup of the existing Skill at ${backupPreviewPath(inspection.targetPath)}, and install the selected source files`);
   } else if (writePlan !== undefined) {
     output("    apply the overwrite plan above in order; no other path changes");
-  } else if (overwriteOutcome !== undefined && "refusal" in overwriteOutcome) {
+  } else if (refusal !== undefined) {
     output("    nothing; the overwrite is refused");
   } else {
     output("    reconcile the selected source files below: adopt identical files, create missing files, and refuse conflicts");
   }
   output("  selected source files:");
-  const fileAction = canonicalInstalled
-    ? "install into the replacement target"
-    : writePlan !== undefined ? "kept in the identical canonical tree; only the Claude location changes" : "adopt if identical, create if missing";
+  const fileAction = refusal !== undefined
+    ? "not written; the overwrite is refused"
+    : canonicalInstalled ? "install into the replacement target"
+      : writePlan !== undefined ? "kept in the identical canonical tree; only the Claude location changes" : "adopt if identical, create if missing";
   for (const file of files) {
     output(`    ${file.path} (${file.content.byteLength} bytes${file.executable ? ", executable" : ""}; ${fileAction})`);
   }
@@ -334,7 +336,8 @@ export function outputInstallPreview(
   }
 }
 
-function overwriteOutcomeFor(
+/** The overwrite plan the core accepts for a colliding inspection, or the refusal that blocks it. */
+export function overwriteOutcomeFor(
   inspection: ProjectSkillInstallationInspection,
   hosts: readonly ProjectHost[],
 ): { readonly plan: ProjectSkillOverwritePlan } | { readonly refusal: string } {
@@ -398,6 +401,22 @@ export function assertNoManagedInstallationOverlap(
 
 export function sameSelectionIdentity(left: ProjectSkillSelection, right: ProjectSkillSelection): boolean {
   return JSON.stringify([left.source, left.path]) === JSON.stringify([right.source, right.path]);
+}
+
+/** Why an overwrite is refused because its target overlaps a path another managed selection owns, or undefined when it may proceed. */
+export function managedOverlapRefusal(
+  existing: readonly ProjectSkillSelection[],
+  selection: ProjectSkillSelection,
+  inspection: ProjectSkillInstallationInspection,
+  root: string,
+): string | undefined {
+  try {
+    assertNoManagedInstallationOverlap(existing, selection, inspection, root, true);
+    return undefined;
+  } catch (error) {
+    if (error instanceof CliUsageError) return error.message;
+    throw error;
+  }
 }
 
 export function rejectInstallationCollision(
@@ -605,8 +624,11 @@ export async function planSingleInstall(
 /** Prints the preview the user confirms before {@link executeSingleInstall}. */
 export function outputSingleInstallPreview(plan: SingleInstallPlan, output: (line: string) => void): void {
   const { request, context, selection, source, resolved, inspection, projectTarget } = plan;
+  const managedRefusal = inspection?.collision === undefined
+    ? undefined
+    : managedOverlapRefusal(context.existing, selection, inspection, context.root);
   for (const line of projectTarget) output(line);
-  outputInstallPreview(selection, source, context.root, output, resolved.files, resolved.method, request.scope, inspection, request.overwrite, request.confirmed);
+  outputInstallPreview(selection, source, context.root, output, resolved.files, resolved.method, request.scope, inspection, request.overwrite, request.confirmed, managedRefusal);
 }
 
 /**

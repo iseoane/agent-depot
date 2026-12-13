@@ -14,8 +14,10 @@ import {
 import {
   defaultProjectSkillTreeAccess,
   executeSingleInstall,
+  managedOverlapRefusal,
   needsAdditionalHostExposure,
   outputSingleInstallPreview,
+  overwriteOutcomeFor,
   planSingleInstall,
   type SingleInstallPlan,
 } from "../skill-install.js";
@@ -108,6 +110,14 @@ export interface InstallChoice {
   readonly version: VersionPolicy;
 }
 
+/** Why an existing Skill collides with the selected one, and whether the core plan accepts replacing it. */
+export interface InstallCollision {
+  /** False when the core plan refuses the overwrite, as for an unsafe target; only skip is offered then. */
+  readonly overwriteAllowed: boolean;
+  /** The core refusal message, present when {@link overwriteAllowed} is false. */
+  readonly refusal?: string;
+}
+
 export interface PreparedInstall {
   readonly plan: SingleInstallPlan;
   readonly manifestStore?: ProjectManifestStore;
@@ -118,6 +128,8 @@ export interface PreparedInstall {
   readonly runsExternalCommand: boolean;
   /** Adopting an identical existing Skill needs a missing Host location added; needs its own confirmation. */
   readonly additionalHostExposure: boolean;
+  /** Set when the inspection found a collision the user must decide about before anything is written. */
+  readonly collision?: InstallCollision;
 }
 
 /** Plan step: refreshes the Source, resolves and inspects the install and renders the same preview the CLI prints. */
@@ -165,17 +177,53 @@ export async function prepareInstall(
       manifestPath: manifestStore.path,
     });
   }
+  const overlapRefusal = plan.inspection.collision === undefined
+    ? undefined
+    : managedOverlapRefusal(plan.context.existing, plan.selection, plan.inspection, plan.context.root);
+  const overwrite = overlapRefusal !== undefined
+    ? { refusal: overlapRefusal }
+    : plan.inspection.collision === undefined ? undefined : overwriteOutcomeFor(plan.inspection, choice.hosts);
   const lines: string[] = [];
-  outputSingleInstallPreview(plan, (line) => lines.push(line));
-  // The TUI confirms interactively, so the CLI's --yes wording does not apply.
-  const preview = lines.filter((line) => !plan.projectTarget.includes(line) && !line.startsWith("  confirmation:"));
+  // A collision is reviewed through the overwrite the CLI shows for --overwrite, so the
+  // paths, the backups and any refusal are the plan behind the choice the user takes.
+  outputSingleInstallPreview(
+    overwrite === undefined ? plan : { ...plan, request: { ...plan.request, overwrite: true } },
+    (line) => lines.push(line),
+  );
+  // The TUI confirms interactively, so the CLI's --yes wording and advice do not apply.
+  const preview = lines.filter((line) => !plan.projectTarget.includes(line) && !line.startsWith("  confirmation:") &&
+    !(overwrite !== undefined && line.startsWith("  collision handling:")));
   const additionalHostExposure = needsAdditionalHostExposure(plan.inspection, choice.hosts);
   if (additionalHostExposure) {
     preview.push(
       "  ADDITIONAL HOST EXPOSURE: an identical Skill already exists; installing adds the missing Host location (equivalent to --confirm-additional-host) and needs a separate confirmation",
     );
   }
-  return { plan, manifestStore, projectTarget: plan.projectTarget, preview, runsExternalCommand: plan.resolved.method !== undefined, additionalHostExposure };
+  const collision: InstallCollision | undefined = overwrite === undefined
+    ? undefined
+    : { overwriteAllowed: "plan" in overwrite, ...("refusal" in overwrite ? { refusal: overwrite.refusal } : {}) };
+  if (collision !== undefined) {
+    preview.push(collision.overwriteAllowed
+      ? "  CHOICE: y asks you to skip (no change) or overwrite as previewed"
+      : "  CHOICE: y asks you to skip (no change); the overwrite is refused for this target");
+  }
+  return {
+    plan,
+    manifestStore,
+    projectTarget: plan.projectTarget,
+    preview,
+    runsExternalCommand: plan.resolved.method !== undefined,
+    additionalHostExposure,
+    ...(collision === undefined ? {} : { collision }),
+  };
+}
+
+/** The persisted records of this install's scope, as they stand now. */
+async function currentRecords(prepared: PreparedInstall, operations: SourceOperations): Promise<readonly ProjectSkillSelection[]> {
+  if (prepared.manifestStore !== undefined) return (await prepared.manifestStore.load()).skills;
+  const list = operations.listUserGlobalInstallations;
+  if (list === undefined) throw new Error("Configured Source operations cannot manage user-global installation state");
+  return list();
 }
 
 /** Execute step: installs and persists the record; returns the result lines. */
@@ -183,12 +231,19 @@ export async function runInstall(
   prepared: PreparedInstall,
   operations: SourceOperations,
   confirmAdditionalHostExposure = false,
+  overwrite = false,
 ): Promise<readonly string[]> {
   const lines: string[] = [];
   const { manifestStore } = prepared;
-  const plan = confirmAdditionalHostExposure
-    ? { ...prepared.plan, request: { ...prepared.plan.request, confirmAdditionalHostExposure: true } }
-    : prepared.plan;
+  const request = {
+    ...prepared.plan.request,
+    ...(confirmAdditionalHostExposure ? { confirmAdditionalHostExposure: true } : {}),
+    ...(overwrite ? { overwrite: true } : {}),
+  };
+  // Ownership is rechecked against the records on disk now: an earlier batch item can own the target this overwrite replaces.
+  const plan = overwrite
+    ? { ...prepared.plan, request, context: { ...prepared.plan.context, existing: await currentRecords(prepared, operations) } }
+    : { ...prepared.plan, request };
   const persist = manifestStore
     ? async (record: ProjectSkillSelection) => {
         // Read at persist time: a batch installs several Skills, and each record must keep the ones saved before it.
