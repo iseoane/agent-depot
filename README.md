@@ -178,6 +178,8 @@ agent-depot install --scope user-global --source builtin:agent-depot --skill age
 # Only for an explicitly reviewed, untracked real-directory conflict:
 agent-depot install --scope project --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
 agent-depot install --scope project --manifest --portable-v1 --yes
+# A manifest selection whose destination already holds different content:
+agent-depot install --scope project --manifest --portable-v1 --overwrite --yes
 
 # Skills: manage and remove
 agent-depot skill remove <id|path>... --yes
@@ -480,6 +482,18 @@ it without the global Source catalog, for example in a fresh checkout. Portable
 manifests reject local path Sources, because their identity cannot be resolved on
 another machine. Manifest entries that name an external local path are refused with an
 unsupported-source error. URL Sources stay self-contained.
+
+Every manifest selection is inspected before the preview. A selection whose destination
+already holds different content is refused unless you pass `--overwrite --yes`, and the
+error names the colliding path and its reason. With both flags each selection uses the
+same overwrite plan, retained backup and rollback as a single install, and the preview
+lists every path and backup. Without `--overwrite` a collision is refused as before.
+If an installation step or the manifest write fails, Agent Depot rolls back the
+selections this run already changed and reports the original error; when a rollback also
+fails, the error names each rollback failure. An external installation method runs only
+after the manifest is saved, so if the method fails the installed files and the saved
+manifest stay in place, and the error states that they were retained because method side
+effects cannot be rolled back.
 
 Claude is exposed through a managed directory link to the canonical
 `.agents/skills/<skill>` installation (a relative symlink on POSIX, an absolute-target

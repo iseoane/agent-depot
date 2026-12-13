@@ -75,6 +75,7 @@ import {
 } from "./skill-removal.js";
 import {
   defaultProjectSkillTreeAccess,
+  assertNoManagedInstallationOverlap,
   executeOrRejectMethod,
   executeSingleInstall,
   externalMethodFailure,
@@ -147,7 +148,8 @@ const USAGE = [
   "  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]",
   "  agent-depot discover <source-id> [source-id...]",
   "  agent-depot install --scope <project|user-global> --source <id> --skill <path> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
-  "  agent-depot install --scope project --manifest --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
+  "  agent-depot install --scope project --manifest --portable-v1 [--overwrite] [--yes] [--confirm-additional-host] [--project <path>]",
+  "    --yes confirms the install; replacing a colliding Skill requires --overwrite and --yes together.",
   "  agent-depot update check --scope <project|user-global> [--package <selection>...] [--project <path>]",
   "  agent-depot update apply --scope <project|user-global> (--all | --skill <id|path>... | --app <name>... | --package <selection>...) [--yes] [--confirm-path <relative-path>...] [--project <path>]",
   "    --project <path> picks the project directory for --scope project (default: the current directory).",
@@ -1545,11 +1547,15 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
   for (const line of await describeProjectTarget(projectRoot, manifestStore.path)) output(line);
   for (let index = 0; index < resolved.length; index += 1) {
     const item = resolved[index]!;
-    outputInstallPreview(item.selection, item.source, projectRoot, output, item.files, item.method, "project", inspections[index], false, options.confirmed);
+    outputInstallPreview(item.selection, item.source, projectRoot, output, item.files, item.method, "project", inspections[index], options.overwrite, options.confirmed);
   }
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
+  // The ownership guard reads every manifest record, including one this run
+  // skipped, so a selection cannot mutate a path another record still claims.
+  const protectedPaths = inspections.map((inspection, index) =>
+    assertNoManagedInstallationOverlap(manifest.skills, resolved[index]!.selection, inspection, projectRoot, options.overwrite));
   for (const [index, inspection] of inspections.entries()) {
-    rejectInstallationCollision(inspection, resolved[index]!.selection.hosts, false);
+    rejectInstallationCollision(inspection, resolved[index]!.selection.hosts, options.overwrite);
   }
 
   const transactions: ProjectSkillInstallationTransaction[] = [];
@@ -1559,7 +1565,7 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
     for (let index = 0; index < resolved.length; index += 1) {
       const item = resolved[index]!;
       const transaction = await progress.run(`Installing ${item.selection.path}`,
-        () => installOne(item.selection, item.source, sourceAccess, projectRoot, dependencies, item.method, options.portableV1, item.files, item.resolvedVersion, options.confirmAdditionalHostExposure, false, inspections[index]));
+        () => installOne(item.selection, item.source, sourceAccess, projectRoot, dependencies, item.method, options.portableV1, item.files, item.resolvedVersion, options.confirmAdditionalHostExposure, options.overwrite, inspections[index], protectedPaths[index]));
       if (transaction) {
         transactions.push(transaction);
         installed.push({ item, result: transaction.result });
@@ -1745,8 +1751,8 @@ function finalizeInstallOptions(draft: InstallDraft): InstallOptions {
     if (scope !== "project") {
       throw new CliUsageError("--manifest is only supported with --scope project");
     }
-    if (selectsSkill || versionValue !== undefined || method !== undefined || overwrite) {
-      throw new CliUsageError("--manifest cannot be combined with --source, --skill, --host, --version, --ref, --method, or --overwrite");
+    if (selectsSkill || versionValue !== undefined || method !== undefined) {
+      throw new CliUsageError("--manifest cannot be combined with --source, --skill, --host, --version, --ref, or --method");
     }
   } else if (versionValue === undefined) {
     throw new CliUsageError(selectsSkill ? "--version is required for a selected Skill" : INSTALL_USAGE);
