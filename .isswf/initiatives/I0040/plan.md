@@ -80,8 +80,23 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 ### Acceptance
 - Recorded evidence; the open item closed or re-scoped.
 
+## J006
+- Status: in-progress
+- Size: S
+- Objective: Research installing a colliding Skill under another name as a managed alias (folder and `name:` rewritten, Source identity kept, rename reapplied on updates) and recommend follow-up jobs.
+- Depends on: None.
+- Brief: [brief-r1.md](jobs/J006/brief-r1.md)
+- Blocker: None.
+- Next step: Pi researcher run; then plan the follow-up jobs and ask the product questions.
+
+### Acceptance
+- Research report with evidence and a recommended job plan; product questions listed separately.
+
 ## Decisions
 - Operator 2026-12-13: start order I0041, then I0040, then I0038 ("despues del 41 el 40 y luego el 38"). I0040 J001 started while I0041 J005 waits on the reviewer usage limit.
 - Operator 2026-12-13, P2: previews name the real link type ("directory junction" on Windows, "symlink" elsewhere) in CLI and TUI, with an actionable next step on failure. Answer: "Tipo real".
 - Operator 2026-12-13, P3: macOS stays unsupported; no changes or tests for it. Answer: "Dejarlo fuera".
 - Pending P1 (asked only if J005 shows Claude Code does not follow a junction): prompt Developer Mode/elevation for a symlink, keep the junction and document it as unsupported, or refuse Claude on Windows with guidance.
+- Operator 2026-12-13: add "Instalar con otro nombre" (install a colliding Skill under another name as a managed alias) to I0040 as J006, research first.
+- Operator 2026-12-13: I0038 is not started; finish I0040 first.
+- Operator 2026-12-13, J004: extra correction round granted for V003 F5 (test fixtures). V003 F2 dismissed: case-sensitive Windows storage with only a case variant present is an extreme condition. V003 F4 not-material.
