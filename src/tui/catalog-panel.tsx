@@ -1,7 +1,7 @@
 import { Box } from "ink";
 import { Text } from "./safe-text.js";
 
-import { describeSkills, collisionNotice, HOST_CHOICES, installPreview, nextCollision, SCOPE_CHOICES, type ActionMode } from "./catalog-actions.js";
+import { describeSkills, collisionNotice, HOST_CHOICES, installPreview, nextCollision, SCOPE_CHOICES, type ActionMode, type BatchItem } from "./catalog-actions.js";
 import { packageOwnedSkillNotice, packageOwnerBadge } from "./catalog-ownership.js";
 import { hasUnmanagedCopy, type InstalledSkills } from "./catalog-installs.js";
 import type { FilterState } from "./catalog-filter.js";
@@ -77,7 +77,7 @@ export function CatalogSelectionHelp({ row, height }: {
 }
 
 /** The install confirmation with the shared footer; the view shows it alone so no tree rows count against its height. */
-export function InstallConfirmPanel({ mode }: { readonly mode: Extract<ActionMode, { readonly kind: "confirm-install" }> }) {
+export function InstallConfirmPanel({ mode }: { readonly mode: { readonly items: readonly BatchItem[]; readonly cursor: number } }) {
   const { lines, chrome } = installPreview(mode.items);
   return <PagedPreview lines={lines} viewport={usePreviewGeometry()(lines, mode.cursor, chrome)} />;
 }
@@ -102,7 +102,15 @@ export function ActionPanel({ mode }: { readonly mode: ActionMode }) {
     case "fixed":
       return <BorderPanel title="Fixed Skill version"><Text>{mode.value}_  (Enter confirm, Esc cancel)</Text></BorderPanel>;
     case "confirm-install":
+    case "alias-preview":
       return <InstallConfirmPanel mode={mode} />;
+    case "alias-name":
+      return (
+        <BorderPanel title={`Install ${mode.skill.name} under another name \u00b7 ${mode.skill.sourceId} (${mode.skill.path})`}>
+          <Text>Name: {mode.value}_  (lowercase kebab-case, 1 to 64 characters \u00b7 Enter confirm \u00b7 Esc back)</Text>
+          {mode.error === undefined ? null : <Text color={theme.error}>{mode.error}</Text>}
+        </BorderPanel>
+      );
     case "collision": {
       const item = nextCollision(mode.items, mode.decisions);
       const notice = item === undefined ? undefined : collisionNotice(item);

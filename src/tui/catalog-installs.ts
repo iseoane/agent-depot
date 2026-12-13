@@ -108,6 +108,8 @@ export interface InstallChoice {
   readonly hosts: readonly ProjectHost[];
   readonly scope: InstallScope;
   readonly version: VersionPolicy;
+  /** Installs one Skill under this name and rewrites its `name:`; the core owns the rule and the refusals. */
+  readonly alias?: string;
 }
 
 /** Why an existing Skill collides with the selected one, and whether the core plan accepts replacing it. */
@@ -145,6 +147,7 @@ export async function prepareInstall(
     skillPath: skill.path,
     hosts: choice.hosts,
     version: choice.version,
+    ...(choice.alias === undefined ? {} : { alias: choice.alias }),
     // Confirming the preview is the review the CLI asks for with --portable-v1.
     portableV1: true,
     // Planning with confirmed set refreshes a Git Source before resolving, so

@@ -1,10 +1,12 @@
 import { PROJECT_HOSTS, type ProjectHost } from "../project-manifest.js";
 import type { SkillCandidate } from "../skill-discovery.js";
+import { installName } from "../project-installation.js";
 import { skillKey } from "./catalog-tree.js";
 import type { PackageMode } from "./package-actions.js";
 import type { PreviewChrome } from "./preview-window.js";
 import type { Busy } from "./working-model.js";
 import type {
+  InstallChoice,
   InstallScope,
   PreparedInstall,
 } from "./catalog-installs.js";
@@ -48,12 +50,12 @@ export function collisionNotice(item: BatchItem): { readonly warning: string; re
   const identity = `${name} from ${item.skill.sourceId} (${item.skill.path})`;
   return collision.overwriteAllowed
     ? {
-        warning: `${identity} collides with a ${detail.reason} at ${detail.path}; choose skip or overwrite as previewed.`,
-        keys: `s skip (change nothing) \u00b7 o overwrite ${identity} as previewed \u00b7 n or Esc cancel the whole install`,
+        warning: `${identity} collides with a ${detail.reason} at ${detail.path}; choose skip (change nothing), overwrite as previewed, or install under another name.`,
+        keys: `s skip (change nothing) \u00b7 o overwrite ${identity} as previewed \u00b7 r install under another name \u00b7 n or Esc cancel the whole install`,
       }
     : {
-        warning: `${identity} collides with a ${detail.reason} at ${detail.path}; the overwrite is refused for this target, so only skip is offered.`,
-        keys: "s skip (change nothing) \u00b7 n or Esc cancel the whole install",
+        warning: `${identity} collides with a ${detail.reason} at ${detail.path}; the overwrite is refused for this target, so skip or install under another name.`,
+        keys: "s skip (change nothing) \u00b7 r install under another name \u00b7 n or Esc cancel the whole install",
       };
 }
 
@@ -75,9 +77,28 @@ export type ActionMode =
       readonly scope: InstallScope;
       readonly value: string;
     }
-  | { readonly kind: "confirm-install"; readonly items: readonly BatchItem[]; readonly cursor: number }
+  | { readonly kind: "confirm-install"; readonly items: readonly BatchItem[]; readonly cursor: number; readonly choice: InstallChoice }
   /** A colliding Skill is decided one at a time; only the choices in {@link collisionNotice} are accepted. */
-  | { readonly kind: "collision"; readonly items: readonly BatchItem[]; readonly decisions: readonly CollisionChoice[] }
+  | { readonly kind: "collision"; readonly items: readonly BatchItem[]; readonly decisions: readonly CollisionChoice[]; readonly choice: InstallChoice }
+  /** `r` in the collision step: the new name of that Skill, with the core's refusal shown in the prompt. */
+  | {
+      readonly kind: "alias-name";
+      readonly items: readonly BatchItem[];
+      readonly decisions: readonly CollisionChoice[];
+      readonly choice: InstallChoice;
+      readonly skill: SkillCandidate;
+      readonly value: string;
+      readonly error?: string;
+    }
+  /** The alias plan of that one Skill: `items` is its preview, `batch` is the install it belongs to. */
+  | {
+      readonly kind: "alias-preview";
+      readonly items: readonly BatchItem[];
+      readonly batch: readonly BatchItem[];
+      readonly decisions: readonly CollisionChoice[];
+      readonly choice: InstallChoice;
+      readonly cursor: number;
+    }
   | { readonly kind: "confirm-exposure"; readonly items: readonly BatchItem[]; readonly decisions: readonly CollisionChoice[] }
   /** A Package bundle action reuses the shared Package modes and preview. */
   | PackageMode
@@ -90,7 +111,9 @@ export const BROWSE: ActionMode = { kind: "browse" };
 export function installPreview(items: readonly BatchItem[]): { readonly lines: readonly string[]; readonly chrome: PreviewChrome } {
   const ready = items.filter((item) => item.prepared !== undefined);
   const single = items.length === 1;
-  const name = describeSkills(ready.map((item) => item.skill));
+  // The footer names the folder the confirmation creates, which is the alias for an alias install.
+  const only = ready.length === 1 ? ready[0]!.prepared : undefined;
+  const name = only === undefined ? describeSkills(ready.map((item) => item.skill)) : installName(only.plan.selection);
   const lines = [
     ...(ready[0]?.prepared?.projectTarget ?? []),
     ...items.flatMap(({ skill, prepared, error }) =>

@@ -1,14 +1,15 @@
 import type { Key } from "ink";
 
 import { formatProgressLabel } from "../flow-progress.js";
+import { isValidSkillAliasName } from "../project-installation.js";
 import type { SkillCandidate } from "../skill-discovery.js";
 import type { SourceOperations } from "../sources.js";
 import { BROWSE, describeSkills, installPreview, collidingItems, nextCollision, HOST_CHOICES, SCOPE_CHOICES, type ActionMode, type BatchItem, type CollisionChoice } from "./catalog-actions.js";
-import { prepareInstall, runInstall } from "./catalog-installs.js";
+import { prepareInstall, runInstall, type InstallChoice, type PreparedInstall } from "./catalog-installs.js";
 import { skillKey } from "./catalog-tree.js";
 import type { TuiEnvironment } from "./environment.js";
 import { errorText, runBatch } from "./batch.js";
-import { answerYesNo, applyChecklistOutcome, hostChecklistKey, movePreviewCursor, versionInputKey } from "./mode-keys.js";
+import { answerYesNo, applyChecklistOutcome, hostChecklistKey, movePreviewCursor, textInputKey, versionInputKey } from "./mode-keys.js";
 import type { PreviewGeometry } from "./preview-window.js";
 import type { ViewMessage } from "./view-state.js";
 import { busy } from "./working-model.js";
@@ -38,7 +39,7 @@ function cancel(context: CatalogFlowContext): void {
 async function startInstall(
   context: CatalogFlowContext,
   skills: readonly SkillCandidate[],
-  choice: Parameters<typeof prepareInstall>[3],
+  choice: InstallChoice,
 ): Promise<void> {
   context.setAction(busy(`Refreshing source and preparing install of ${describeSkills(skills)}…`));
   const items: BatchItem[] = [];
@@ -56,7 +57,7 @@ async function startInstall(
     context.setAction(BROWSE);
     return;
   }
-  context.setAction({ kind: "confirm-install", items, cursor: 0 });
+  context.setAction({ kind: "confirm-install", items, cursor: 0, choice });
 }
 
 /** Applies the prepared items one by one; a failure is reported for that item and the rest still run. */
@@ -106,12 +107,12 @@ function handleInstallKey(context: CatalogFlowContext, mode: ModeOf<"confirm-ins
   }
   answerYesNo(input, key, () => {
     if (!viewport.reachedEnd) return;
-    if (collidingItems(mode.items).length > 0) context.setAction({ kind: "collision", items: mode.items, decisions: [] });
+    if (collidingItems(mode.items).length > 0) context.setAction({ kind: "collision", items: mode.items, decisions: [], choice: mode.choice });
     else installDecided(context, mode.items, []);
   }, () => cancel(context));
 }
 
-/** The collision step never installs from a bare `y`; `o` overwrites as previewed and `s` leaves that Skill out. */
+/** The collision step never installs from a bare `y`; `o` overwrites as previewed, `s` skips and `r` asks for a new name. */
 function handleCollisionKey(context: CatalogFlowContext, mode: ModeOf<"collision">, input: string, key: Key): void {
   const item = nextCollision(mode.items, mode.decisions);
   if (item === undefined) return;
@@ -119,11 +120,78 @@ function handleCollisionKey(context: CatalogFlowContext, mode: ModeOf<"collision
     cancel(context);
     return;
   }
+  if (input === "r") {
+    context.setAction({
+      kind: "alias-name",
+      items: mode.items,
+      decisions: mode.decisions,
+      choice: mode.choice,
+      skill: item.skill,
+      value: "",
+    });
+    return;
+  }
   const overwrite = input === "o" && item.prepared?.collision?.overwriteAllowed === true;
   if (!overwrite && input !== "s") return;
   const decisions = [...mode.decisions, { key: skillKey(item.skill), overwrite }];
   if (nextCollision(mode.items, decisions) === undefined) installDecided(context, mode.items, decisions);
   else context.setAction({ ...mode, decisions });
+}
+
+/** `r` types the new name of one colliding Skill; Esc returns to the collision step. */
+function handleAliasNameKey(context: CatalogFlowContext, mode: ModeOf<"alias-name">, input: string, key: Key): void {
+  const outcome = textInputKey(mode.value, input, key);
+  if (outcome.kind === "cancel") {
+    context.setAction({ kind: "collision", items: mode.items, decisions: mode.decisions, choice: mode.choice });
+  } else if (outcome.kind === "edit") {
+    context.setAction({ ...mode, value: outcome.value, error: undefined });
+  } else if (outcome.kind === "submit") {
+    void prepareAlias(context, mode);
+  }
+}
+
+/** Plans that Skill as an alias install; the core owns the name rule, the preview and every refusal. */
+async function prepareAlias(context: CatalogFlowContext, mode: ModeOf<"alias-name">): Promise<void> {
+  const alias = mode.value;
+  if (!isValidSkillAliasName(alias)) {
+    context.setAction({ ...mode, error: "Alias must be a lowercase kebab-case name of 1 to 64 characters" });
+    return;
+  }
+  context.setAction(busy(`Preparing install of ${mode.skill.name} as ${alias}…`));
+  let prepared: PreparedInstall;
+  try {
+    prepared = await prepareInstall(context.operations, context.env, mode.skill, { ...mode.choice, alias });
+  } catch (error) {
+    if (!context.isMounted()) return;
+    context.setAction({ ...mode, error: errorText(error) });
+    return;
+  }
+  if (!context.isMounted()) return;
+  const item: BatchItem = { skill: mode.skill, prepared };
+  context.setAction({
+    kind: "alias-preview",
+    items: [item],
+    batch: mode.items.map((candidate) => (candidate.skill === mode.skill ? item : candidate)),
+    decisions: mode.decisions,
+    choice: mode.choice,
+    cursor: 0,
+  });
+}
+
+/** The alias preview is the shared install preview; `y` continues the batch with the Skills still undecided. */
+function handleAliasPreviewKey(context: CatalogFlowContext, mode: ModeOf<"alias-preview">, input: string, key: Key): void {
+  const { lines, chrome } = installPreview(mode.items);
+  const viewport = context.previewGeometry(lines, mode.cursor, chrome);
+  const cursor = movePreviewCursor(mode.cursor, viewport.total, input, key, viewport.height);
+  if (cursor !== undefined) {
+    context.setAction({ ...mode, cursor });
+    return;
+  }
+  answerYesNo(input, key, () => {
+    if (!viewport.reachedEnd) return;
+    if (nextCollision(mode.batch, mode.decisions) === undefined) installDecided(context, mode.batch, mode.decisions);
+    else context.setAction({ kind: "collision", items: mode.batch, decisions: mode.decisions, choice: mode.choice });
+  }, () => cancel(context));
 }
 
 function handleHostKey(context: CatalogFlowContext, mode: ModeOf<"host">, input: string, key: Key): void {
@@ -175,6 +243,12 @@ export function handleCatalogActionKey(context: CatalogFlowContext, mode: Action
       return;
     case "collision":
       handleCollisionKey(context, mode, input, key);
+      return;
+    case "alias-name":
+      handleAliasNameKey(context, mode, input, key);
+      return;
+    case "alias-preview":
+      handleAliasPreviewKey(context, mode, input, key);
       return;
     case "confirm-exposure":
       answerYesNo(input, key, () => void confirmInstall(context, mode.items, true, mode.decisions), () => cancel(context));
