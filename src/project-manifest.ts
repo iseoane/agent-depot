@@ -99,6 +99,12 @@ export interface ProjectSkillInstallation {
   readonly resolvedVersion?: ResolvedVersionEvidence;
   /** Content baseline captured at installation time; absent means unknown. */
   readonly baseline?: SkillInstallationBaseline;
+  /**
+   * Source tree digest captured at installation time; decides whether an update is
+   * available. Absent means it equals `baseline`, which is the case for records
+   * installed without a content rewrite.
+   */
+  readonly sourceBaseline?: SkillInstallationBaseline;
 }
 
 export interface ProjectSkillSelection {
@@ -107,6 +113,8 @@ export interface ProjectSkillSelection {
   readonly path: string;
   readonly version: VersionPolicy;
   readonly hosts: readonly ProjectHost[];
+  /** Installed folder name when the Skill is installed under another name; absent means the Source directory name. */
+  readonly alias?: string;
   /** Optional user-provided fallback commands for installation and future updates. */
   readonly methods?: ProjectSkillMethods;
   /** Actual project installation location, when this selection has been installed. */

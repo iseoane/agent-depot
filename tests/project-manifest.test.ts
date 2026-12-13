@@ -159,6 +159,64 @@ test("records trustworthy resolved version evidence and a content baseline", () 
   assert.equal(legacy.skills[0]?.installation?.baseline, undefined);
 });
 
+test("round-trips an optional alias and split baseline while older records serialize unchanged", async () => {
+  const [builtin] = validManifest().skills;
+  const baseline = { algorithm: "sha256" as const, digest: "a".repeat(64) };
+  const sourceBaseline = { algorithm: "sha256" as const, digest: "b".repeat(64) };
+  const aliased = parseProjectManifest({
+    version: 1,
+    skills: [{
+      ...builtin,
+      alias: "architecture-copy",
+      installation: { path: ".agents/skills/architecture-copy", adopted: false, baseline, sourceBaseline },
+    }],
+  });
+
+  assert.equal(aliased.skills[0]?.alias, "architecture-copy");
+  assert.deepEqual(aliased.skills[0]?.installation, {
+    path: ".agents/skills/architecture-copy",
+    adopted: false,
+    baseline,
+    sourceBaseline,
+  });
+
+  await withManifestDirectory(async (directory) => {
+    const manifestPath = path.join(directory, "agent-depot.json");
+    const store = new ProjectManifestStore(manifestPath);
+    await store.save(aliased);
+    assert.deepEqual(await store.load(), aliased);
+
+    await store.save(validManifest());
+    const written = JSON.parse(await readFile(manifestPath, "utf8")) as { skills: Record<string, unknown>[] };
+    assert.deepEqual(Object.keys(written.skills[0]!), ["source", "path", "version", "hosts"]);
+  });
+
+  for (const alias of ["nested/name", "..", "two words"]) {
+    assert.throws(
+      () => parseProjectManifest({ version: 1, skills: [{ ...builtin, alias }] }),
+      /skills\[0\]\.alias/,
+    );
+  }
+  assert.throws(
+    () => parseProjectManifest({ version: 1, skills: [{ ...builtin, aliasSource: "architecture-copy" }] }),
+    /unsupported field "aliasSource"/,
+  );
+  assert.throws(
+    () => parseProjectManifest({
+      version: 1,
+      skills: [{
+        ...builtin,
+        installation: {
+          path: ".agents/skills/architecture",
+          adopted: false,
+          sourceBaseline: { algorithm: "sha256", digest: "not-a-digest" },
+        },
+      }],
+    }),
+    /installation\.sourceBaseline\.digest/,
+  );
+});
+
 test("rejects version evidence that cannot identify the selected Source or baseline", () => {
   const builtin = validManifest().skills[0];
   const git = validManifest().skills[1];

@@ -137,6 +137,28 @@ test("export includes portable managed state without running App lifecycle comma
   assert.doesNotMatch(serializeProfile(result.profile), /installation|adopted|approvals/);
 });
 
+test("exports and round-trips a Skill alias while rejecting unknown selection keys", async t => {
+  const home = await mkdtemp(path.join(tmpdir(), "ad-profile-alias-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const operations = createSourceOperations({ homeDirectory: home, statePath: path.join(home, "sources.json") });
+  await operations.addUserGlobalInstallation!({
+    source: { kind: "builtin", id: "builtin:agent-depot" }, path: "doctor-md-agents", alias: "doctor-copy",
+    version: { policy: "latest" }, hosts: ["pi"],
+    installation: { path: ".agents/skills/doctor-copy", adopted: false },
+  });
+  const apps = createAppOperations({ recipesDirectory: path.join(home, "apps") });
+  const result = await buildProfileExport(operations, apps, { homeDirectory: home });
+  assert.deepEqual(result.profile.skills, [{
+    source: { kind: "builtin", id: "builtin:agent-depot" }, path: "doctor-md-agents", alias: "doctor-copy",
+    version: { policy: "latest" }, hosts: ["pi"],
+  }]);
+  assert.deepEqual(parseProfile(JSON.parse(serializeProfile(result.profile))), result.profile);
+  assert.throws(
+    () => parseProfile({ ...profile, skills: [{ ...profile.skills[0], aliasSource: "doctor-copy" }] }),
+    /skills\[0\]\.aliasSource: unsupported profile field/,
+  );
+});
+
 test("export writes Package declarations without receipts or installed state", async t => {
   const home = await mkdtemp(path.join(tmpdir(), "ad-profile-packages-"));
   t.after(() => rm(home, { recursive: true, force: true }));
