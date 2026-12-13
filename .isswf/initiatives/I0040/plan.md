@@ -145,13 +145,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V002 pass at 3b868b82313ce4035ed5f687d34fa1b2e688a50c; coordinator isswf-verify --tier job passed (typecheck, lint, test); e2e and pack are CI
 
 ## J010
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: TUI collision choice "install under another name": a third key `r` next to skip `s` and overwrite `o` asks for the name, then shows the previewed plan before confirmation.
 - Depends on: J008
 - Brief: [brief-r1.md](jobs/J010/brief-r1.md) (pending until prepared)
 - Blocker: None.
-- Next step: Worker run, then review.
+- Next step: None.
 
 ### Acceptance
 - The collision step lists the three choices; `r` prompts for a valid name, previews and installs the alias, leaving the colliding Skill byte-identical; invalid names are refused in the prompt.
@@ -167,3 +167,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Operator 2026-12-13, J006 product answers: rename both the folder and the `name:` field ("Carpeta y name:"); CLI `install --as <name>`; TUI third key plus name prompt on collision; one alias per record (identity stays Source and path).
 - Coordinator defaults 2026-12-13 (from J006, revisable by the operator): alias names follow lowercase kebab-case, 1-64 characters; the alias travels in Profile exports; App-owned exclusion applies to both the original and the alias name; Catalog and Installations show the alias with the Source path.
 - Operator 2026-12-13, J008: V003 F1 residual dismissed (a Source Skill whose `name:` holds only a comment is malformed; the reader already takes that comment as the name before J008, and an alias install leaves a valid `name:` with the chosen alias). V001 F6 not-material. Integrate J008.
+
+### Evidence
+
+- V002 pass at b264bdd34d283719a08d34f41840a56b438b2844; V003 delta pass at merge 5138cdd89f83cc86591dda2ff6b165db539adcc5; coordinator isswf-verify --tier job passed (typecheck, lint, test); e2e and pack are CI
