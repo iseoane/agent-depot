@@ -52,7 +52,7 @@ The version command is the only installed-version signal. After install or updat
 
 Agent Depot does not track, snapshot, or verify what an App writes, or edit Host configuration on its behalf. The App's own commands own those artifacts. Optional recipe-declared owned-skill names/globs exclude matching skills from unmanaged adoption/removal; this is a declarative filter, not path verification. Apps extend the existing CLI and TUI Installations/Updates flows without a new tab, top-level mode, or screen. Sources lists Skill Sources and App recipes in one windowed list with a kind column; Catalog and Installations label Source groups by repository name and start them collapsed.
 
-See [ADR 0007](docs/adr/0007-delegate-app-lifecycle-to-user-recipes.md) for the ownership boundary. Recipe-directory placement, exact CLI grammar, teardown-before-uninstall behavior, and approval mechanism details remain open in `.scratch/apps/spec.md`.
+Recipe-directory placement, exact CLI grammar, teardown-before-uninstall behavior, and approval mechanism details remain open in `.scratch/apps/spec.md`.
 
 ### Packages: delegated lifecycle
 
@@ -62,7 +62,7 @@ V1 Packages are Pi packages (a `pi` manifest key, or a `pi-package` keyword or a
 
 Commands are derived, never pasted, so nothing user-authored reaches the runner. Approval is a content-keyed receipt plus a per-run confirmation, keyed on a digest of the derived declaration (source, ref, coordinates, manifest digest, and the exact ordered argv). Installed version comes from the host, so `unknown` is a first-class status and is never rendered as `current`. A plan declares its blast radius rather than assuming a command touches one bundle, because a host-wide verb is one line away.
 
-A bundle that carries agent definitions or MCP servers reports them as `host-only` components and lets the host own them wholly; Agent Depot never adopts, removes, names, updates, or configures them. A bundle's own skills never become a second managed copy: the canonical `~/.agents/skills` location and the Claude symlink stay under the Skill engine, and no `package-*` module imports that engine. Ownership is active-only. A bundle reserves its declared Skills only while the user selected it or a host proves it installed, so an unselected or absent bundle leaves its Skills portable. A select or install that would duplicate a managed portable Skill fails with an actionable conflict instead of replacing it. See [ADR 0009](docs/adr/0009-delegate-package-lifecycle-to-host-clis.md) for the ownership boundary. The Package spec and design are in `.scratch/packages/spec.md` and `.scratch/packages/design.md`.
+A bundle that carries agent definitions or MCP servers reports them as `host-only` components and lets the host own them wholly; Agent Depot never adopts, removes, names, updates, or configures them. A bundle's own skills never become a second managed copy: the canonical `~/.agents/skills` location and the Claude symlink stay under the Skill engine, and no `package-*` module imports that engine. Ownership is active-only. A bundle reserves its declared Skills only while the user selected it or a host proves it installed, so an unselected or absent bundle leaves its Skills portable. A select or install that would duplicate a managed portable Skill fails with an actionable conflict instead of replacing it. The Package spec and design are in `.scratch/packages/spec.md` and `.scratch/packages/design.md`.
 
 ### Discover and select
 
@@ -155,7 +155,7 @@ Add-only import and the fifth **5 Import/Export** TUI tab are approved follow-up
 work: conflicts are skipped, existing choices never change, recipes arrive
 unapproved and Apps are never installed by import. This tab is the explicit
 exception to the existing no-new-tabs direction; App lifecycle stays in existing
-views. See [ADR 0008](docs/adr/0008-portable-user-global-profiles.md) and
+views. See
 [the Profile spec](.scratch/profile/spec.md).
 
 CLI export always writes `included: true`; discovery choices are transient, while
