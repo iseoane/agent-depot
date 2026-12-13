@@ -1411,13 +1411,100 @@ test("rolls back the canonical target when Claude symlink creation fails", async
         sourceAccess: accessFor(),
         fileSystem: baseFileSystem,
       }),
-      /Claude Skill directory link.*operation not permitted.*no duplicate managed copy.*rolled back/i,
+      /Claude Skill directory (?:junction|symlink).*operation not permitted.*no duplicate managed copy.*rolled back/i,
     );
     await assert.rejects(lstat(path.join(projectRoot, ".agents", "skills", "demo")), { code: "ENOENT" });
     await assert.rejects(lstat(path.join(projectRoot, ".claude", "skills", "demo")), { code: "ENOENT" });
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
+});
+
+function recordingLinkFileSystem(links: Array<{ readonly target: string; readonly type: "dir" | "junction" }>): ProjectInstallationFileSystem {
+  return {
+    lstat,
+    mkdir: async (candidate) => { await mkdir(candidate); },
+    writeFile: async (candidate, content) => { await writeFile(candidate, content, { flag: "wx" }); },
+    chmod,
+    symlink: async (target, candidate, type) => {
+      links.push({ target, type });
+      await directoryLink(target, candidate);
+    },
+    readlink,
+    rm: async (candidate) => { await rm(candidate, { recursive: true, force: true }); },
+    rmdir,
+  };
+}
+
+async function installLinkFailure(platform: NodeJS.Platform): Promise<string> {
+  const projectRoot = await makeProject();
+  try {
+    const error = await installProjectSkill({ selection, source, portableV1: true }, {
+      projectRoot,
+      sourceAccess: accessFor(),
+      platform,
+      fileSystem: { ...recordingLinkFileSystem([]), symlink: async () => { throw new Error("denied"); } },
+    }).then(() => undefined, (reason: unknown) => reason);
+    assert.ok(error instanceof Error, "the install must fail when the link cannot be created");
+    return error.message;
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+}
+
+test("the injected platform chooses the Claude directory link type and target form", async () => {
+  for (const [platform, expectedType] of [["win32", "junction"], ["linux", "dir"]] as const) {
+    const projectRoot = await makeProject();
+    const links: Array<{ readonly target: string; readonly type: "dir" | "junction" }> = [];
+    try {
+      await installProjectSkill({ selection, source, portableV1: true }, {
+        projectRoot,
+        sourceAccess: accessFor(),
+        fileSystem: recordingLinkFileSystem(links),
+        platform,
+      });
+      const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+      const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+      assert.equal(links.length, 1);
+      assert.equal(links[0]?.type, expectedType);
+      assert.equal(links[0]?.target, platform === "win32" ? canonicalPath : path.relative(path.dirname(claudePath), canonicalPath));
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true });
+    }
+  }
+});
+
+test("the win32 install failure names the directory junction, its path and the NTFS next step", async () => {
+  assert.match(await installLinkFailure("win32"),
+    /^Cannot create the Claude Skill directory junction at ".*[/\\]\.claude[/\\]skills[/\\]demo": denied\. Next step: check that the path is on a local NTFS volume and that the canonical directory exists\. No duplicate managed copy was created; the canonical installation was rolled back\.$/u);
+});
+
+test("the linux install failure names the symlink, its path and the symlink-permission next step", async () => {
+  assert.match(await installLinkFailure("linux"),
+    /^Cannot create the Claude Skill directory symlink at ".*[/\\]\.claude[/\\]skills[/\\]demo": denied\. Next step: check that this process can create directory symlinks in .*[/\\]\.claude[/\\]skills\. No duplicate managed copy was created; the canonical installation was rolled back\.$/u);
+});
+
+async function additionalExposureFailure(platform: NodeJS.Platform): Promise<string> {
+  const { error } = await adoptionScenario(async (_root, canonicalPath) => {
+    await writeDemoTree(canonicalPath);
+  }, {
+    hosts: ["pi", "claude"],
+    confirm: true,
+    platform,
+    fileSystem: adoptionFileSystem({ symlink: async () => { throw new Error("denied"); } }),
+  });
+  assert.ok(error instanceof Error, "the additional exposure must fail when the link cannot be created");
+  return error.message;
+}
+
+test("the win32 additional-exposure failure names the directory junction, its path and the NTFS next step", async () => {
+  assert.match(await additionalExposureFailure("win32"),
+    /^Cannot create the additional Claude Skill directory junction at ".*": denied\. Next step: check that the path is on a local NTFS volume and that the canonical directory exists\. No duplicate managed copy was created; no existing path was changed\.$/u);
+});
+
+test("the linux additional-exposure failure names the symlink, its path and the symlink-permission next step", async () => {
+  assert.match(await additionalExposureFailure("linux"),
+    /^Cannot create the additional Claude Skill directory symlink at ".*": denied\. Next step: check that this process can create directory symlinks in .*\. No duplicate managed copy was created; no existing path was changed\.$/u);
 });
 
 test("does not delete a concurrently replaced file during rollback and reports incomplete cleanup", async () => {
@@ -1804,7 +1891,7 @@ function adoptionFileSystem(overrides: Partial<ProjectInstallationFileSystem> = 
 
 async function adoptionScenario(
   prepare: (projectRoot: string, canonicalPath: string, claudePath: string) => Promise<void>,
-  options: { hosts?: ProjectSkillSelection["hosts"]; confirm?: boolean; fileSystem?: ProjectInstallationFileSystem } = {},
+  options: { hosts?: ProjectSkillSelection["hosts"]; confirm?: boolean; fileSystem?: ProjectInstallationFileSystem; platform?: NodeJS.Platform } = {},
 ): Promise<{ error: Error | undefined; projectRoot: string }> {
   const projectRoot = await makeProject();
   try {
@@ -1815,7 +1902,7 @@ async function adoptionScenario(
         source,
         portableV1: true,
         ...(options.confirm === true ? { confirmAdditionalHostExposure: true } : {}),
-      }, { projectRoot, sourceAccess: accessFor(), fileSystem: options.fileSystem ?? adoptionFileSystem() });
+      }, { projectRoot, sourceAccess: accessFor(), fileSystem: options.fileSystem ?? adoptionFileSystem(), platform: options.platform });
       return { error: undefined, projectRoot };
     } catch (error) {
       return { error: error as Error, projectRoot };
@@ -1878,5 +1965,5 @@ test("adoption reports a failing additional Claude symlink", async () => {
     confirm: true,
     fileSystem: adoptionFileSystem({ symlink: async () => { throw new Error("denied"); } }),
   });
-  assert.match(error?.message ?? "", /Cannot create the additional Claude Skill directory link at .*: denied\. No existing path was changed\.$/u);
+  assert.match(error?.message ?? "", /^Cannot create the additional Claude Skill directory (?:junction|symlink) at .*: denied\..*No duplicate managed copy was created; no existing path was changed\.$/u);
 });

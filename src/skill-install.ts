@@ -10,8 +10,10 @@ import {
 import { pathsOverlap } from "./path-safety.js";
 import { describeProjectTarget } from "./project-target.js";
 import {
+  claudeLinkTypeName,
   inspectProjectSkillInstallation,
   installProjectSkillTransaction,
+  existingLinkTypeName,
   planProjectSkillOverwrite,
   ProjectInstallationError,
   validateProjectSkillInstallationPreview,
@@ -257,8 +259,10 @@ export function outputInstallPreview(
   inspection: ProjectSkillInstallationInspection | undefined,
   overwrite: boolean,
   confirmed: boolean,
+  platform: NodeJS.Platform,
   managedRefusal?: string,
 ): void {
+  const linkName = claudeLinkTypeName(platform);
   const skillName = path.posix.basename(selection.path);
   const canonicalPath = path.join(projectRoot, ".agents", "skills", skillName);
   const claudePath = path.join(projectRoot, ".claude", "skills", skillName);
@@ -283,7 +287,7 @@ export function outputInstallPreview(
           output(`  overwrite backup: old Skill will be moved to a retained backup at ${backupPreviewPath(inspection.targetPath)} (generated at transaction time; never pruned automatically)`);
         } else {
           output("  overwrite plan:");
-          for (const action of writePlan.actions) output(`    ${describeOverwriteAction(action, inspection)}`);
+          for (const action of writePlan.actions) output(`    ${describeOverwriteAction(action, inspection, linkName)}`);
         }
         if (confirmed) {
           output("  collision handling: target will be replaced because --overwrite --yes was supplied");
@@ -328,7 +332,7 @@ export function outputInstallPreview(
   output(`  possible ${scope} locations:`);
   output(`    ${canonicalPath} (canonical Host location; safe inspection determines whether this is used)`);
   if (selection.hosts.includes("claude")) {
-    output(`    ${claudePath} (Claude Host location; fresh install exposes the canonical location by symlink with --yes)`);
+    output(`    ${claudePath} (Claude Host location; fresh install exposes the canonical location by ${linkName} with --yes)`);
   }
   if (method) {
     const cwd = path.resolve(projectRoot, method.cwd ?? ".");
@@ -352,6 +356,7 @@ export function overwriteOutcomeFor(
 function describeOverwriteAction(
   action: ProjectSkillOverwriteAction,
   inspection: ProjectSkillInstallationInspection,
+  linkName: "directory junction" | "directory symlink",
 ): string {
   switch (action.kind) {
     case "install":
@@ -359,13 +364,13 @@ function describeOverwriteAction(
     case "replace-with-backup":
       return action.path === inspection.canonicalPath
         ? `replace the colliding target at ${action.path}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}, and install the selected source files`
-        : `replace the Claude Skill directory at ${action.path} with a directory link to ${inspection.canonicalPath}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}`;
+        : `replace the Claude Skill directory at ${action.path} with a ${linkName} to ${inspection.canonicalPath}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}`;
     case "replace-link":
-      return `replace the Claude directory link at ${action.path} (current target: ${action.linkTarget}) with a directory link to ${inspection.canonicalPath}; the old link holds no data and is not backed up`;
+      return `replace the Claude ${existingLinkTypeName(action.linkType)} at ${action.path} (current target: ${action.linkTarget}) with a ${linkName} to ${inspection.canonicalPath}; the old link holds no data and is not backed up`;
     case "keep-link":
-      return `keep the Claude directory link at ${action.path} (already points to ${inspection.canonicalPath})`;
+      return `keep the Claude ${existingLinkTypeName(action.linkType)} at ${action.path} (already points to ${inspection.canonicalPath})`;
     case "create-link":
-      return `create the Claude directory link at ${action.path} -> ${inspection.canonicalPath}`;
+      return `create the Claude ${linkName} at ${action.path} -> ${inspection.canonicalPath}`;
   }
 }
 
@@ -628,7 +633,8 @@ export function outputSingleInstallPreview(plan: SingleInstallPlan, output: (lin
     ? undefined
     : managedOverlapRefusal(context.existing, selection, inspection, context.root);
   for (const line of projectTarget) output(line);
-  outputInstallPreview(selection, source, context.root, output, resolved.files, resolved.method, request.scope, inspection, request.overwrite, request.confirmed, managedRefusal);
+  const platform = context.environment.installationOptions?.platform ?? process.platform;
+  outputInstallPreview(selection, source, context.root, output, resolved.files, resolved.method, request.scope, inspection, request.overwrite, request.confirmed, platform, managedRefusal);
 }
 
 /**

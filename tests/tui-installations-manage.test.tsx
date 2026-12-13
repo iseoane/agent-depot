@@ -16,6 +16,7 @@ import {
 } from "../src/project-manifest.js";
 import { skillTreeBaseline, type SkillTreeFile } from "../src/skill-discovery.js";
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceOperations } from "../src/sources.js";
+import { prepareHostAddition } from "../src/tui/catalog-installs.js";
 import type { TuiEnvironment } from "../src/tui/environment.js";
 import { InstallationsView } from "../src/tui/installations-view.js";
 import { animatedClock } from "./animated-clock.js";
@@ -271,6 +272,16 @@ test("u with all hosts chosen removes the whole installation", async (t) => {
   await waitForFrame(view.lastFrame, /Removed demo/);
   assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
   view.unmount();
+});
+
+test("the TUI host-add preview names the platform's Claude link type", async (t) => {
+  const f = await fixture(t, ["pi"]);
+  const skill = { sourceId: BUILT_IN_SOURCE.id, path: "portable/demo", name: "demo", description: "Demo skill" };
+  const installed = { global: await f.operations.listUserGlobalInstallations!(), project: [], sources: [BUILT_IN_SOURCE], unmanagedNames: new Set<string>() };
+  for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+    const prepared = await prepareHostAddition(f.operations, { ...f.environment, installationOptions: { platform } }, skill, installed, ["claude"]);
+    assert.ok(prepared.preview.some((line) => line.includes(`as a ${wording} to`)), prepared.preview.join("\n"));
+  }
 });
 
 for (const trigger of ["h", "i"]) {
