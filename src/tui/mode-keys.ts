@@ -95,18 +95,24 @@ export function answerPaged(
   else answerYesNo(input, key, () => { if (viewport.reachedEnd) outcome.yes(); }, outcome.no);
 }
 
-/** What a key did to the fixed-version text input. */
-export type VersionInputOutcome =
+/** What a key did to a single-line text input. */
+export type TextInputOutcome =
   | { readonly kind: "cancel" }
   | { readonly kind: "submit" }
   | { readonly kind: "edit"; readonly value: string }
   | { readonly kind: "ignore" };
 
-/** Esc cancels, Enter submits a valid version, backspace deletes, any other plain key is typed. */
-export function versionInputKey(value: string, input: string, key: Key): VersionInputOutcome {
+/** Esc cancels, Enter submits, backspace deletes, any other plain key is typed. */
+export function textInputKey(value: string, input: string, key: Key): TextInputOutcome {
   if (key.escape) return { kind: "cancel" };
-  if (key.return) return isValidFixedVersion(value) ? { kind: "submit" } : { kind: "ignore" };
+  if (key.return) return { kind: "submit" };
   if (key.backspace || key.delete) return { kind: "edit", value: value.slice(0, -1) };
   if (input !== "" && !key.ctrl && !key.meta) return { kind: "edit", value: value + input };
   return { kind: "ignore" };
+}
+
+/** The fixed-version input: Enter submits only a valid version. */
+export function versionInputKey(value: string, input: string, key: Key): TextInputOutcome {
+  const outcome = textInputKey(value, input, key);
+  return outcome.kind === "submit" && !isValidFixedVersion(value) ? { kind: "ignore" } : outcome;
 }
