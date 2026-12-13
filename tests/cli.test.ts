@@ -1338,7 +1338,7 @@ test("previews and keeps a Claude link that points to the replaced canonical tre
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
     try {
       await mkdir(path.dirname(claudePath), { recursive: true });
-      await directoryLink(path.relative(path.dirname(claudePath), canonicalPath), claudePath);
+      await directoryLink(path.resolve(canonicalPath), claudePath);
     } catch (error) {
       if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
         t.skip("symbolic links are unavailable in this environment");
@@ -1354,19 +1354,20 @@ test("previews and keeps a Claude link that points to the replaced canonical tre
       stderr: (line: string) => errors.push(line),
     };
     const args = ambiguousInstallArgs();
-    const existingWording = process.platform === "win32" ? "directory junction" : "directory symlink";
+    const existingWording = process.platform === "win32" ? "directory link" : "directory symlink";
 
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
     assert.match(preview, /replace the colliding target at .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
-    assert.match(preview, /keep the Claude (?:directory junction|directory symlink) at .*\.claude.*skills.*demo/i);
-    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+    assert.ok(preview.includes(`keep the Claude ${existingWording} at ${claudePath}`), preview);
+    // A directory symlink may store the absolute target form of a junction, so the
+    // fixture cannot establish the existing Windows type; only the new link is typed.
+    for (const [platform, wording] of [["win32", "directory link"], ["linux", "directory symlink"]] as const) {
       const platformOutput: string[] = [];
       const platformErrors: string[] = [];
       assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
       assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
-      assert.ok(platformOutput.some((line) => line.includes(`keep the Claude ${existingWording} at`)), platformOutput.join("\n"));
-      assert.ok(!platformOutput.some((line) => wording !== existingWording && line.includes(`keep the Claude ${wording} at`)), platformOutput.join("\n"));
+      assert.ok(platformOutput.some((line) => line.includes(`keep the Claude ${wording} at`)), platformOutput.join("\n"));
     }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
     assert.match(errors[0] ?? "", /Installation not confirmed/);
@@ -1386,6 +1387,34 @@ test("previews and keeps a Claude link that points to the replaced canonical tre
   }
 });
 
+test("names an existing relative Claude link as a symlink on the injected win32 platform", { skip: process.platform === "win32" ? "a relative directory symlink needs privileged creation on Windows" : false }, async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-relative-existing-link-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await symlink(path.relative(path.dirname(claudePath), canonicalPath), claudePath, "dir");
+    assert.equal(await runCli([...ambiguousInstallArgs(), "--overwrite"], {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+      installationOptions: { platform: "win32" },
+    }), 1);
+    assert.match(errors.join("\n"), /Installation not confirmed/u);
+    const previewText = output.join("\n");
+    assert.ok(previewText.includes(`keep the Claude directory symlink at ${claudePath}`), previewText);
+    assert.ok(!previewText.includes("keep the Claude directory link at"), previewText);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
 test("previews and replaces a Claude link that points elsewhere without a backup", async (t) => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-foreign-link-"));
   const unrelatedRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-ambiguous-foreign-target-"));
@@ -1399,7 +1428,7 @@ test("previews and replaces a Claude link that points elsewhere without a backup
     await writeFile(path.join(unrelatedRoot, "SKILL.md"), "unrelated skill", "utf8");
     try {
       await mkdir(path.dirname(claudePath), { recursive: true });
-      await directoryLink(path.relative(path.dirname(claudePath), unrelatedRoot), claudePath);
+      await directoryLink(unrelatedRoot, claudePath);
     } catch (error) {
       if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
         t.skip("symbolic links are unavailable in this environment");
@@ -1415,17 +1444,18 @@ test("previews and replaces a Claude link that points elsewhere without a backup
       stderr: (line: string) => errors.push(line),
     };
     const args = ambiguousInstallArgs();
-    const existingWording = process.platform === "win32" ? "directory junction" : "directory symlink";
+    const existingWording = process.platform === "win32" ? "directory link" : "directory symlink";
 
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
-    assert.match(preview, /replace the Claude (?:directory junction|directory symlink) at .*\.claude.*skills.*demo \(current target: .*\) with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo; the old link holds no data and is not backed up/i);
-    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+    assert.ok(preview.includes(`replace the Claude ${existingWording} at ${claudePath} (current target: `), preview);
+    assert.match(preview, /with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo; the old link holds no data and is not backed up/i);
+    for (const [platform, [existing, created]] of [["win32", ["directory link", "directory junction"]], ["linux", ["directory symlink", "directory symlink"]]] as const) {
       const platformOutput: string[] = [];
       const platformErrors: string[] = [];
       assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
       assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
-      assert.ok(platformOutput.some((line) => line.includes(`replace the Claude ${existingWording} at`) && line.includes(`with a ${wording} to`)), platformOutput.join("\n"));
+      assert.ok(platformOutput.some((line) => line.includes(`replace the Claude ${existing} at`) && line.includes(`with a ${created} to`)), platformOutput.join("\n"));
     }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
     assert.match(errors[0] ?? "", /Installation not confirmed/);
