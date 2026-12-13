@@ -15,12 +15,12 @@ Applied per delegation through the Agent tool's `model`/`effort` parameters
 | Role | Model | Effort |
 | --- | --- | --- |
 | isswf-worker | pi-launch → Pi entry (nan/deepseek-v4-flash) | high |
-| isswf-reviewer | opus (Opus 5.5) | medium |
+| isswf-reviewer | pi-launch → Pi entry (openai-codex/gpt-6.2-sol) | medium |
 | isswf-researcher | pi-launch → Pi entry (nan/deepseek-v4-flash) | high |
 | isswf-planner | opus (Opus 5.5) | low |
 
 Operator 2026-12-12: worker and researcher run through `tools/isswf-pi-launch.mjs`
-on their Pi entries (`routes.claude` = `pi-launch` in `dispatch-selection.json`).
+on their Pi entries; operator 2026-12-13: the reviewer too (`--agent isswf-reviewer`) (`routes.claude` = `pi-launch` in `dispatch-selection.json`).
 
 ## Delivery
 
