@@ -845,14 +845,13 @@ async function readLinkText(candidate: string, fileSystem: ProjectInstallationFi
  * a directory, so it is not the managed link. The final leaf may be absent
  * because this transaction installs it.
  *
- * A win32 spelling difference is not a different Skill: the same directory may be
- * written with either separator, with any drive-letter or path case, or with an
- * 8.3 short name in any component. When both paths exist the filesystem decides:
- * `realpath` returns the real casing, so two distinct case variants stay
- * distinct, and the resolution must reach the canonical directory without
- * passing through another link entry, so a differently named alias beside it
- * stays foreign. The folded text key decides only when the filesystem cannot
- * answer, such as a canonical leaf this transaction has not created yet.
+ * A win32 spelling difference is not a different Skill, but the filesystem must
+ * prove it: when both paths resolve, `realpath` returns the real casing, so two
+ * distinct case variants stay distinct, and the resolution must reach the
+ * canonical directory without passing through any other link entry, so a
+ * differently named or differently cased alias stays foreign. Only a canonical
+ * leaf this transaction has not created yet falls back to the folded text, and a
+ * lookup that fails for another reason is never managed.
  */
 async function linkNamesCanonicalSkill(
   linkPath: string,
@@ -873,18 +872,44 @@ async function linkNamesCanonicalSkill(
   if (platform !== "win32") return resolved === canonicalPath;
   if (resolved === canonicalPath) return true;
   const resolveRealPath = fileSystem.realpath;
-  if (resolveRealPath === undefined) return windowsLinkSpelling(linkPath, linkTarget, canonicalPath);
+  if (resolveRealPath === undefined) return false;
   // `resolved` keeps the host's separator style, which is the link's own on a
   // Windows host, so `realpath` receives the path that filesystem accepts.
-  const realPath = (candidate: string) => resolveRealPath(candidate).catch(() => undefined);
   const [realResolved, realCanonical] = await Promise.all([
-    realPath(resolved),
-    realPath(canonicalPath),
+    realPathOutcome(resolveRealPath, resolved),
+    realPathOutcome(resolveRealPath, canonicalPath),
   ]);
-  if (realResolved !== undefined && realCanonical !== undefined) {
-    return realResolved === realCanonical && !await pathPassesThroughLinkEntry(resolved, canonicalPath, fileSystem);
+  if (realCanonical.kind === "absent") {
+    // Nothing exists at the canonical leaf yet, so no resolution can prove the
+    // spelling; the transaction installs that leaf and replaces a non-literal
+    // link rather than keeping it.
+    return realResolved.kind !== "unavailable" && windowsLinkSpelling(linkPath, linkTarget, canonicalPath);
   }
-  return windowsLinkSpelling(linkPath, linkTarget, canonicalPath);
+  if (realCanonical.kind === "unavailable" || realResolved.kind !== "resolved") return false;
+  return realResolved.path === realCanonical.path &&
+    !await pathPassesThroughLinkEntry(resolved, canonicalPath, fileSystem);
+}
+
+/** The resolver's answer for a path: its real spelling, no entry (ENOENT), or a failed lookup. */
+type RealPathOutcome =
+  | { readonly kind: "resolved"; readonly path: string }
+  | { readonly kind: "absent" }
+  | { readonly kind: "unavailable" };
+
+async function realPathOutcome(
+  resolve: (candidate: string) => Promise<string>,
+  candidate: string,
+): Promise<RealPathOutcome> {
+  try {
+    return { kind: "resolved", path: await resolve(candidate) };
+  } catch (error) {
+    return isMissing(error) ? { kind: "absent" } : { kind: "unavailable" };
+  }
+}
+
+/** Whether the link's stored target text resolves to the canonical path with no spelling difference. */
+function linkTextNamesCanonical(linkPath: string, linkTarget: string, canonicalPath: string): boolean {
+  return path.resolve(path.dirname(linkPath), linkTarget) === canonicalPath;
 }
 
 /** Whether `path.win32` resolves the link's own text to a case/separator spelling of the canonical path. */
@@ -894,8 +919,8 @@ function windowsLinkSpelling(linkPath: string, linkTarget: string, canonicalPath
 
 /**
  * Whether `resolved` reaches the canonical directory through an entry that is
- * itself a link. A component that differs from the canonical spelling must be a
- * real directory entry (such as an 8.3 short name), not an alias hop.
+ * itself a link. Every component must be a real directory entry (such as an 8.3
+ * short name or a differently cased spelling), not an alias hop.
  */
 async function pathPassesThroughLinkEntry(
   resolved: string,
@@ -909,10 +934,8 @@ async function pathPassesThroughLinkEntry(
   const canonicalParts = canonicalPath.slice(canonicalRoot.length).split(path.sep).filter((part) => part !== "");
   if (resolvedParts.length !== canonicalParts.length) return true;
   let prefix = resolvedRoot;
-  for (let index = 0; index < resolvedParts.length; index += 1) {
-    const part = resolvedParts[index]!;
+  for (const part of resolvedParts) {
     prefix = path.join(prefix, part);
-    if (part.toLowerCase() === canonicalParts[index]!.toLowerCase()) continue;
     const information = await fileSystem.lstat(prefix).catch(() => undefined);
     if (information === undefined || information.isSymbolicLink()) return true;
   }
@@ -1266,7 +1289,11 @@ export function planProjectSkillOverwrite(
   } else if (claude.status === "collision") {
     if (claude.collision?.reason === "symbolic-link") {
       if (claude.linkTarget === undefined || claude.linkType === undefined) refuseUnsafeOverwrite(claude.path, "symbolic-link");
-      actions.push(claude.linkResolvesToCanonical === true
+      // A link is kept without writing only when its own target text names the
+      // canonical path with no spelling difference; any other spelling that
+      // reaches it is replaced through the previewed replace-link plan.
+      actions.push(claude.linkResolvesToCanonical === true &&
+        linkTextNamesCanonical(claude.path, claude.linkTarget, inspection.canonicalPath)
         ? { kind: "keep-link", path: claude.path, linkTarget: claude.linkTarget, linkType: claude.linkType }
         : {
           kind: "replace-link",
@@ -1645,35 +1672,11 @@ async function createManagedClaudeLink(canonicalPath: string, claudePath: string
   progress.undo.push({ kind: "created", created });
 }
 
-/** Whether a link the plan keeps still resolves to the directory the transaction installed. */
-async function linkStillExposesDirectory(
-  linkPath: string,
-  directoryPath: string,
-  fileSystem: ProjectInstallationFileSystem,
-): Promise<boolean> {
-  const resolveRealPath = fileSystem.realpath;
-  if (resolveRealPath === undefined) return true;
-  const [realLink, realDirectory] = await Promise.all([
-    resolveRealPath(linkPath).catch(() => undefined),
-    resolveRealPath(directoryPath).catch(() => undefined),
-  ]);
-  return realLink !== undefined && realLink === realDirectory;
-}
-
 async function executeOverwriteAction(action: ProjectSkillOverwriteAction, context: OverwriteActionContext): Promise<void> {
   const { inspection, canonicalPath, stagePath, backups, progress, fileSystem } = context;
   if (action.kind === "keep-link") {
-    // A link recognized through a non-literal spelling can follow the replaced
-    // directory instead of the new Skill, so re-check where it resolves now.
-    if (await linkStillExposesDirectory(action.path, canonicalPath, fileSystem)) return;
-    await unlinkManagedSymlink(action.path, fileSystem);
-    progress.undo.push({
-      kind: "removed-link",
-      targetPath: action.path,
-      linkTarget: action.linkTarget,
-      linkType: action.linkType,
-    });
-    await createManagedClaudeLink(canonicalPath, action.path, context);
+    // The plan keeps only a link whose own target text is the canonical path, so
+    // the swap at that path leaves it exposed without a write.
     return;
   }
   if (action.kind === "replace-link") {
