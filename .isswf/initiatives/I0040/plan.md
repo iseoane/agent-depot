@@ -84,7 +84,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Status: in-progress
 - Size: S
 - Objective: Research installing a colliding Skill under another name as a managed alias (folder and `name:` rewritten, Source identity kept, rename reapplied on updates) and recommend follow-up jobs.
-- Depends on: None.
+- Depends on: None
 - Brief: [brief-r1.md](jobs/J006/brief-r1.md)
 - Blocker: None.
 - Next step: Pi researcher run; then plan the follow-up jobs and ask the product questions.
