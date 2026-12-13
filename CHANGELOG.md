@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `agent-depot install <skill> --as <name>` installs a Skill under a lowercase kebab-case alias in project or user-global scope: `.agents/skills/<alias>` holds the tree with only the `name:` frontmatter value of `SKILL.md` rewritten, the Claude link uses the alias, and the record stores the alias, the Source digest and the installed digest so `update check` reports the new installation as current. The preview shows the alias, folder, link and name rewrite. It refuses an invalid alias, an alias that is an existing folder or another managed installation, an App-owned Skill under either the original or the alias name, and `--as` with `--manifest`; Package-owned refusals are unchanged.
+
 ### Fixed
 
 - Full removal of a Skill unlinks its Claude directory link instead of passing the link to the recursive delete, so removal never deletes through a junction or another link into the canonical directory.

@@ -405,6 +405,35 @@ export function parseSkillFrontmatter(content: string): { name: string; descript
   return { name, description };
 }
 
+/**
+ * Rewrites only the top-level `name:` frontmatter value, preserving every other
+ * byte and the document's line endings. Returns undefined when the document has
+ * no frontmatter `name:` field to rewrite.
+ */
+export function rewriteSkillFrontmatterName(content: Uint8Array, name: string): Uint8Array | undefined {
+  const text = Buffer.from(content).toString("utf8");
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  // Even indexes are lines, odd indexes are their separators, so joining them
+  // restores the original bytes outside the rewritten value.
+  const parts = text.slice(bom.length).split(/(\r\n|\r|\n)/u);
+  if (!/^---\s*$/u.test(parts[0] ?? "")) {
+    return undefined;
+  }
+  let rewritten = false;
+  for (let index = 2; index < parts.length; index += 2) {
+    const line = parts[index] ?? "";
+    if (/^(?:---|\.\.\.)\s*$/u.test(line)) {
+      break;
+    }
+    const match = /^(name\s*:\s*)(.*)$/u.exec(line);
+    if (match) {
+      parts[index] = `${match[1]}${name}`;
+      rewritten = true;
+    }
+  }
+  return rewritten ? Buffer.from(`${bom}${parts.join("")}`, "utf8") : undefined;
+}
+
 async function readSelectedSkillDirectory(
   root: string,
   selectedPath: string,
