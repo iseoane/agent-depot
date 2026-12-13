@@ -149,7 +149,7 @@ const USAGE = [
   "  agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]",
   "  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]",
   "  agent-depot discover <source-id> [source-id...]",
-  "  agent-depot install --scope <project|user-global> --source <id> --skill <path> --as <name> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
+  "  agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
   "  agent-depot install --scope project --manifest --portable-v1 [--overwrite] [--yes] [--confirm-additional-host] [--project <path>]",
   "    --yes confirms the install; replacing a colliding Skill requires --overwrite and --yes together.",
   "  agent-depot update check --scope <project|user-global> [--package <selection>...] [--project <path>]",
@@ -182,7 +182,7 @@ const USAGE = [
   "  --verbose  stream the full child output (npm, pi, git, App commands) to stderr line by line as it runs,",
   "             instead of a spinner and the last few lines; stdout is unchanged.",
 ].join("\n");
-const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> --as <name> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
+const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
 const DISCOVER_USAGE = "Usage: agent-depot discover <source-id> [source-id...]\nSelect at least one Source ID explicitly; run `agent-depot source list` to see registered Sources";
 const REMOVE_SOURCE_USAGE = "Usage: agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]";
 const MIGRATE_SOURCE_USAGE = "Usage: agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]";
@@ -1680,6 +1680,7 @@ interface InstallDraft {
   project?: string;
   sourceId?: string;
   skillPath?: string;
+  skillPathCount?: number;
   alias?: string;
   versionValue?: string;
   ref?: string;
@@ -1706,7 +1707,7 @@ const INSTALL_VALUE_OPTIONS = new Map<string, (draft: InstallDraft, value: strin
   ["--scope", (draft, value) => { draft.scope = value; }],
   ["--project", (draft, value) => { draft.project = value; }],
   ["--source", (draft, value) => { draft.sourceId = value; }],
-  ["--skill", (draft, value) => { draft.skillPath = value; }],
+  ["--skill", (draft, value) => { draft.skillPath = value; draft.skillPathCount = (draft.skillPathCount ?? 0) + 1; }],
   ["--as", (draft, value) => { draft.alias = value; }],
   ["--host", (draft, value) => { collectHosts(draft.hosts, value); }],
   ["--version", (draft, value) => { draft.versionValue = value; }],
@@ -1762,6 +1763,9 @@ function finalizeInstallOptions(draft: InstallDraft): InstallOptions {
   }
   if (alias !== undefined && skillPath === undefined) {
     throw new CliUsageError("--as requires one --skill selection");
+  }
+  if (alias !== undefined && (draft.skillPathCount ?? 0) > 1) {
+    throw new CliUsageError("--as installs one Skill at a time; pass a single --skill selection");
   }
   const selectsSkill = sourceId !== undefined || skillPath !== undefined || ref !== undefined || hosts.length > 0;
   if (fromManifest) {

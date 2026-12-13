@@ -2102,7 +2102,7 @@ async function readAndValidateTree(
       if (rewritten === undefined) {
         throw new ProjectInstallationError(
           "unsafe-skill-tree",
-          `Skill ${JSON.stringify(skillName)} has no SKILL.md frontmatter name field to rewrite as alias ${JSON.stringify(request.selection.alias)}`,
+          `Skill ${JSON.stringify(skillName)} has no single-line SKILL.md frontmatter name value to rewrite as alias ${JSON.stringify(request.selection.alias)}`,
         );
       }
       content = rewritten;

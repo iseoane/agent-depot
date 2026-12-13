@@ -322,13 +322,20 @@ function compareCanonical(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** One top-level `key: value` line; the value is the rest of the line, any comment included. */
+const FRONTMATTER_ENTRY = /^(?<key>[A-Za-z][A-Za-z0-9_-]*)\s*:\s*(?<value>.*)$/u;
+const FRONTMATTER_ENTRY_PREFIX = /^(?<key>[A-Za-z][A-Za-z0-9_-]*)\s*:\s*/u;
+/** A `|` or `>` header, whose scalar continues on the following indented lines. */
+const FRONTMATTER_BLOCK_SCALAR = /^[|>][+-]?\d*\s*$/u;
+const FRONTMATTER_DELIMITER = /^(?:---|\.\.\.)\s*$/u;
+
 /** Collects scalar frontmatter values up to the closing delimiter; undefined when malformed or unclosed. */
 function readFrontmatterValues(lines: readonly string[]): Map<string, string | boolean> | undefined {
   const values = new Map<string, string | boolean>();
   let index = 1;
   while (index < lines.length) {
     const line = lines[index];
-    if (/^(?:---|\.\.\.)\s*$/u.test(line)) {
+    if (FRONTMATTER_DELIMITER.test(line)) {
       return values;
     }
     if (line.trim() === "" || /^\s*#/u.test(line)) {
@@ -347,7 +354,7 @@ function readFrontmatterValues(lines: readonly string[]): Map<string, string | b
 /** Reads one top-level entry starting at index and returns the next index, or undefined when malformed. */
 function readFrontmatterEntry(lines: readonly string[], index: number, values: Map<string, string | boolean>): number | undefined {
   const line = lines[index];
-  const match = /^(?<key>[A-Za-z][A-Za-z0-9_-]*)\s*:\s*(?<value>.*)$/u.exec(line);
+  const match = FRONTMATTER_ENTRY.exec(line);
   if (!match || line.startsWith(" ") || line.startsWith("\t")) {
     return undefined;
   }
@@ -361,7 +368,7 @@ function readFrontmatterEntry(lines: readonly string[], index: number, values: M
     return consumeNestedMapping(lines, index + 1);
   }
 
-  if (/^[|>][+-]?\d*\s*$/u.test(rawValue)) {
+  if (FRONTMATTER_BLOCK_SCALAR.test(rawValue)) {
     const block: string[] = [];
     let next = index + 1;
     while (next < lines.length) {
@@ -406,9 +413,9 @@ export function parseSkillFrontmatter(content: string): { name: string; descript
 }
 
 /**
- * Rewrites only the top-level `name:` frontmatter value, preserving every other
- * byte and the document's line endings. Returns undefined when the document has
- * no frontmatter `name:` field to rewrite.
+ * Rewrites only the top-level `name:` frontmatter value as a string scalar,
+ * preserving every other byte and the document's line endings. Returns
+ * undefined when the document has no single-line `name:` value to rewrite.
  */
 export function rewriteSkillFrontmatterName(content: Uint8Array, name: string): Uint8Array | undefined {
   const text = Buffer.from(content).toString("utf8");
@@ -419,19 +426,79 @@ export function rewriteSkillFrontmatterName(content: Uint8Array, name: string): 
   if (!/^---\s*$/u.test(parts[0] ?? "")) {
     return undefined;
   }
-  let rewritten = false;
+  let found = false;
   for (let index = 2; index < parts.length; index += 2) {
     const line = parts[index] ?? "";
-    if (/^(?:---|\.\.\.)\s*$/u.test(line)) {
+    if (FRONTMATTER_DELIMITER.test(line)) {
       break;
     }
-    const match = /^(name\s*:\s*)(.*)$/u.exec(line);
-    if (match) {
-      parts[index] = `${match[1]}${name}`;
-      rewritten = true;
+    const prefix = FRONTMATTER_ENTRY_PREFIX.exec(line);
+    if (prefix?.groups?.key !== "name") {
+      continue;
     }
+    if (found) {
+      // A second top-level name entry makes the value ambiguous; refuse rather than guess.
+      return undefined;
+    }
+    const rest = line.slice(prefix[0].length);
+    const end = singleLineScalarEnd(rest);
+    if (end === undefined) {
+      return undefined;
+    }
+    parts[index] = `${prefix[0]}${serializeSkillName(name)}${rest.slice(end)}`;
+    found = true;
   }
-  return rewritten ? Buffer.from(`${bom}${parts.join("")}`, "utf8") : undefined;
+  return found ? Buffer.from(`${bom}${parts.join("")}`, "utf8") : undefined;
+}
+
+/** The end of the scalar in `rest`, excluding trailing spaces and a comment; undefined for a block or missing value. */
+function singleLineScalarEnd(rest: string): number | undefined {
+  const trimmed = rest.trim();
+  if (trimmed === "" || trimmed.startsWith("#") || FRONTMATTER_BLOCK_SCALAR.test(trimmed)) {
+    return undefined;
+  }
+  if (rest.startsWith("\"") || rest.startsWith("'")) {
+    const end = quotedScalarEnd(rest);
+    if (end === undefined) {
+      return undefined;
+    }
+    const suffix = rest.slice(end);
+    return suffix.trim() === "" || /^[ \t]+#/u.test(suffix) ? end : undefined;
+  }
+  const comment = /[ \t]+#/u.exec(rest);
+  let end = comment?.index ?? rest.length;
+  while (end > 0 && (rest[end - 1] === " " || rest[end - 1] === "\t")) {
+    end -= 1;
+  }
+  return end;
+}
+
+/** Returns the index just after a closed quoted scalar, or undefined when the quote is unclosed. */
+function quotedScalarEnd(rest: string): number | undefined {
+  const quote = rest[0];
+  let index = 1;
+  while (index < rest.length) {
+    if (quote === "\"" && rest[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (rest[index] === quote) {
+      if (quote === "'" && rest[index + 1] === "'") {
+        index += 2;
+        continue;
+      }
+      return index + 1;
+    }
+    index += 1;
+  }
+  return undefined;
+}
+
+/** Reserved words and a leading digit make a bare scalar a non-string for YAML consumers. */
+const PLAIN_SCALAR_NAME = /^(?!true$|false$|null$|yes$|no$|on$|off$|y$|n$)[a-z][a-z0-9-]*$/u;
+
+function serializeSkillName(name: string): string {
+  return PLAIN_SCALAR_NAME.test(name) ? name : JSON.stringify(name);
 }
 
 async function readSelectedSkillDirectory(
@@ -647,7 +714,7 @@ function consumeNestedMapping(lines: readonly string[], start: number, depth = 0
       index += 1;
       continue;
     }
-    if (/^(?:---|\.\.\.)\s*$/u.test(line) || !/^\s/u.test(line)) {
+    if (FRONTMATTER_DELIMITER.test(line) || !/^\s/u.test(line)) {
       break;
     }
     if (/^\t/u.test(line)) {

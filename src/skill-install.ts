@@ -55,7 +55,7 @@ import { CliUsageError } from "./usage-error.js";
  * resolve, inspect, preview, then execute. Used by the CLI and the TUI.
  */
 
-const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> --as <name> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
+const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
 
 /** Installation options that are not part of the Skill selection. */
 export interface InstallOptionsSubset {
@@ -748,7 +748,7 @@ function assertAliasAvailable(
     throw new CliUsageError(`Cannot install Skill ${JSON.stringify(selection.path)} as ${JSON.stringify(alias)} because ${JSON.stringify(existing.path)} already exists; choose another name; no path was changed`);
   }
   const managed = context.existing.find((record) => record.installation !== undefined &&
-    path.posix.basename(record.installation.path) === alias);
+    path.posix.basename(record.installation.path).toLowerCase() === alias.toLowerCase());
   if (managed !== undefined) {
     throw new CliUsageError(`Cannot install Skill ${JSON.stringify(selection.path)} as ${JSON.stringify(alias)} because the alias is already managed by Skill ${JSON.stringify(managed.path)}; choose another name; no path was changed`);
   }
