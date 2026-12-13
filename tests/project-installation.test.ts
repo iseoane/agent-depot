@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, readdir, rename, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, readdir, realpath, rename, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -763,12 +763,13 @@ test("restores a replaced Claude directory link when the managed link is not cre
   const unrelatedRoot = await makeProject();
   const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const originalLinkText = `${unrelatedRoot}${path.sep}.`;
   try {
     await writeDemoTree(canonicalPath);
     await writeFile(path.join(unrelatedRoot, "SKILL.md"), "unrelated skill");
     try {
       await mkdir(path.dirname(claudePath), { recursive: true });
-      await directoryLink(unrelatedRoot, claudePath);
+      await symlink(originalLinkText, claudePath, process.platform === "win32" ? "junction" : "dir");
     } catch (error) {
       if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
         t.skip("symbolic links are unavailable in this environment");
@@ -798,10 +799,50 @@ test("restores a replaced Claude directory link when the managed link is not cre
 
     assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
     assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), unrelatedRoot);
+    // The rollback recreates the user's exact link text, not a normalized target.
+    if (process.platform !== "win32") assert.equal(await readlink(claudePath), originalLinkText);
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
     await rm(unrelatedRoot, { recursive: true, force: true });
+  }
+});
+
+test("does not keep a Claude link that only lexically resolves to the canonical path", async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const originalLinkText = path.join(path.dirname(canonicalPath), "missing", "..", "demo");
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await symlink(originalLinkText, claudePath, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    // The link text normalizes to the canonical path, but the missing directory
+    // makes it dangling, so it does not resolve to the canonical Skill.
+    await assert.rejects(realpath(claudePath));
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal(await realpath(claudePath), await realpath(canonicalPath));
+    assert.deepEqual(await retainedBackups(path.dirname(claudePath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
   }
 });
 
@@ -1068,7 +1109,10 @@ test("rolls back an overwrite when the replacement move fails", async () => {
     chmod,
     symlink,
     readlink,
-    rm: async (candidate: string) => { await rm(candidate, { recursive: true, force: true }); },
+    rm: async (candidate: string) => {
+      if (candidate.includes(".agent-depot-overwrite-")) throw new Error("stage removal denied");
+      await rm(candidate, { recursive: true, force: true });
+    },
     rmdir,
     rename: async (from: string, to: string) => {
       renames += 1;
@@ -1087,8 +1131,9 @@ test("rolls back an overwrite when the replacement move fails", async () => {
         sourceAccess: accessFor(),
         fileSystem: base,
       }),
-      /replacement move failed/i,
+      /replacement move failed.*could not remove staging tree/,
     );
+    // A failed stage cleanup does not veto restoring the backup to its original path.
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "locally owned");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
