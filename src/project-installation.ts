@@ -1179,15 +1179,24 @@ function targetLocation(inspection: ProjectSkillInstallationInspection): Project
 }
 
 function assertNoOverlappingOverwritePaths(paths: readonly string[], protectedPaths: readonly string[]): void {
-  const candidates = [...paths, ...protectedPaths].map((candidate) => path.resolve(candidate));
-  for (let leftIndex = 0; leftIndex < candidates.length; leftIndex += 1) {
-    for (let rightIndex = leftIndex + 1; rightIndex < candidates.length; rightIndex += 1) {
-      if (!pathsOverlap(candidates[leftIndex]!, candidates[rightIndex]!)) continue;
-      throw new ProjectInstallationError(
-        "managed-target",
-        `Cannot overwrite because ${JSON.stringify(candidates[leftIndex]!)} overlaps another installation path; no path was changed`,
-      );
+  const planned = paths.map((candidate) => path.resolve(candidate));
+  const protect = protectedPaths.map((candidate) => path.resolve(candidate));
+  const refuse = (overlapping: string): never => {
+    throw new ProjectInstallationError(
+      "managed-target",
+      `Cannot overwrite because ${JSON.stringify(overlapping)} overlaps another installation path; no path was changed`,
+    );
+  };
+  for (let leftIndex = 0; leftIndex < planned.length; leftIndex += 1) {
+    for (let rightIndex = leftIndex + 1; rightIndex < planned.length; rightIndex += 1) {
+      if (pathsOverlap(planned[leftIndex]!, planned[rightIndex]!)) refuse(planned[leftIndex]!);
     }
+  }
+  // Protected paths belong to records this run does not write, so an overlap
+  // between two of them is not a reason to refuse this transaction.
+  for (const plannedPath of planned) {
+    const conflicting = protect.find((candidate) => pathsOverlap(plannedPath, candidate));
+    if (conflicting !== undefined) refuse(plannedPath);
   }
 }
 
