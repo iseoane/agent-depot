@@ -2189,7 +2189,7 @@ test("manifest install refuses a colliding selection without --overwrite --yes a
 
     assert.equal(await runCli([...args, "--yes"], dependencies), 1);
     assert.match(errors[0] ?? "", /content-mismatch collision; no path was changed/);
-    assert.ok(errors[0]?.includes(target), errors[0]);
+    assert.ok(errors[0]?.includes(JSON.stringify(target)), errors[0]);
     assert.match(errors[0] ?? "", /Explicit overwrite requires --overwrite --yes/);
     assert.equal(await readFile(path.join(target, "SKILL.md"), "utf8"), "locally owned");
     assert.equal(await readFile(manifestPath, "utf8"), manifestText);
