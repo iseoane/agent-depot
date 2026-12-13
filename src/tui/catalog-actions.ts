@@ -1,5 +1,6 @@
 import { PROJECT_HOSTS, type ProjectHost } from "../project-manifest.js";
 import type { SkillCandidate } from "../skill-discovery.js";
+import { skillKey } from "./catalog-tree.js";
 import type { PackageMode } from "./package-actions.js";
 import type { PreviewChrome } from "./preview-window.js";
 import type { Busy } from "./working-model.js";
@@ -17,6 +18,42 @@ export interface BatchItem {
   readonly skill: SkillCandidate;
   readonly prepared?: PreparedInstall;
   readonly error?: string;
+}
+
+/** What the user chose for one colliding Skill of an install batch. */
+export interface CollisionChoice {
+  /** {@link skillKey} of the colliding Skill. */
+  readonly key: string;
+  /** `true` overwrites it as the preview showed; `false` installs nothing for it. */
+  readonly overwrite: boolean;
+}
+
+/** The Skills of the batch whose install collides with existing content. */
+export function collidingItems(items: readonly BatchItem[]): readonly BatchItem[] {
+  return items.filter((item) => item.prepared?.collision !== undefined);
+}
+
+/** The first colliding Skill the user has not decided yet, in batch order. */
+export function nextCollision(items: readonly BatchItem[], decisions: readonly CollisionChoice[]): BatchItem | undefined {
+  const decided = new Set(decisions.map((decision) => decision.key));
+  return collidingItems(items).find((item) => !decided.has(skillKey(item.skill)));
+}
+
+/** The collision warning of one Skill and the keys its step offers, for the view to render. */
+export function collisionNotice(item: BatchItem): { readonly warning: string; readonly keys: string } | undefined {
+  const collision = item.prepared?.collision;
+  const detail = item.prepared?.plan.inspection.collision;
+  if (collision === undefined || detail === undefined) return undefined;
+  const name = item.skill.name;
+  return collision.overwriteAllowed
+    ? {
+        warning: `${name} collides with a ${detail.reason} at ${detail.path}; choose skip or overwrite as previewed.`,
+        keys: `s skip ${name} (change nothing) \u00b7 o overwrite ${name} as previewed \u00b7 n or Esc cancel the whole install`,
+      }
+    : {
+        warning: `${name} collides with a ${detail.reason} at ${detail.path}; the overwrite is refused for this unsafe target, so only skip is offered.`,
+        keys: `s skip ${name} (change nothing) \u00b7 n or Esc cancel the whole install`,
+      };
 }
 
 /** `beta` for one Skill, `3 skills` for a batch. */
@@ -38,7 +75,9 @@ export type ActionMode =
       readonly value: string;
     }
   | { readonly kind: "confirm-install"; readonly items: readonly BatchItem[]; readonly cursor: number }
-  | { readonly kind: "confirm-exposure"; readonly items: readonly BatchItem[] }
+  /** A colliding Skill is decided one at a time; only the choices in {@link collisionNotice} are accepted. */
+  | { readonly kind: "collision"; readonly items: readonly BatchItem[]; readonly decisions: readonly CollisionChoice[] }
+  | { readonly kind: "confirm-exposure"; readonly items: readonly BatchItem[]; readonly decisions: readonly CollisionChoice[] }
   /** A Package bundle action reuses the shared Package modes and preview. */
   | PackageMode
   /** A step is running (refreshing, installing); keys are ignored until it ends. */

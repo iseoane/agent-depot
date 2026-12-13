@@ -142,7 +142,8 @@ test("a colliding install asks for skip or overwrite and y alone changes nothing
   assert.match(preview, /overwritebackup:.*\.agent-depot-backup-<generated-suffix>/u);
   assert.match(preview, /CHOICE:yasksyoutoskip\(nochange\)oroverwriteaspreviewed/u);
   view.stdin.write("y");
-  const choice = await waitForFrame(view.lastFrame, /choose skip or overwrite/u);
+  const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  assert.match(squash(choice), /chooseskiporoverwrite/u);
   assert.match(squash(choice), /ooverwritealphaaspreviewed/u);
   assert.ok(!/Installed Skill/.test(choice), choice);
   assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
@@ -165,7 +166,7 @@ test("o overwrites the colliding skill as previewed and keeps a backup", async (
   await choose(view, ["1"], "2", "1");
   await pageToEnd(view.lastFrame, view.stdin);
   view.stdin.write("y");
-  await waitForFrame(view.lastFrame, /choose skip or overwrite/u);
+  await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
   view.stdin.write("o");
   const done = await waitForFrame(view.lastFrame, /Installed Skill "alpha"/u);
   assert.match(done, /Persistent backup retained at/u);
@@ -192,8 +193,8 @@ test("an unsafe collision is shown as refused and only offers skip", async (t) =
   const preview = await collisionPreview(view);
   assert.match(preview, /overwrite:refused;Cannotoverwrite/u);
   view.stdin.write("y");
-  const choice = await waitForFrame(view.lastFrame, /only skip/u);
-  assert.match(squash(choice), /theoverwriteisrefusedforthissafetarget|theoverwriteisrefusedforthisunsafetarget/u);
+  const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  assert.match(squash(choice), /theoverwriteisrefusedforthisunsafetarget/u);
   assert.ok(!/overwrite as previewed/u.test(squash(choice)), "an unsafe collision offers no overwrite");
   view.stdin.write("s");
   await waitForFrame(view.lastFrame, /Skipped alpha/u);
@@ -215,11 +216,11 @@ test("a batch asks per colliding skill, installs the others and skips what the u
   await choose(view, ["1"], "2", "1");
   await pageToEnd(view.lastFrame, view.stdin);
   view.stdin.write("y");
-  const first = await waitForFrame(view.lastFrame, /alpha collides with a content-mismatch/u);
-  assert.match(first, /choose skip or overwrite/u);
+  const first = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  assert.match(squash(first), /chooseskiporoverwrite/u);
   view.stdin.write("s");
-  const second = await waitForFrame(view.lastFrame, /beta collides with a content-mismatch/u);
-  assert.ok(!/alpha collides/u.test(second), "the decided skill is no longer asked");
+  const second = await waitForFrame(view.lastFrame, /Skill collision · beta/u);
+  assert.ok(!/Skill collision · alpha/u.test(second), "the decided skill is no longer asked");
   view.stdin.write("o");
   const done = await waitForFrame(view.lastFrame, /Installed Skill "gamma"/u);
   assert.match(done, /Skipped alpha/u);

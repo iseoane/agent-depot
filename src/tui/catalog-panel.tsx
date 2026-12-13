@@ -1,11 +1,11 @@
 import { Box } from "ink";
 import { Text } from "./safe-text.js";
 
-import { describeSkills, HOST_CHOICES, installPreview, SCOPE_CHOICES, type ActionMode } from "./catalog-actions.js";
+import { describeSkills, collisionNotice, HOST_CHOICES, installPreview, nextCollision, SCOPE_CHOICES, type ActionMode } from "./catalog-actions.js";
 import { packageOwnedSkillNotice, packageOwnerBadge } from "./catalog-ownership.js";
 import { hasUnmanagedCopy, type InstalledSkills } from "./catalog-installs.js";
 import type { FilterState } from "./catalog-filter.js";
-import { describeRow, singleLine, truncateDescription, UNMANAGED_MARKER, type NodeData } from "./catalog-tree.js";
+import { describeRow, singleLine, skillKey, truncateDescription, UNMANAGED_MARKER, type NodeData } from "./catalog-tree.js";
 import { isPackageMode, PackagePanel } from "./package-actions.js";
 import { BorderPanel, DecisionPrompt, HostChecklist, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry } from "./preview-window.js";
@@ -103,8 +103,23 @@ export function ActionPanel({ mode }: { readonly mode: ActionMode }) {
       return <BorderPanel title="Fixed Skill version"><Text>{mode.value}_  (Enter confirm, Esc cancel)</Text></BorderPanel>;
     case "confirm-install":
       return <InstallConfirmPanel mode={mode} />;
+    case "collision": {
+      const item = nextCollision(mode.items, mode.decisions);
+      const notice = item === undefined ? undefined : collisionNotice(item);
+      return notice === undefined || item === undefined
+        ? null
+        : (
+          <BorderPanel title={`Skill collision \u00b7 ${item.skill.name}`}>
+            <Text color={theme.warning}>{notice.warning}</Text>
+            <Text color={theme.muted}>{notice.keys}</Text>
+          </BorderPanel>
+        );
+    }
     case "confirm-exposure": {
-      const names = mode.items.filter((item) => item.prepared?.additionalHostExposure).map((item) => item.skill.name);
+      const skipped = new Set(mode.decisions.filter((decision) => !decision.overwrite).map((decision) => decision.key));
+      const names = mode.items
+        .filter((item) => item.prepared?.additionalHostExposure === true && !skipped.has(skillKey(item.skill)))
+        .map((item) => item.skill.name);
       return (
         <BorderPanel title={`Skill Host exposure · ${names.length} confirmation`}>
           <Text color={theme.warning}>

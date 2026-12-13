@@ -334,7 +334,8 @@ export function outputInstallPreview(
   }
 }
 
-function overwriteOutcomeFor(
+/** The overwrite plan the core accepts for a colliding inspection, or the refusal that blocks it. */
+export function overwriteOutcomeFor(
   inspection: ProjectSkillInstallationInspection,
   hosts: readonly ProjectHost[],
 ): { readonly plan: ProjectSkillOverwritePlan } | { readonly refusal: string } {
