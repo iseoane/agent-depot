@@ -216,7 +216,7 @@ test("an unsafe collision is shown as refused and only offers skip", async (t) =
   view.stdin.write("y");
   const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
   const hint = squash(choice);
-  assert.ok(!hint.includes("overwriteaspreviewed"), `an unsafe collision offers no overwrite: ${hint}`);
+  assert.ok(!hint.includes("ooverwrite"), `an unsafe collision offers no overwrite key: ${hint}`);
   view.stdin.write("o");
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(view.lastFrame(), choice, "o does nothing on an unsafe collision");
@@ -273,10 +273,12 @@ test("a collision with a path another managed Skill owns refuses the overwrite a
   const preview = await collisionPreview(view);
   assert.match(preview, /COLLISION:.*\.agents\/skills\/alpha\(content-mismatch\)/u);
   assert.match(preview, /overwrite:refused;Cannotoverwrite.*overlapsthemanagedinstallation/u);
+  assert.match(preview, /intendedfilesystemchanges:nothing;theoverwriteisrefused/u);
+  assert.doesNotMatch(preview, /adoptifidentical|createmissingfiles|refuseconflicts/u);
   view.stdin.write("y");
   const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha-variant/u);
   const hint = squash(choice);
-  assert.ok(!hint.includes("overwriteaspreviewed"), `a path another selection owns offers no overwrite: ${hint}`);
+  assert.ok(!hint.includes("ooverwrite"), `a path another selection owns offers no overwrite key: ${hint}`);
   view.stdin.write("o");
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(view.lastFrame(), choice, "o does nothing on a path another selection owns");

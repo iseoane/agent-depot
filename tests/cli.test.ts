@@ -1547,6 +1547,7 @@ test("refuses overwrite of a path managed by another selection in both scopes", 
       }],
     }), "utf8");
     const projectErrors: string[] = [];
+    const projectOutput: string[] = [];
     assert.equal(await runCli([
       "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
       "--host", "pi", "--version", "latest", "--portable-v1", "--overwrite", "--yes",
@@ -1554,9 +1555,13 @@ test("refuses overwrite of a path managed by another selection in both scopes", 
       operations: fakeOperations(),
       projectRoot,
       sourceAccess: cliSourceAccess(),
+      stdout: (line) => projectOutput.push(line),
       stderr: (line) => projectErrors.push(line),
     }), 1);
     assert.match(projectErrors[0] ?? "", /overlaps the managed installation.*another Source\/Skill selection/i);
+    const projectPreview = projectOutput.join("\n");
+    assert.match(projectPreview, /intended filesystem changes:\n\s+nothing; the overwrite is refused/u);
+    assert.doesNotMatch(projectPreview, /adopt if identical|create missing files|refuse conflicts/u);
     assert.equal(await readFile(path.join(target, "SKILL.md"), "utf8"), "managed owner");
 
     const operations = createSourceOperations({ statePath: path.join(stateDirectory, "sources.json") });
