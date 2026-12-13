@@ -303,7 +303,7 @@ function assessEvidence(
   if (sourceBaseline.digest !== currentBaseline.digest) {
     return {
       status: "updateable",
-      reason: "The current Source snapshot differs from the installed content baseline",
+      reason: "The current Source snapshot differs from the Source baseline recorded at installation",
     };
   }
   return {
