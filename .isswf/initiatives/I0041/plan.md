@@ -115,6 +115,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Coordinator 2026-12-12: Integration: per-job-pr, as in I0043/I0044; worker attempt records are committed on the job branches.
 - Coordinator 2026-12-12: J004 V002 F6 (an unsafe target's overwrite preview also announces a refused replacement) added to J005 scope; J005 sized M (transactional two-location replacement with rollback).
 - Operator 2026-12-13: J005 V003 failed with its budget spent (3 reviews, 2 corrections). Question: one more correction limited to F12 with F11/F9-Windows as known limits, correct everything, or park J005? Answer: "Corregir todo" — one extra correction (A004) for F9 (Windows relative symlinks), F11 and F12, and one extra review (V004).
+- Operator 2026-12-13: J005 V004 (extra round) failed again (F11 legacy/.. variant, F13 Claude-only target-changed, F14 Windows fixture, F15 CHANGELOG overclaim, F16 dangling ADR link). Question: simplify the keep-link rule, correct case by case, or park J005? Answer: "Simplificar la regla" — one more correction (A005): keep a Claude link only when its text, with no `..` segment, names the canonical Skill; otherwise replace it; fix F13-F16; one more review (V005).
 
 ## Proposals
 - Install a conflicting Skill under another name (managed alias: folder and `name:` rewritten, reapplied on updates). Operator 2026-12-12: left out for now.
