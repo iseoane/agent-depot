@@ -517,9 +517,13 @@ cuyo destino ya tiene contenido distinto se rechaza salvo que pases `--overwrite
 y el error nombra la ruta en conflicto y su motivo. Con ambas opciones cada selección usa
 el mismo plan de sobrescritura, la misma copia de seguridad retenida y el mismo rollback
 que una instalación individual, y la previsualización enumera cada ruta y cada copia. Sin
-`--overwrite` un conflicto se rechaza como antes. Si una selección falla, o el manifiesto
-no se puede guardar, las selecciones que esta ejecución ya había cambiado se revierten y
-el CLI informa del error original.
+`--overwrite` un conflicto se rechaza como antes. Si falla un paso de instalación o la
+escritura del manifiesto, Agent Depot revierte las selecciones que esta ejecución ya
+había cambiado e informa del error original; cuando también falla una reversión, el error
+nombra cada fallo de reversión. Un método de instalación externo se ejecuta solo después
+de guardar el manifiesto, así que si el método falla, los archivos instalados y el
+manifiesto guardado permanecen, y el error indica que se retuvieron porque los efectos
+secundarios del método no pueden revertirse.
 
 Claude se expone mediante un enlace de directorio gestionado a la instalación canónica
 `.agents/skills/<skill>` (enlace simbólico relativo en POSIX, junction de destino

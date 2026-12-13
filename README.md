@@ -488,8 +488,12 @@ already holds different content is refused unless you pass `--overwrite --yes`, 
 error names the colliding path and its reason. With both flags each selection uses the
 same overwrite plan, retained backup and rollback as a single install, and the preview
 lists every path and backup. Without `--overwrite` a collision is refused as before.
-If one selection fails, or the manifest cannot be saved, the selections that this run
-already changed are rolled back and the CLI reports the original error.
+If an installation step or the manifest write fails, Agent Depot rolls back the
+selections this run already changed and reports the original error; when a rollback also
+fails, the error names each rollback failure. An external installation method runs only
+after the manifest is saved, so if the method fails the installed files and the saved
+manifest stay in place, and the error states that they were retained because method side
+effects cannot be rolled back.
 
 Claude is exposed through a managed directory link to the canonical
 `.agents/skills/<skill>` installation (a relative symlink on POSIX, an absolute-target
