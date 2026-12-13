@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,8 +12,8 @@ import type { SkillCandidate, SkillTreeFile } from "../src/skill-discovery.js";
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceOperations } from "../src/sources.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
 import type { TuiEnvironment } from "../src/tui/environment.js";
-import { waitForFrame } from "./wait-for-frame.js";
-import { readToEnd } from "./package-panel.js";
+import { squash, waitForFrame } from "./wait-for-frame.js";
+import { pagedRows, pageToEnd, readToEnd } from "./package-panel.js";
 import { directoryLink } from "./link-helpers.js";
 import { deferCleanup } from "./test-cleanup.js";
 
@@ -118,18 +118,116 @@ test("marks a skill that has an unmanaged copy on disk and keeps it installable"
   view.unmount();
 });
 
-test("an unmanaged copy with different content is decided by the install collision rules", async (t) => {
-  const f = await fixture(t);
-  const existing = path.join(f.home, ".agents", "skills", "alpha");
+const LOCAL_ALPHA = "---\nname: alpha\ndescription: Alpha\n---\nlocal\n";
+
+/** An unmanaged copy of the Source Skill under the canonical location, with different content. */
+async function collidingCopy(f: Fixture, name: string): Promise<string> {
+  const existing = path.join(f.home, ".agents", "skills", name);
   await mkdir(existing, { recursive: true });
-  await writeFile(path.join(existing, "SKILL.md"), "---\nname: alpha\ndescription: Alpha\n---\nlocal\n", "utf8");
+  await writeFile(path.join(existing, "SKILL.md"), name === "alpha" ? LOCAL_ALPHA : `---\nname: ${name}\ndescription: ${name}\n---\nlocal\n`, "utf8");
+  return existing;
+}
+
+const collisionPreview = async (view: View): Promise<string> => squash(pagedRows(await pageToEnd(view.lastFrame, view.stdin)).join(""));
+
+test("a colliding install asks for skip or overwrite and y alone changes nothing", async (t) => {
+  const f = await fixture(t);
+  const existing = await collidingCopy(f, "alpha");
   const view = await mount(f);
   await highlight(view, "alpha");
   view.stdin.write("i");
   await choose(view, ["1"], "2", "1");
-  const frame = await waitForFrame(view.lastFrame, /Error|error|exist|collision/i);
-  assert.ok(!/Installed Skill/.test(frame), frame);
-  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "---\nname: alpha\ndescription: Alpha\n---\nlocal\n");
+  const preview = await collisionPreview(view);
+  assert.match(preview, /COLLISION:.*\.agents\/skills\/alpha\(content-mismatch\)/u);
+  assert.match(preview, /overwritebackup:.*\.agent-depot-backup-<generated-suffix>/u);
+  assert.match(preview, /CHOICE:yasksyoutoskip\(nochange\)oroverwriteaspreviewed/u);
+  view.stdin.write("y");
+  const choice = await waitForFrame(view.lastFrame, /choose skip or overwrite/u);
+  assert.match(squash(choice), /ooverwritealphaaspreviewed/u);
+  assert.ok(!/Installed Skill/.test(choice), choice);
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
+  view.stdin.write("s");
+  const done = await waitForFrame(view.lastFrame, /Skipped alpha/u);
+  assert.match(done, /Skipped alpha/u);
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.ok(!(await readdir(path.join(f.home, ".agents", "skills"))).some((entry) => entry.startsWith(".agent-depot-backup-")), "skip keeps no backup");
+  assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
+  view.unmount();
+});
+
+test("o overwrites the colliding skill as previewed and keeps a backup", async (t) => {
+  const f = await fixture(t);
+  const existing = await collidingCopy(f, "alpha");
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  await pageToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /choose skip or overwrite/u);
+  view.stdin.write("o");
+  const done = await waitForFrame(view.lastFrame, /Installed Skill "alpha"/u);
+  assert.match(done, /Persistent backup retained at/u);
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "## alpha");
+  const backups = (await readdir(path.join(f.home, ".agents", "skills"))).filter((entry) => entry.startsWith(".agent-depot-backup-"));
+  assert.equal(backups.length, 1);
+  assert.equal(await readFile(path.join(f.home, ".agents", "skills", backups[0]!, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => record.path), ["portable/alpha"]);
+  view.unmount();
+});
+
+test("an unsafe collision is shown as refused and only offers skip", async (t) => {
+  const f = await fixture(t);
+  const local = path.join(f.home, "local", "alpha");
+  await mkdir(local, { recursive: true });
+  await writeFile(path.join(local, "SKILL.md"), LOCAL_ALPHA, "utf8");
+  const link = path.join(f.home, ".agents", "skills", "alpha");
+  await mkdir(path.dirname(link), { recursive: true });
+  await directoryLink(local, link);
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  const preview = await collisionPreview(view);
+  assert.match(preview, /overwrite:refused;Cannotoverwrite/u);
+  view.stdin.write("y");
+  const choice = await waitForFrame(view.lastFrame, /only skip/u);
+  assert.match(squash(choice), /theoverwriteisrefusedforthissafetarget|theoverwriteisrefusedforthisunsafetarget/u);
+  assert.ok(!/overwrite as previewed/u.test(squash(choice)), "an unsafe collision offers no overwrite");
+  view.stdin.write("s");
+  await waitForFrame(view.lastFrame, /Skipped alpha/u);
+  assert.equal((await lstat(link)).isSymbolicLink(), true);
+  assert.equal(await readFile(path.join(local, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
+  view.unmount();
+});
+
+test("a batch asks per colliding skill, installs the others and skips what the user skips", async (t) => {
+  const f = await fixture(t);
+  const alpha = await collidingCopy(f, "alpha");
+  const beta = await collidingCopy(f, "beta");
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  view.stdin.write("a");
+  await waitForFrame(view.lastFrame, /3 selected/u);
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  await pageToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  const first = await waitForFrame(view.lastFrame, /alpha collides with a content-mismatch/u);
+  assert.match(first, /choose skip or overwrite/u);
+  view.stdin.write("s");
+  const second = await waitForFrame(view.lastFrame, /beta collides with a content-mismatch/u);
+  assert.ok(!/alpha collides/u.test(second), "the decided skill is no longer asked");
+  view.stdin.write("o");
+  const done = await waitForFrame(view.lastFrame, /Installed Skill "gamma"/u);
+  assert.match(done, /Skipped alpha/u);
+  assert.match(done, /Installed Skill "beta"/u);
+  assert.equal(await readFile(path.join(alpha, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.equal(await readFile(path.join(beta, "SKILL.md"), "utf8"), "## beta");
+  assert.equal(await readFile(path.join(f.home, ".agents", "skills", "gamma", "SKILL.md"), "utf8"), "## gamma");
+  assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => record.path).sort(), ["portable/beta", "portable/gamma"]);
   view.unmount();
 });
 
