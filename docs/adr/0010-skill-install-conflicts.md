@@ -33,7 +33,7 @@ Two Skill trees are identical when they have the exact same set of relative file
 | Claude directory link | Refused by default. `--overwrite --yes` keeps it when it already points to the canonical location and replaces it with the managed directory link otherwise; a replaced link moves no data, so it retains no backup and the preview names its old target. |
 | Symbolic link at the canonical location, a path that is not a directory, special file or unsafe tree | Refused (fails closed). |
 
-The preview and the transaction use the same ordered plan. The preview lists every path it will change with its action and backup, and it states the refusal and its reason for a plan that execution refuses, so it never announces a replacement that does not happen. The plan is the only eligibility source: `--overwrite` accepts exactly the paths the transaction would change and refuses the rest.
+The preview and the transaction use the same ordered plan. The preview lists every path it will change with its action and backup, and it states the refusal and its reason for a plan that execution refuses, so it never announces a replacement that does not happen. The plan is authoritative for collision disposition, subject to the separate ownership and managed-overlap guards: `--overwrite` accepts exactly the paths the transaction would change and refuses the rest.
 
 ### Standing limits
 

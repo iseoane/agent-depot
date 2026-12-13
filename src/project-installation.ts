@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readFile, readlink, readdir, rename, rmdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, readlink, readdir, realpath, rename, rmdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
 import path from "node:path";
@@ -97,8 +97,10 @@ export interface ProjectSkillInstallationLocationInspection {
   readonly path: string;
   readonly status: "missing" | "identical" | "collision";
   readonly collision?: ProjectSkillInstallationCollision;
-  /** Absolute target of an inspected symbolic link, so the overwrite plan can keep or replace it. */
+  /** Original text of an inspected symbolic link exactly as read, so rollback can recreate it. */
   readonly linkTarget?: string;
+  /** True when the inspected link resolves through the filesystem to the canonical Skill directory. */
+  readonly linkResolvesToCanonical?: boolean;
   /** Stable identity captured for the immediate pre-mutation race check. */
   readonly identity?: string;
   /** Content digest captured for the immediate pre-mutation race check. */
@@ -745,7 +747,7 @@ interface SkillLocationContext {
 function collisionLocation(
   candidate: string,
   reason: ProjectSkillInstallationCollisionReason,
-  evidence: { readonly identity?: string; readonly digest?: string; readonly linkTarget?: string } = {},
+  evidence: { readonly identity?: string; readonly digest?: string; readonly linkTarget?: string; readonly linkResolvesToCanonical?: boolean } = {},
 ): ProjectSkillInstallationLocationInspection {
   const collision = Object.freeze({ path: candidate, reason });
   return Object.freeze({ path: candidate, status: "collision", collision, ...evidence });
@@ -764,12 +766,17 @@ async function inspectSkillLocation(
     throw error;
   }
   if (information.isSymbolicLink()) {
-    const linkTarget = await readLinkTarget(candidate, fileSystem);
-    const exposure = linkTarget !== undefined && candidate === context.claudePath &&
-      linkTarget === context.canonicalPath && context.canonicalIdentical;
-    return exposure
-      ? Object.freeze({ path: candidate, status: "identical", linkTarget })
-      : collisionLocation(candidate, "symbolic-link", linkTarget === undefined ? {} : { linkTarget });
+    const linkTarget = await readLinkText(candidate, fileSystem);
+    const linkResolvesToCanonical = linkTarget !== undefined && candidate === context.claudePath &&
+      await linkResolvesTo(candidate, context.canonicalPath);
+    const exposure = linkResolvesToCanonical && context.canonicalIdentical;
+    if (exposure && linkTarget !== undefined) {
+      return Object.freeze({ path: candidate, status: "identical", linkTarget, linkResolvesToCanonical: true });
+    }
+    return collisionLocation(candidate, "symbolic-link", {
+      ...(linkTarget === undefined ? {} : { linkTarget }),
+      ...(linkResolvesToCanonical ? { linkResolvesToCanonical } : {}),
+    });
   }
   if (!information.isDirectory()) {
     return collisionLocation(candidate, "not-directory", { identity: pathIdentityKey(pathIdentity(information)) });
@@ -791,12 +798,21 @@ async function inspectSkillLocation(
     : collisionLocation(candidate, comparison.reason ?? "content-mismatch", evidence);
 }
 
-/** Absolute target of an inspected symbolic link, or undefined when it cannot be read. */
-async function readLinkTarget(candidate: string, fileSystem: ProjectInstallationFileSystem): Promise<string | undefined> {
+/** Original text of an inspected symbolic link exactly as stored, or undefined when it cannot be read. */
+async function readLinkText(candidate: string, fileSystem: ProjectInstallationFileSystem): Promise<string | undefined> {
   try {
-    return path.resolve(path.dirname(candidate), await fileSystem.readlink(candidate));
+    return await fileSystem.readlink(candidate);
   } catch {
     return undefined;
+  }
+}
+
+/** Whether the inspected link resolves through the filesystem to the canonical Skill directory. */
+async function linkResolvesTo(candidate: string, canonicalPath: string): Promise<boolean> {
+  try {
+    return await realpath(candidate) === await realpath(canonicalPath);
+  } catch {
+    return false;
   }
 }
 
@@ -1107,7 +1123,7 @@ export function planProjectSkillOverwrite(
   } else if (claude.status === "collision") {
     if (claude.collision?.reason === "symbolic-link") {
       if (claude.linkTarget === undefined) refuseUnsafeOverwrite(claude.path, "symbolic-link");
-      actions.push(claude.linkTarget === inspection.canonicalPath
+      actions.push(claude.linkResolvesToCanonical === true
         ? { kind: "keep-link", path: claude.path, linkTarget: claude.linkTarget }
         : { kind: "replace-link", path: claude.path, linkTarget: claude.linkTarget });
     } else {
@@ -1154,6 +1170,7 @@ async function assertOverwriteInspectionUnchanged(
       location.status === expectedLocation.status &&
       location.collision?.reason === expectedLocation.collision?.reason &&
       location.linkTarget === expectedLocation.linkTarget &&
+      location.linkResolvesToCanonical === expectedLocation.linkResolvesToCanonical &&
       location.identity === expectedLocation.identity &&
       location.digest === expectedLocation.digest;
   });
@@ -1271,7 +1288,7 @@ interface ReplacedCanonicalUndo {
   replacementIdentity: PathIdentity | undefined;
 }
 
-/** A Claude directory link moved to a backup and replaced by the managed link. */
+/** A Claude directory moved to a backup and replaced by the managed link. */
 interface MovedDirectoryUndo {
   readonly kind: "moved-directory";
   readonly targetPath: string;
@@ -1280,7 +1297,7 @@ interface MovedDirectoryUndo {
   replacementCreated: boolean;
 }
 
-/** A Claude directory link unlinked for a replanned managed link; rollback recreates it. */
+/** A Claude directory link unlinked for a replanned managed link; rollback recreates its original text. */
 interface RemovedLinkUndo {
   readonly kind: "removed-link";
   readonly targetPath: string;
@@ -1318,10 +1335,12 @@ async function restoreOverwrite(
   fileSystem: ProjectInstallationFileSystem,
 ): Promise<string[]> {
   const errors: string[] = [];
+  const stageErrors: string[] = [];
   // The staging tree sits inside directories this overwrite may have created,
-  // so it is removed first or their rollback would see them as non-empty.
+  // so it is removed before their rollback. Its failure is reported separately
+  // so it cannot veto restoring an independent backup receipt.
   if (progress.stageCreated) {
-    await fileSystem.rm(stagePath).catch((error: unknown) => errors.push(`could not remove staging tree: ${errorMessage(error)}`));
+    await fileSystem.rm(stagePath).catch((error: unknown) => stageErrors.push(`could not remove staging tree: ${errorMessage(error)}`));
     progress.stageCreated = false;
   }
   for (const entry of [...progress.undo].reverse()) {
@@ -1343,7 +1362,7 @@ async function restoreOverwrite(
       if (errors.length === 0) {
         await collectError(errors, async () => {
           await assertMissing(entry.targetPath, fileSystem, entry.targetPath);
-          await createClaudeDirectoryLink(fileSystem, entry.targetPath, entry.linkTarget);
+          await recreateClaudeDirectoryLink(fileSystem, entry.targetPath, entry.linkTarget);
           // The restored user link now owns the path, so the failed managed
           // create is no longer an uncertain ownership case.
           progress.uncertainCreates.delete(entry.targetPath);
@@ -1361,6 +1380,7 @@ async function restoreOverwrite(
     }
   }
   await reportUncertainCreates(progress.uncertainCreates, fileSystem, errors);
+  errors.push(...stageErrors);
   return errors;
 }
 
@@ -1432,7 +1452,7 @@ async function assertInspectedOverwriteLink(
   expectedTarget: string,
   fileSystem: ProjectInstallationFileSystem,
 ): Promise<void> {
-  if (await readLinkTarget(candidate, fileSystem) !== expectedTarget) {
+  if (await readLinkText(candidate, fileSystem) !== expectedTarget) {
     throw new ProjectInstallationError("target-changed", `The inspected Claude directory link at ${JSON.stringify(candidate)} changed before mutation; no path was changed`);
   }
 }
@@ -1670,11 +1690,20 @@ async function createClaudeDirectoryLink(
   canonicalPath: string,
 ): Promise<void> {
   const windows = process.platform === "win32";
-  await fileSystem.symlink(
-    windows ? path.resolve(canonicalPath) : path.relative(path.dirname(claudePath), canonicalPath),
+  await recreateClaudeDirectoryLink(
+    fileSystem,
     claudePath,
-    windows ? "junction" : "dir",
+    windows ? path.resolve(canonicalPath) : path.relative(path.dirname(claudePath), canonicalPath),
   );
+}
+
+/** Creates a directory link from its exact target text, preserving a user's link on rollback. */
+async function recreateClaudeDirectoryLink(
+  fileSystem: ProjectInstallationFileSystem,
+  claudePath: string,
+  linkText: string,
+): Promise<void> {
+  await fileSystem.symlink(linkText, claudePath, process.platform === "win32" ? "junction" : "dir");
 }
 
 async function createAdditionalClaudeExposure(
