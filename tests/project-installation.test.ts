@@ -1067,7 +1067,9 @@ test("does not classify an indirect Claude alias as the managed link", async (t)
  * Models an NTFS volume on this host for a spelling fixture: `spelledPath` is a
  * real tree that stands in for the canonical one, and the resolver reports the
  * canonical directory for that spelling, as NTFS does for a case or 8.3
- * difference that names the same directory.
+ * difference that names the same directory. It stands in only where the host
+ * cannot express that spelling, which is a case-sensitive Linux host for a case
+ * or 8.3 variant; a win32 fixture resolves through the native filesystem.
  */
 function windowsSpellingVolume(
   canonicalPath: string,
@@ -1087,16 +1089,22 @@ test("keeps a managed Claude link whose win32 target differs only by case", asyn
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
   try {
     await writeDemoTree(canonicalPath);
-    // A case-insensitive volume holds one directory; this real tree is that
-    // directory on this host, so the link has a target that reaches the Skill.
-    await writeDemoTree(spelledPath);
+    // A case-insensitive volume holds one directory for both spellings; a
+    // case-sensitive host needs a real entry so the link reaches a Skill.
+    if (process.platform !== "win32") await writeDemoTree(spelledPath);
     await mkdir(path.dirname(claudePath), { recursive: true });
     await directoryLink(spelledPath, claudePath);
     const storedText = await readlink(claudePath);
     assert.notEqual(storedText, canonicalPath);
-    const fileSystem = windowsSpellingVolume(canonicalPath, spelledPath, {
+    const mustNotRecreate = {
       symlink: async () => { throw new Error("recreated a managed link that should be kept"); },
-    });
+    };
+    // A native case-insensitive volume resolves the different spelling to the
+    // canonical directory itself; a case-sensitive host answers as that volume
+    // would through the injected resolver.
+    const fileSystem = process.platform === "win32"
+      ? adoptionFileSystem(mustNotRecreate)
+      : windowsSpellingVolume(canonicalPath, spelledPath, mustNotRecreate);
 
     const result = await installProjectSkill({
       selection: { ...selection, hosts: ["pi", "claude"] },
@@ -1115,15 +1123,25 @@ test("keeps a managed Claude link whose win32 target differs only by case", asyn
   }
 });
 
-test("keeps a managed Claude link whose win32 target differs only in separator style", async () => {
+test("keeps a managed Claude link whose win32 target differs only in separator style", async (t) => {
   const projectRoot = await makeProject();
   const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
   try {
     await writeDemoTree(canonicalPath);
     await mkdir(path.dirname(claudePath), { recursive: true });
-    // Windows accepts a repeated separator between path components.
-    await directoryLink(canonicalPath.split(path.sep).join(`${path.sep}${path.sep}`), claudePath);
+    // Windows accepts a repeated separator between path components, but junction
+    // creation resolves the target through GetFullPathNameW and would erase the
+    // difference; a directory symlink stores the target text verbatim.
+    try {
+      await symlink(canonicalPath.split(path.sep).join(`${path.sep}${path.sep}`), claudePath, "dir");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory symlinks need Windows Developer Mode or elevation (EPERM)");
+        return;
+      }
+      throw error;
+    }
     const storedText = await readlink(claudePath);
     assert.notEqual(storedText, canonicalPath);
     const fileSystem = adoptionFileSystem({
@@ -1293,8 +1311,9 @@ test("refuses a Claude link whose case-spelled win32 target does not resolve whe
   try {
     await writeDemoTree(canonicalPath);
     await mkdir(path.dirname(claudePath), { recursive: true });
-    // Nothing exists at the spelled path, so the filesystem shows no Skill there.
-    await directoryLink(path.join(path.dirname(canonicalPath), "DEMO"), claudePath);
+    // The name is unrelated to the canonical entry, so ordinary case-insensitive
+    // storage has no directory there and the filesystem shows no Skill.
+    await directoryLink(path.join(path.dirname(canonicalPath), "ghost"), claudePath);
     const storedText = await readlink(claudePath);
 
     await assert.rejects(
@@ -1456,15 +1475,23 @@ test("removes a managed Claude link whose win32 target differs only by case", as
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
   try {
     await writeDemoTree(canonicalPath);
-    await writeDemoTree(spelledPath);
+    // A case-insensitive volume holds one directory for both spellings; a
+    // case-sensitive host needs a real entry so the link reaches a Skill.
+    if (process.platform !== "win32") await writeDemoTree(spelledPath);
     await mkdir(path.dirname(claudePath), { recursive: true });
     await directoryLink(spelledPath, claudePath);
+    // A native case-insensitive volume resolves the different spelling to the
+    // canonical directory itself; a case-sensitive host answers as that volume
+    // would through the injected resolver.
+    const fileSystem = process.platform === "win32"
+      ? adoptionFileSystem()
+      : windowsSpellingVolume(canonicalPath, spelledPath);
 
     const inspection = await inspectProjectSkillRemoval({
       ...selection,
       hosts: ["pi", "claude"],
       installation: { path: ".agents/skills/demo", adopted: false, baseline: skillTreeBaseline(tree) },
-    }, { projectRoot, sourceAccess: accessFor(), platform: "win32", fileSystem: windowsSpellingVolume(canonicalPath, spelledPath) });
+    }, { projectRoot, sourceAccess: accessFor(), platform: "win32", fileSystem });
 
     assert.deepEqual(inspection.paths, [canonicalPath, claudePath]);
   } finally {
