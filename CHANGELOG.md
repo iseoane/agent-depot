@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A managed Claude directory link is recognized across Windows spellings of the canonical Skill: drive-letter and path case, separator style and 8.3 short names compare as the same Skill when both paths exist (`realpath`), so such a link is inspected, adopted and removed as managed instead of being refused as foreign. A link that reaches the canonical directory through a differently named alias, through a component traversal or at another directory is still refused, and the comparison elsewhere is unchanged.
 - Overwrite rollback recreates a replaced Claude directory link from its stored text and recorded type: relative Windows directory symlinks are restored as symlinks with that text, and absolute targets are restored as junctions.
 - Package update checks fall back to the manifest versions when the installed commit is no longer in the Source (rewritten history), instead of reporting "unknown".
 - Install errors for an existing Skill no longer claim that the safe install flow has no overwrite operation; they name the single-install `--overwrite --yes` route, which replaces the conflicting Skill locations and keeps each replaced directory as a backup.

@@ -2041,6 +2041,7 @@ function adoptionFileSystem(overrides: Partial<ProjectInstallationFileSystem> = 
     chmod: async (candidate: string, mode: number) => { await chmod(candidate, mode); },
     symlink,
     readlink,
+    realpath,
     rm: async (candidate: string) => { await rm(candidate, { recursive: true, force: true }); },
     rmdir,
     rename,
