@@ -21,13 +21,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Research report [research-r1.md](jobs/J001/research-r1.md) (researcher run pi session=01a26e9e-c8a9-75bf-8352-d15f6bdbd43d, nan/deepseek-v4-flash high, base 0c5351ac2c1323309d5a5d1aa1e5d0572cbcd7f9); operator answers P2/P3 in Decisions; follow-up jobs J002-J005.
 
 ## J002
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Windows wording and platform seam: inject the platform for the Claude link type and its messages (src/project-installation.ts createClaudeDirectoryLink, createClaudeSkillSymlink, createAdditionalClaudeExposure); CLI and TUI previews and both failure messages name the real link type ("directory junction" on Windows, "symlink" elsewhere) with one actionable next step.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after I0041 closes (operator order).
+- Next step: Pi worker implements brief-r1 in worktree i0040-j002.
 
 ### Acceptance
 - Linux tests assert the win32 wording through the injected platform; CLI and TUI previews and both creation-failure messages name the real link type; no POSIX behavior change.
