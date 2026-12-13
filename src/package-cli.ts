@@ -107,7 +107,7 @@ export async function runPackageCommand(
   throw new CliUsageError(PACKAGE_USAGE);
 }
 
-/** Planning refreshes the Package's Git Source (ADR 0004), and git may ask for credentials, so the step never animates. */
+/** Planning refreshes the Package's Git Source, and git may ask for credentials, so the step never animates. */
 export function planWithRefresh(
   packages: PackageOperations,
   selection: PackageSelection,

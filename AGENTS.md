@@ -1,6 +1,6 @@
 ## Product
 
-Agent Depot (`@iseoane/agent-depot`, bin `agent-depot`) is a Node >= 24 ESM CLI and Ink/React TUI that manages coding-agent resources across Hosts (Pi, Claude Code, Codex, OpenCode): Skills discovered from Git Sources, user-global Apps (via user-written App recipes) and host-native Packages (delegated to each Host's CLI). Use the vocabulary defined in `CONTEXT.md` (Source, Catalog, Host, Managed resource, App, Package, Profile, ...) and check `docs/adr/` before changing a flow's design.
+Agent Depot (`@iseoane/agent-depot`, bin `agent-depot`) is a Node >= 24 ESM CLI and Ink/React TUI that manages coding-agent resources across Hosts (Pi, Claude Code, Codex, OpenCode): Skills discovered from Git Sources, user-global Apps (via user-written App recipes) and host-native Packages (delegated to each Host's CLI). Use the vocabulary defined in `CONTEXT.md` (Source, Catalog, Host, Managed resource, App, Package, Profile, ...).
 
 ## Commands
 
@@ -33,8 +33,8 @@ Generated from the approved `.isswf/verification.json` (`isswf-verify --base HEA
 ## Architecture
 
 - **Entry points**: `src/cli.ts` dispatches commands, with per-area CLI modules (`app-cli.ts`, `package-cli.ts`, `profile-cli.ts`); `src/tui/` holds the Ink TUI (`app.tsx` plus view/actions modules).
-- **One core module per write flow (ADR 0006)**: install (`skill-install.ts`), removal (`skill-removal.ts`), hosts (`skill-hosts.ts`), update (`update-flow.ts`), unmanaged removal (`unmanaged-removal.ts`), apps (`app-flow.ts`), packages (`package-flow.ts`). They return plans, previews and results. CLI and TUI only collect input, render the preview and confirm; the TUI never parses CLI output. New flows start in a core module, never in a view.
-- **Preview then confirm**: every managed filesystem change is previewed and needs explicit confirmation (`--yes` in CLI). Sources are refreshed before previews (ADR 0004). Delegated commands (App recipes, Host package CLIs, user methods) run as child processes through `process-runner.ts` and are outside that guarantee.
+- **One core module per write flow**: install (`skill-install.ts`), removal (`skill-removal.ts`), hosts (`skill-hosts.ts`), update (`update-flow.ts`), unmanaged removal (`unmanaged-removal.ts`), apps (`app-flow.ts`), packages (`package-flow.ts`). They return plans, previews and results. CLI and TUI only collect input, render the preview and confirm; the TUI never parses CLI output. New flows start in a core module, never in a view.
+- **Preview then confirm**: every managed filesystem change is previewed and needs explicit confirmation (`--yes` in CLI). Sources are refreshed before previews. Delegated commands (App recipes, Host package CLIs, user methods) run as child processes through `process-runner.ts` and are outside that guarantee.
 - **Safety primitives**: `path-safety.ts` (path/link containment) and `atomic-file.ts` (atomic state writes) must be used by any flow that writes managed state.
 - **State**: Source registry/cache (`sources.ts`, `source-state.ts`, `git-source.ts`, `source-snapshot.ts`), project manifest (`project-manifest.ts`), package state (`package-state.ts`, `package-host-state.ts`). Packages reserve their Skills only while selected or proven installed by the Host (`package-owned-skills.ts`).
 - **Module boundaries**: layer zones (cli, tui, application, infrastructure, ...) are declared in `.fallowrc.json` `boundaries` and checked by the fallow audits; every new `src/` module must be registered in a zone. `tests/package-boundaries.test.ts` additionally forbids any `package-*` module from reaching the Skill install engine, even transitively.
