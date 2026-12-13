@@ -217,8 +217,7 @@ agent-depot --version
 ## Concepts
 
 Agent Depot uses these terms throughout. [CONTEXT.md](https://github.com/iseoane/agent-depot/blob/main/CONTEXT.md)
-is the full glossary, and [docs/adr](https://github.com/iseoane/agent-depot/tree/main/docs/adr)
-records the design decisions.
+is the full glossary.
 
 | Term | Meaning |
 | --- | --- |
@@ -1369,9 +1368,6 @@ Scrollable previews elsewhere in the TUI show every declaration and execution te
   is removed as a link; its target is never touched.
 - Batch installs and removals apply item by item; one failure does not stop the
   others and each item reports its own result.
-
-See [docs/adr](https://github.com/iseoane/agent-depot/tree/main/docs/adr) for the
-decisions behind the TUI.
 
 ## Pi agents panel
 

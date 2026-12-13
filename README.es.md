@@ -227,8 +227,7 @@ agent-depot --version
 ## Conceptos
 
 Agent Depot usa estos términos en todo el documento. [CONTEXT.md](https://github.com/iseoane/agent-depot/blob/main/CONTEXT.md)
-es el glosario completo, y [docs/adr](https://github.com/iseoane/agent-depot/tree/main/docs/adr)
-recoge las decisiones de diseño.
+es el glosario completo.
 
 | Término | Significado |
 | --- | --- |
@@ -1461,9 +1460,6 @@ Las demás previsualizaciones desplazables de la TUI muestran todas las declarac
   toca.
 - Las instalaciones y eliminaciones por lotes se aplican elemento a elemento; un
   fallo no detiene a los demás y cada elemento informa de su propio resultado.
-
-Consulta [docs/adr](https://github.com/iseoane/agent-depot/tree/main/docs/adr) para ver
-las decisiones que hay detrás de la TUI.
 
 ## Panel de agentes de Pi
 

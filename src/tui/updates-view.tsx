@@ -101,7 +101,7 @@ export function UpdatesView({ operations, environment, onCapturingChange, listHe
     operations, env, clock, mounted, checkedRef, latest, setChecked, setCursor, setMode, modeRef, setMessage,
   });
 
-  // Entering the view refreshes the Git sources first, like `r`, but may reuse a recent refresh (ADR 0004).
+  // Entering the view refreshes the Git sources first, like `r`, but may reuse a recent refresh.
   useEffect(() => {
     void load(true);
   }, [load]);

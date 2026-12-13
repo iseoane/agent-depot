@@ -1,18 +1,75 @@
 # I0040: Symlinks de Skills en Windows sin privilegios
 
 Type: maintenance
-Status: proposed
+Status: in-progress
 
 Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-compatibility.md`: probar la creación de symlinks en una cuenta Windows estándar sin administrador y confirmar que Claude Code descubre la Skill enlazada; evaluar junction como alternativa. La política de fallo ya está decidida (parar con guía, sin copia duplicada).
 
 ## J001
-- Status: pending
+- Status: completed
 - Size: S
 - Objective: Research y plan de verificación en Windows real (y lo que se pueda cubrir en CI).
 - Depends on: None
-- Brief: [brief-r1.md](jobs/J001/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None
-- Next step: Prepare the brief once the operator prioritizes this initiative.
+- Next step: None.
 
 ### Acceptance
 - Research report with evidence (files and lines) and a recommended plan for the following jobs.
+
+### Evidence
+- Research report [research-r1.md](jobs/J001/research-r1.md) (researcher run pi session=01a26e9e-c8a9-75bf-8352-d15f6bdbd43d, nan/deepseek-v4-flash high, base 0c5351ac2c1323309d5a5d1aa1e5d0572cbcd7f9); operator answers P2/P3 in Decisions; follow-up jobs J002-J005.
+
+## J002
+- Status: pending
+- Size: S
+- Objective: Windows wording and platform seam: inject the platform for the Claude link type and its messages (src/project-installation.ts createClaudeDirectoryLink, createClaudeSkillSymlink, createAdditionalClaudeExposure); CLI and TUI previews and both failure messages name the real link type ("directory junction" on Windows, "symlink" elsewhere) with one actionable next step.
+- Depends on: None
+- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Blocker: None.
+- Next step: Prepare the brief after I0041 closes (operator order).
+
+### Acceptance
+- Linux tests assert the win32 wording through the injected platform; CLI and TUI previews and both creation-failure messages name the real link type; no POSIX behavior change.
+
+## J003
+- Status: pending
+- Size: S
+- Objective: Windows junction lifecycle coverage: install, repeat/adopt, host add, alias-only removal and full removal over a junction, with canonical sentinel assertions; tests must run, not skip, in the Windows CI job.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md)
+- Blocker: None.
+- Next step: Prepare the brief after J002.
+
+### Acceptance
+- Green Windows CI job with the new tests listed as run; full removal never deletes through a junction.
+
+## J004
+- Status: pending
+- Size: S
+- Objective: Link identity normalization on Windows: compare link targets with a Windows-aware key (realpath and case folding) where a managed link is recognized, so a spelling difference does not make a managed junction look foreign.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
+- Blocker: None.
+- Next step: Prepare the brief after J002.
+
+### Acceptance
+- New fixtures for differing case and path spelling pass; foreign-link refusal unchanged.
+
+## J005
+- Status: pending
+- Size: S
+- Objective: Real-account verification record: the operator runs the checklist from research-r1.md Q5 on a standard Windows account without admin and Developer Mode off (symlink EPERM, junction created, Claude Code discovers the Skill, removal keeps the canonical copy); results go into docs/research/host-resource-compatibility.md and SPEC.md.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md)
+- Blocker: None.
+- Next step: Prepare the checklist brief after J002; needs the operator on a real Windows account.
+
+### Acceptance
+- Recorded evidence; the open item closed or re-scoped.
+
+## Decisions
+- Operator 2026-12-13: start order I0041, then I0040, then I0038 ("despues del 41 el 40 y luego el 38"). I0040 J001 started while I0041 J005 waits on the reviewer usage limit.
+- Operator 2026-12-13, P2: previews name the real link type ("directory junction" on Windows, "symlink" elsewhere) in CLI and TUI, with an actionable next step on failure. Answer: "Tipo real".
+- Operator 2026-12-13, P3: macOS stays unsupported; no changes or tests for it. Answer: "Dejarlo fuera".
+- Pending P1 (asked only if J005 shows Claude Code does not follow a junction): prompt Developer Mode/elevation for a symlink, keep the junction and document it as unsupported, or refuse Claude on Windows with guidance.
