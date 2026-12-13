@@ -103,15 +103,15 @@ test("previews an immutable update and requires explicit overwrite confirmation 
 test("keeps an alias record current from its Source baseline and still guards later local edits", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "agent-depot-update-"));
   try {
-    const selection = await setupSkill(root, "demo", "name: demo\n");
-    const sourceTree = tree("demo", "name: demo\n");
-    await writeFile(path.join(root, ".agents", "skills", "demo", "SKILL.md"), "name: demo-copy\n");
+    const selection = await setupSkill(root, "demo", "---\nname: demo\ndescription: Demo\n---\n");
+    const sourceTree = tree("demo", "---\nname: demo\ndescription: Demo\n---\n");
+    await writeFile(path.join(root, ".agents", "skills", "demo", "SKILL.md"), "---\nname: demo-copy\ndescription: Demo\n---\n");
     const aliased: ProjectSkillSelection = {
       ...selection,
       alias: "demo-copy",
       installation: {
         ...selection.installation!,
-        baseline: skillTreeBaseline(tree("demo", "name: demo-copy\n")),
+        baseline: skillTreeBaseline(tree("demo", "---\nname: demo-copy\ndescription: Demo\n---\n")),
         sourceBaseline: skillTreeBaseline(sourceTree),
       },
     };
@@ -125,7 +125,7 @@ test("keeps an alias record current from its Source baseline and still guards la
     })).items[0]!;
     assert.equal(item.status, "current");
 
-    const changedSource = tree("demo", "name: demo\nnew\n");
+    const changedSource = tree("demo", "---\nname: demo\ndescription: Demo\n---\nnew\n");
     const updateable = (await assessUpdateBatch([aliased], {
       resolveSource: async () => BUILT_IN_SOURCE,
       sourceAccess: {

@@ -384,7 +384,8 @@ async function installImportedSkill(selection: Profile["skills"][number], operat
   // A Skill's Source identity is self-contained even when its Source block was filtered out.
   const resolvedSource = await (operations.resolveProjectSource ? operations.resolveProjectSource(source) : resolveProjectSource(source));
   const install = await planSingleInstall({ scope: "user-global", sourceId: resolvedSource.id, skillPath: selection.path,
-    version: selection.version, hosts: selection.hosts, ref: source.kind === "external" ? source.ref : undefined,
+    version: selection.version, hosts: selection.hosts, ...(selection.alias === undefined ? {} : { alias: selection.alias }),
+    ref: source.kind === "external" ? source.ref : undefined,
     method: selection.methods?.install, portableV1: true, confirmed: true, overwrite: false, confirmAdditionalHostExposure: false },
   { operations: { ...operations, listSources: async () => [resolvedSource] }, sourceAccess: operations.readSkillTreeSnapshot ? {
     readSkillTree: async (source, skillPath) => (await operations.readSkillTreeSnapshot!(source, skillPath)).files,

@@ -7,7 +7,7 @@ import { HOST_PROJECT_DIRECTORIES, installedContentBaseline, type ProjectHost, t
 import { compareSkillTrees, readExistingSkillTree } from "./skill-adoption.js";
 import type { SkillTreeComparisonReason, SkillTreeFileSystem } from "./skill-adoption.js";
 import { pathsOverlap } from "./path-safety.js";
-import { parseSkillFrontmatter, skillTreeBaseline } from "./skill-discovery.js";
+import { parseSkillFrontmatter, rewriteSkillFrontmatterName, skillTreeBaseline } from "./skill-discovery.js";
 import type { SkillTreeFile, SourceSkillTreeSnapshot } from "./skill-discovery.js";
 import type { ResolvedVersionEvidence, SkillInstallationBaseline } from "./project-manifest.js";
 import type { Source } from "./sources.js";
@@ -248,7 +248,7 @@ export async function inspectProjectSkillRemoval(
   }
 
   const projectRoot = path.resolve(options.projectRoot);
-  const skillName = skillNameFromSelection(selection);
+  const skillName = installName(selection);
   const targetPath = resolveInstallationPath(projectRoot, selection.installation.path);
   await assertNoSymlinkComponents(projectRoot, fileSystem);
   await assertDirectory(projectRoot, fileSystem, "user-global root");
@@ -336,7 +336,7 @@ export async function inspectAbsentManagedSkillRecord(
   await assertNoSymlinkComponents(root, fileSystem);
   await assertDirectory(root, fileSystem, "user-global root");
   await assertNoSymlinkAncestors(root, relativeSegments(root, target), fileSystem);
-  const skillName = skillNameFromSelection(selection);
+  const skillName = installName(selection);
   const canonical = path.join(root, ".agents", "skills", skillName);
   const claude = path.join(root, ".claude", "skills", skillName);
   for (const otherPath of options.otherInstallationPaths ?? []) {
@@ -532,7 +532,7 @@ export async function inspectProjectSkillUpdate(
   await assertDirectory(projectRoot, fileSystem, "project root");
   await assertNoSymlinkAncestors(projectRoot, relativeSegments(projectRoot, targetPath), fileSystem);
   const nonCanonicalPath = await classifyTrackedInstallation(
-    projectRoot, selection.installation.path, skillNameFromSelection(selection), options, fileSystem);
+    projectRoot, selection.installation.path, installName(selection), options, fileSystem);
   const information = await fileSystem.lstat(targetPath);
   assertRealDirectory(targetPath, information);
   const actualTree = await readExistingSkillTree(targetPath, selection.path, {
@@ -571,7 +571,7 @@ export async function updateProjectSkillTransaction(
     throw new ProjectInstallationError("update-unavailable", "Cannot update a Skill without a recorded installation");
   }
 
-  const skillName = skillNameFromSelection(request.selection);
+  const skillName = installName(request.selection);
   const projectRoot = path.resolve(options.projectRoot);
   const targetPath = resolveInstallationPath(projectRoot, request.selection.installation.path);
   await assertNoSymlinkComponents(projectRoot, fileSystem);
@@ -734,7 +734,7 @@ export async function inspectProjectSkillInstallation(
     );
   }
 
-  const skillName = skillNameFromSelection(request.selection);
+  const skillName = installName(request.selection);
   const projectRoot = path.resolve(options.projectRoot);
   const platform = platformOf(options);
   await assertNoSymlinkComponents(projectRoot, fileSystem);
@@ -1005,7 +1005,7 @@ export async function validateProjectSkillInstallationPreview(
   request: ProjectSkillInstallationRequest,
   sourceAccess: ProjectSkillTreeAccess,
 ): Promise<void> {
-  const skillName = skillNameFromSelection(request.selection);
+  const skillName = installName(request.selection);
   const files = await readAndValidateTree(request, skillName, sourceAccess);
   validateCompatibility(request, skillName, files);
 }
@@ -1048,13 +1048,20 @@ export async function installProjectSkillTransaction(
   options: ProjectInstallationOptions,
 ): Promise<ProjectSkillInstallationTransaction> {
   const fileSystem = options.fileSystem ?? nodeFileSystem;
-  const skillName = skillNameFromSelection(request.selection);
+  const skillName = installName(request.selection);
   const projectRoot = path.resolve(options.projectRoot);
   const platform = platformOf(options);
   await assertNoSymlinkComponents(projectRoot, fileSystem);
   await assertDirectory(projectRoot, fileSystem, "project root");
   const earlyHosts = validateEarlyCompatibility(request, skillName);
-  const files = await readAndValidateTree(request, skillName, options.sourceAccess);
+  // An alias rewrite needs the Source bytes to record the Source digest next to
+  // the installed one, so a caller that did not supply the preview tree is read
+  // once here instead of reading it again inside the validator.
+  const sourceFiles = request.previewTree ?? (request.selection.alias === undefined
+    ? undefined
+    : await options.sourceAccess.readSkillTree(request.source, request.selection.path));
+  const installationRequest = sourceFiles === undefined ? request : { ...request, previewTree: sourceFiles };
+  const files = await readAndValidateTree(installationRequest, skillName, options.sourceAccess);
   const baseline = skillTreeBaseline(files.map((file) => file.source));
   const hosts = earlyHosts ?? validateCompatibility(request, skillName, files);
 
@@ -1101,7 +1108,7 @@ export async function installProjectSkillTransaction(
     if (adoption) {
       return Object.freeze({
         result: buildInstallationResult({
-          request, skillName, canonicalPath: adoption.canonicalPath, claudePath, hosts, files, baseline,
+          request: installationRequest, skillName, canonicalPath: adoption.canonicalPath, claudePath, hosts, files, baseline,
           adoptedPaths: adoption.paths,
         }),
         rollback: createCreatedPathsRollback(createdPaths, uncertainCreates, fileSystem),
@@ -1127,7 +1134,7 @@ export async function installProjectSkillTransaction(
     }
 
     return Object.freeze({
-      result: buildInstallationResult({ request, skillName, canonicalPath, claudePath, hosts, files, baseline, adoptedPaths: undefined }),
+      result: buildInstallationResult({ request: installationRequest, skillName, canonicalPath, claudePath, hosts, files, baseline, adoptedPaths: undefined }),
       rollback: createCreatedPathsRollback(createdPaths, uncertainCreates, fileSystem),
     });
   } catch (error) {
@@ -1163,6 +1170,7 @@ function installedTreeSummary(request: ProjectSkillInstallationRequest, files: r
 
 function buildInstallationResult(parts: InstallationResultParts): ProjectSkillInstallationResult {
   const { request, skillName, canonicalPath, claudePath, hosts, files, baseline, adoptedPaths } = parts;
+  const sourceBaseline = request.previewTree === undefined ? baseline : skillTreeBaseline(request.previewTree);
   return Object.freeze({
     skillName,
     canonicalPath,
@@ -1173,6 +1181,7 @@ function buildInstallationResult(parts: InstallationResultParts): ProjectSkillIn
     adopted: adoptedPaths !== undefined,
     adoptedPaths: Object.freeze([...(adoptedPaths ?? [])]),
     baseline,
+    ...(sourceBaseline.digest === baseline.digest ? {} : { sourceBaseline }),
     ...(request.resolvedVersion === undefined ? {} : { resolvedVersion: request.resolvedVersion }),
   });
 }
@@ -1828,7 +1837,7 @@ async function overwriteProjectSkillTransaction(
 
   const claudeLinked = plan.actions.some((action) => action.path === inspection.claudePath);
   const result = Object.freeze({
-    skillName: skillNameFromSelection(request.selection),
+    skillName: installName(request.selection),
     canonicalPath,
     backupPaths: Object.freeze(progress.undo.flatMap((entry) =>
       entry.kind === "moved-directory" || entry.kind === "replaced-canonical" ? [entry.backupPath] : [])),
@@ -2087,11 +2096,22 @@ async function readAndValidateTree(
       );
     }
     seen.add(relativePath);
+    let content: Uint8Array = Uint8Array.from(file.content);
+    if (relativePath === "SKILL.md" && request.selection.alias !== undefined) {
+      const rewritten = rewriteSkillFrontmatterName(file.content, request.selection.alias);
+      if (rewritten === undefined) {
+        throw new ProjectInstallationError(
+          "unsafe-skill-tree",
+          `Skill ${JSON.stringify(skillName)} cannot be installed under alias ${JSON.stringify(request.selection.alias)}: SKILL.md must be UTF-8 with a single-line frontmatter name value that reads back as the alias`,
+        );
+      }
+      content = rewritten;
+    }
     validated.push({
       relativePath,
       source: Object.freeze({
         path: file.path,
-        content: Uint8Array.from(file.content),
+        content,
         executable: file.executable,
       }),
     });
@@ -2114,15 +2134,24 @@ async function readAndValidateTree(
   return Object.freeze(validated);
 }
 
-function skillNameFromSelection(selection: ProjectSkillSelection): string {
-  const skillName = path.posix.basename(selection.path);
-  if (!isSafeSegment(skillName)) {
+export function installName(selection: ProjectSkillSelection): string {
+  const skillName = selection.alias ?? path.posix.basename(selection.path);
+  if (!isSafeSegment(skillName) || (selection.alias !== undefined && !isValidSkillAliasName(selection.alias))) {
     throw new ProjectInstallationError(
       "unsafe-skill-name",
-      `Selected Skill path ${JSON.stringify(selection.path)} does not identify a safe Skill directory name`,
+      selection.alias === undefined
+        ? `Selected Skill path ${JSON.stringify(selection.path)} does not identify a safe Skill directory name`
+        : `Skill alias ${JSON.stringify(selection.alias)} must be a lowercase kebab-case name of 1 to 64 characters`,
     );
   }
   return skillName;
+}
+
+const SKILL_ALIAS_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+/** The one naming rule for an install alias: lowercase kebab-case, 1 to 64 characters. */
+export function isValidSkillAliasName(value: string): boolean {
+  return value.length >= 1 && value.length <= 64 && SKILL_ALIAS_PATTERN.test(value);
 }
 
 function validateCompatibility(

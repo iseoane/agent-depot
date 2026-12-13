@@ -40,6 +40,33 @@ test("CLI excludes App-owned skills from listing, adoption and explicit removal 
   assert.deepEqual(await operations.listUserGlobalInstallations!(), []);
 });
 
+test("an alias install refuses an App-owned original or alias name", async t => {
+  const home = await mkdtemp(path.join(tmpdir(), "ad-owned-alias-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const state = isolateUserState(home);
+  t.after(state.restore);
+  const apps = path.join(state.stateDirectory, "apps");
+  await mkdir(apps, { recursive: true });
+  await writeFile(path.join(apps, "owner.json"), JSON.stringify({ ...declaration, skills: ["doctor-md-agents", "doctor-md-copy"] }));
+  const operations = createSourceOperations({ homeDirectory: home, statePath: path.join(home, "sources.json") });
+  const errors: string[] = [];
+  const dependencies = {
+    homeDirectory: home,
+    operations,
+    stdout: () => undefined,
+    stderr: (line: string) => errors.push(line),
+  };
+  const args = ["install", "--scope", "user-global", "--source", "builtin:agent-depot", "--host", "pi", "--version", "latest", "--portable-v1", "--yes"];
+
+  assert.equal(await runCli([...args, "--skill", "doctor-md-agents", "--as", "safe-copy"], dependencies), 1);
+  assert.match(errors.join("\n"), /App-owned/u);
+
+  errors.length = 0;
+  assert.equal(await runCli([...args, "--skill", "doctor-md-skill", "--as", "doctor-md-copy"], dependencies), 1);
+  assert.match(errors.join("\n"), /App-owned/u);
+  assert.deepEqual(await operations.listUserGlobalInstallations!(), []);
+});
+
 test("App-owned dangling symlinks are neither inspected nor removable", async t => {
   const home = await mkdtemp(path.join(tmpdir(), "ad-owned-link-"));
   t.after(() => rm(home, { recursive: true, force: true }));
