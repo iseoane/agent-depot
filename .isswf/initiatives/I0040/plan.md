@@ -129,16 +129,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V003: F2-F5 resolved, F1 resolved except the comment-only name: case, dismissed by the operator 2026-12-13 (plan Decisions); F6 not-material; coordinator job tier green at 8977443d50a1cac78bfc64f53ae88a74d92519ef
 
 ## J009
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Alias lifecycle: update reapplies the alias (folder and `name:`) and reports `current` right after; removal and Host add/remove derive paths from the alias and never touch the original Skill folder.
 - Depends on: J008
 - Brief: [brief-r1.md](jobs/J009/brief-r1.md) (pending until prepared)
 - Blocker: None.
-- Next step: Worker run, then review.
+- Next step: None.
 
 ### Acceptance
 - After update the Skill keeps its alias and `update check` reports current; a manual edit still asks for overwrite confirmation; removal deletes only the alias folder and its link; Host changes follow the alias.
+
+### Evidence
+
+- V002 pass at 3b868b82313ce4035ed5f687d34fa1b2e688a50c; coordinator isswf-verify --tier job passed (typecheck, lint, test); e2e and pack are CI
 
 ## J010
 - Status: in-progress
