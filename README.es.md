@@ -188,6 +188,8 @@ agent-depot install --scope user-global --source builtin:agent-depot --skill age
 # Solo para un conflicto de directorio real sin seguimiento que hayas revisado explícitamente:
 agent-depot install --scope project --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
 agent-depot install --scope project --manifest --portable-v1 --yes
+# Una selección del manifiesto cuyo destino ya tiene contenido distinto:
+agent-depot install --scope project --manifest --portable-v1 --overwrite --yes
 
 # Skills: gestionar y eliminar
 agent-depot skill remove <id|path>... --yes
@@ -509,6 +511,15 @@ nuevo. Los manifiestos portables rechazan las Sources de ruta local, porque su i
 no puede resolverse en otra máquina. Las entradas de manifiesto que nombran una ruta
 local externa se rechazan con un error de fuente no admitida. Las Sources por URL siguen
 siendo autocontenidas.
+
+Cada selección del manifiesto se inspecciona antes de la previsualización. Una selección
+cuyo destino ya tiene contenido distinto se rechaza salvo que pases `--overwrite --yes`,
+y el error nombra la ruta en conflicto y su motivo. Con ambas opciones cada selección usa
+el mismo plan de sobrescritura, la misma copia de seguridad retenida y el mismo rollback
+que una instalación individual, y la previsualización enumera cada ruta y cada copia. Sin
+`--overwrite` un conflicto se rechaza como antes. Si una selección falla, o el manifiesto
+no se puede guardar, las selecciones que esta ejecución ya había cambiado se revierten y
+el CLI informa del error original.
 
 Claude se expone mediante un enlace de directorio gestionado a la instalación canónica
 `.agents/skills/<skill>` (enlace simbólico relativo en POSIX, junction de destino
