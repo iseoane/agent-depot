@@ -15,7 +15,7 @@ import {
   type ProjectInstallationFileSystem,
   type ProjectSkillTreeAccess,
 } from "../src/project-installation.js";
-import type { SkillTreeFile } from "../src/skill-discovery.js";
+import { skillTreeBaseline, type SkillTreeFile } from "../src/skill-discovery.js";
 import type { Source } from "../src/sources.js";
 import { directoryLink } from "./link-helpers.js";
 
@@ -1047,6 +1047,167 @@ test("does not classify an indirect Claude alias as the managed link", async (t)
     assert.equal(claudeLocation?.status, "collision");
     assert.equal(claudeLocation?.collision?.reason, "symbolic-link");
     assert.equal(claudeLocation?.linkResolvesToCanonical, undefined);
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+      }, { projectRoot, sourceAccess: accessFor() }),
+      /does not point to the existing canonical Skill/i,
+    );
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+/**
+ * A canonical demo tree plus a Claude link whose stored text spells that directory
+ * differently, as Windows does for the same folder.
+ */
+async function windowsSpellingScenario(
+  projectRoot: string,
+  spellTarget: (canonicalPath: string) => string,
+): Promise<{ canonicalPath: string; claudePath: string; storedText: string }> {
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  await writeDemoTree(canonicalPath);
+  await mkdir(path.dirname(claudePath), { recursive: true });
+  await directoryLink(spellTarget(canonicalPath), claudePath);
+  return { canonicalPath, claudePath, storedText: await readlink(claudePath) };
+}
+
+test("keeps a managed Claude link whose win32 target differs only by case", async () => {
+  const projectRoot = await makeProject();
+  try {
+    const { canonicalPath, claudePath, storedText } = await windowsSpellingScenario(projectRoot, (canonical) => canonical.toUpperCase());
+    const fileSystem = adoptionFileSystem({
+      symlink: async () => { throw new Error("recreated a managed link that should be kept"); },
+    });
+
+    const result = await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+    }, { projectRoot, sourceAccess: accessFor(), fileSystem, platform: "win32" });
+
+    assert.equal(result.adopted, true);
+    assert.deepEqual(result.adoptedPaths, [canonicalPath, claudePath]);
+    assert.equal(await readlink(claudePath), storedText);
+    assert.deepEqual(await retainedBackups(path.dirname(claudePath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("keeps a managed Claude link whose win32 target differs only by separator style", async () => {
+  const projectRoot = await makeProject();
+  try {
+    const { canonicalPath, claudePath, storedText } = await windowsSpellingScenario(projectRoot, (canonical) =>
+      canonical.split(path.sep).join(path.sep === "/" ? "\\" : "/"));
+    const fileSystem = adoptionFileSystem({
+      symlink: async () => { throw new Error("recreated a managed link that should be kept"); },
+    });
+
+    const result = await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+    }, { projectRoot, sourceAccess: accessFor(), fileSystem, platform: "win32" });
+
+    assert.equal(result.adopted, true);
+    assert.deepEqual(result.adoptedPaths, [canonicalPath, claudePath]);
+    assert.equal(await readlink(claudePath), storedText);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("keeps a managed Claude link that realpath-resolves to the canonical Skill on win32", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  // A second name for the same directory inside the canonical parent, like an 8.3
+  // short name, which only realpath expands.
+  const spelledPath = path.join(path.dirname(canonicalPath), "demo-spelled");
+  try {
+    await writeDemoTree(canonicalPath);
+    await directoryLink(canonicalPath, spelledPath);
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await directoryLink(spelledPath, claudePath);
+    const storedText = await readlink(claudePath);
+    const fileSystem = adoptionFileSystem({
+      symlink: async () => { throw new Error("recreated a managed link that should be kept"); },
+    });
+
+    const result = await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+    }, { projectRoot, sourceAccess: accessFor(), fileSystem, platform: "win32" });
+
+    assert.equal(result.adopted, true);
+    assert.deepEqual(result.adoptedPaths, [canonicalPath, claudePath]);
+    assert.equal(await readlink(claudePath), storedText);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("removes a managed Claude link whose win32 target differs only by case", async () => {
+  const projectRoot = await makeProject();
+  try {
+    const { canonicalPath, claudePath } = await windowsSpellingScenario(projectRoot, (canonical) => canonical.toUpperCase());
+
+    const inspection = await inspectProjectSkillRemoval({
+      ...selection,
+      hosts: ["pi", "claude"],
+      installation: { path: ".agents/skills/demo", adopted: false, baseline: skillTreeBaseline(tree) },
+    }, { projectRoot, sourceAccess: accessFor(), platform: "win32" });
+
+    assert.deepEqual(inspection.paths, [canonicalPath, claudePath]);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("still refuses a foreign Claude link under the injected win32 platform", async () => {
+  const projectRoot = await makeProject();
+  const unrelatedRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await writeDemoTree(canonicalPath);
+    await writeFile(path.join(unrelatedRoot, "SKILL.md"), "unrelated skill");
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await directoryLink(unrelatedRoot, claudePath);
+    const storedText = await readlink(claudePath);
+
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+      }, { projectRoot, sourceAccess: accessFor(), platform: "win32" }),
+      /does not point to the existing canonical Skill/i,
+    );
+    assert.equal(await readlink(claudePath), storedText);
+    assert.equal(await readFile(path.join(unrelatedRoot, "SKILL.md"), "utf8"), "unrelated skill");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+    await rm(unrelatedRoot, { recursive: true, force: true });
+  }
+});
+
+test("does not keep a case-differing Claude link outside Windows", { skip: process.platform === "win32" }, async () => {
+  const projectRoot = await makeProject();
+  try {
+    await windowsSpellingScenario(projectRoot, (canonical) => canonical.toUpperCase());
+
     await assert.rejects(
       installProjectSkill({
         selection: { ...selection, hosts: ["pi", "claude"] },
