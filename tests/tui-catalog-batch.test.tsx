@@ -28,9 +28,17 @@ const skills: readonly SkillCandidate[] = NAMES.map((name) => ({
   description: `${name} skill`,
 }));
 
-const treeOf = (skillPath: string): readonly SkillTreeFile[] => [
-  { path: `${skillPath}/SKILL.md`, content: Buffer.from(`## ${path.posix.basename(skillPath)}`), executable: false },
+const treeOf = (skillPath: string, contents: Readonly<Record<string, string>>): readonly SkillTreeFile[] => [
+  { path: `${skillPath}/SKILL.md`, content: Buffer.from(contents[skillPath] ?? `## ${path.posix.basename(skillPath)}`), executable: false },
 ];
+
+interface FixtureOptions {
+  /** Names of Skills whose Source read fails, so their preparation fails. */
+  readonly failRead?: readonly string[];
+  readonly skills?: readonly SkillCandidate[];
+  /** Source content per Skill path; a path without an entry reads `## <directory name>`. */
+  readonly contents?: Readonly<Record<string, string>>;
+}
 
 interface Fixture {
   readonly operations: SourceOperations;
@@ -39,8 +47,7 @@ interface Fixture {
   readonly project: string;
 }
 
-/** `failRead` names skills whose Source read fails, so their preparation fails. */
-async function fixture(t: TestContext, failRead: readonly string[] = []): Promise<Fixture> {
+async function fixture(t: TestContext, options: FixtureOptions = {}): Promise<Fixture> {
   const home = await mkdtemp(path.join(tmpdir(), "ad-home-"));
   const project = await mkdtemp(path.join(tmpdir(), "ad-proj-"));
   const state = await mkdtemp(path.join(tmpdir(), "ad-state-"));
@@ -48,10 +55,11 @@ async function fixture(t: TestContext, failRead: readonly string[] = []): Promis
     await Promise.all([home, project, state].map((directory) => rm(directory, { recursive: true, force: true })));
   });
   const real = createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home });
-  const operations: SourceOperations = { ...real, discoverSkills: async () => skills };
+  const operations: SourceOperations = { ...real, discoverSkills: async () => options.skills ?? skills };
+  const contents = options.contents ?? {};
   const read = async (_source: unknown, skillPath: string) => {
-    if (failRead.includes(path.posix.basename(skillPath))) throw new Error(`cannot read ${skillPath}`);
-    return treeOf(skillPath);
+    if (options.failRead?.includes(path.posix.basename(skillPath)) === true) throw new Error(`cannot read ${skillPath}`);
+    return treeOf(skillPath, contents);
   };
   const sourceAccess = {
     readSkillTree: read,
@@ -78,7 +86,7 @@ async function step(view: View, data: string): Promise<string> {
 
 /** Waits for the list and moves the highlight onto the named skill. */
 async function highlight(view: View, name: string): Promise<string> {
-  let frame = await waitForFrame(view.lastFrame, /alpha skill/);
+  let frame = await waitForFrame(view.lastFrame, new RegExp(`${name} skill`));
   for (let moves = 0; !new RegExp(`> .*${name} `).test(selectedLine(frame) + " "); moves += 1) {
     assert.ok(moves < 10, `never highlighted ${name}:\n${frame}`);
     frame = await step(view, "j");
@@ -120,6 +128,15 @@ test("marks a skill that has an unmanaged copy on disk and keeps it installable"
 
 const LOCAL_ALPHA = "---\nname: alpha\ndescription: Alpha\n---\nlocal\n";
 
+/** A second Skill that installs into the same directory as `portable/alpha`, with different content. */
+const alphaVariant: SkillCandidate = {
+  sourceId: BUILT_IN_SOURCE.id,
+  path: "variant/alpha",
+  name: "alpha-variant",
+  description: "alpha-variant skill",
+};
+const VARIANT_ALPHA = "## alpha variant";
+
 /** An unmanaged copy of the Source Skill under the canonical location, with different content. */
 async function collidingCopy(f: Fixture, name: string): Promise<string> {
   const existing = path.join(f.home, ".agents", "skills", name);
@@ -128,7 +145,9 @@ async function collidingCopy(f: Fixture, name: string): Promise<string> {
   return existing;
 }
 
-const collisionPreview = async (view: View): Promise<string> => squash(pagedRows(await pageToEnd(view.lastFrame, view.stdin)).join(""));
+/** The paged install preview, with native path separators as `/` so the assertions hold on Windows too. */
+const collisionPreview = async (view: View): Promise<string> =>
+  squash(pagedRows(await pageToEnd(view.lastFrame, view.stdin)).join("")).replaceAll("\\", "/");
 
 test("a colliding install asks for skip or overwrite and y alone changes nothing", async (t) => {
   const f = await fixture(t);
@@ -143,8 +162,10 @@ test("a colliding install asks for skip or overwrite and y alone changes nothing
   assert.match(preview, /CHOICE:yasksyoutoskip\(nochange\)oroverwriteaspreviewed/u);
   view.stdin.write("y");
   const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
-  assert.match(squash(choice), /chooseskiporoverwrite/u);
-  assert.match(squash(choice), /ooverwritealphaaspreviewed/u);
+  const hint = squash(choice);
+  assert.match(hint, /Skillcollision·alpha\(builtin:agent-depot·portable\/alpha\)/u);
+  assert.match(hint, /chooseskiporoverwrite/u);
+  assert.ok(hint.includes("ooverwritealphafrombuiltin:agent-depot(portable/alpha)aspreviewed"), hint);
   assert.ok(!/Installed Skill/.test(choice), choice);
   assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
   assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
@@ -194,8 +215,11 @@ test("an unsafe collision is shown as refused and only offers skip", async (t) =
   assert.match(preview, /overwrite:refused;Cannotoverwrite/u);
   view.stdin.write("y");
   const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
-  assert.match(squash(choice), /theoverwriteisrefusedforthisunsafetarget/u);
-  assert.ok(!/overwrite as previewed/u.test(squash(choice)), "an unsafe collision offers no overwrite");
+  const hint = squash(choice);
+  assert.ok(!hint.includes("overwriteaspreviewed"), `an unsafe collision offers no overwrite: ${hint}`);
+  view.stdin.write("o");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(view.lastFrame(), choice, "o does nothing on an unsafe collision");
   view.stdin.write("s");
   await waitForFrame(view.lastFrame, /Skipped alpha/u);
   assert.equal((await lstat(link)).isSymbolicLink(), true);
@@ -218,9 +242,11 @@ test("a batch asks per colliding skill, installs the others and skips what the u
   view.stdin.write("y");
   const first = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
   assert.match(squash(first), /chooseskiporoverwrite/u);
+  assert.match(squash(first), /Skillcollision·alpha\(builtin:agent-depot·portable\/alpha\)/u);
   view.stdin.write("s");
   const second = await waitForFrame(view.lastFrame, /Skill collision · beta/u);
   assert.ok(!/Skill collision · alpha/u.test(second), "the decided skill is no longer asked");
+  assert.match(squash(second), /Skillcollision·beta\(builtin:agent-depot·portable\/beta\)/u);
   view.stdin.write("o");
   const done = await waitForFrame(view.lastFrame, /Installed Skill "gamma"/u);
   assert.match(done, /Skipped alpha/u);
@@ -229,6 +255,60 @@ test("a batch asks per colliding skill, installs the others and skips what the u
   assert.equal(await readFile(path.join(beta, "SKILL.md"), "utf8"), "## beta");
   assert.equal(await readFile(path.join(f.home, ".agents", "skills", "gamma", "SKILL.md"), "utf8"), "## gamma");
   assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => record.path).sort(), ["portable/beta", "portable/gamma"]);
+  view.unmount();
+});
+
+test("a collision with a path another managed Skill owns refuses the overwrite and only offers skip", async (t) => {
+  const f = await fixture(t, { skills: [...skills, alphaVariant], contents: { "variant/alpha": VARIANT_ALPHA } });
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  await readToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /Installed Skill "alpha"/u);
+  await highlight(view, "alpha-variant");
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  const preview = await collisionPreview(view);
+  assert.match(preview, /COLLISION:.*\.agents\/skills\/alpha\(content-mismatch\)/u);
+  assert.match(preview, /overwrite:refused;Cannotoverwrite.*overlapsthemanagedinstallation/u);
+  view.stdin.write("y");
+  const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha-variant/u);
+  const hint = squash(choice);
+  assert.ok(!hint.includes("overwriteaspreviewed"), `a path another selection owns offers no overwrite: ${hint}`);
+  view.stdin.write("o");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(view.lastFrame(), choice, "o does nothing on a path another selection owns");
+  view.stdin.write("s");
+  await waitForFrame(view.lastFrame, /Skipped alpha-variant/u);
+  assert.equal(await readFile(path.join(f.home, ".agents", "skills", "alpha", "SKILL.md"), "utf8"), "## alpha");
+  assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => record.path), ["portable/alpha"]);
+  view.unmount();
+});
+
+test("a batch does not overwrite what it adopted for another selection", async (t) => {
+  const f = await fixture(t, { skills: [skills[0]!, alphaVariant], contents: { "variant/alpha": VARIANT_ALPHA } });
+  const canonical = path.join(f.home, ".agents", "skills", "alpha");
+  await mkdir(canonical, { recursive: true });
+  await writeFile(path.join(canonical, "SKILL.md"), "## alpha", "utf8");
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  view.stdin.write("a");
+  await waitForFrame(view.lastFrame, /2 selected/u);
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  const preview = await collisionPreview(view);
+  assert.match(preview, /COLLISION:.*\.agents\/skills\/alpha\(content-mismatch\)/u);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /Skill collision · alpha-variant/u);
+  view.stdin.write("o");
+  const done = await waitForFrame(view.lastFrame, /Failed alpha-variant/u);
+  assert.ok(squash(done).includes("overlapsthemanagedinstallation"), done);
+  assert.equal(await readFile(path.join(canonical, "SKILL.md"), "utf8"), "## alpha");
+  assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => record.path), ["portable/alpha"]);
+  const entries = await readdir(path.join(f.home, ".agents", "skills"));
+  assert.ok(!entries.some((entry) => entry.startsWith(".agent-depot-backup-")), "a refused overwrite keeps no backup");
   view.unmount();
 });
 
@@ -302,7 +382,7 @@ test("a project batch records every skill in the manifest", async (t) => {
 });
 
 test("a skill that cannot be prepared is shown in the preview and skipped while the others install", async (t) => {
-  const f = await fixture(t, ["beta"]);
+  const f = await fixture(t, { failRead: ["beta"] });
   const view = await mount(f);
   await highlight(view, "alpha");
   view.stdin.write("a");
