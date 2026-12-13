@@ -98,13 +98,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Test: manifiesto con colisión rechaza sin `--overwrite --yes` (exit 1, nada cambia) y reemplaza con backup con ambos; pnpm typecheck, lint, test pasan.
 
 ## J007
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: TUI catálogo: ante una colisión, avisar antes de confirmar y dejar elegir "no instalar" o "sobrescribir" (preview de rutas y backups, mismo flujo core que el CLI); `tests/tui-catalog-batch.test.tsx:121` pulsa de verdad la confirmación.
 - Depends on: J005
 - Brief: [brief-r1.md](jobs/J007/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J005.
+- Next step: Pi worker implements brief-r1 in worktree i0041-j007.
 
 ### Acceptance
 - Tests TUI: con colisión, `y` no instala sin elegir; "no instalar" no cambia nada; "sobrescribir" reemplaza con backup; pnpm typecheck, lint, test pasan.
