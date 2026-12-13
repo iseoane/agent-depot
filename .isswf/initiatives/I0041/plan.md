@@ -70,16 +70,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V002 pass at fd8f418; PR #9 check, windows, identities green at 15178b7; low risk
 
 ## J005
-- Status: in-progress
+- Status: completed
 - Size: M
 - Objective: CLI `--overwrite --yes` en ubicaciones de Host ambiguas (research G1, casos A, B y C): reemplazar todas las rutas en conflicto (canónica y `.claude`) con backup de cada una, mostrando cada ruta en el preview; el preview nunca promete un reemplazo que la ejecución rechace. Los conflictos inseguros (symlinks o ficheros especiales dentro de la Skill) siguen rechazados.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Pi worker dispatch, then independent review.
+- Next step: None.
 
 ### Acceptance
 - Tests para A, B y C: preview con cada ruta y su backup, reemplazo con `--overwrite --yes`, nada cambia sin `--yes`; pnpm typecheck, lint, test pasan.
+
+### Evidence
+
+- V001-V004 findings fixed in A002-A005; V005 F17 resolved wrong (rule wording, plan Decisions); job tier and CI (check, windows) green at b3830b475b0c4906c51e6f988c55e9f34ea44379
 
 ## J006
 - Status: pending
