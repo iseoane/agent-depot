@@ -97,25 +97,29 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - [research-r1.md](jobs/J006/research-r1.md); Host naming confirmed from first-party docs 2026-12-13: Claude Code uses frontmatter `name` when set, else the folder; Pi uses `name`; OpenCode uses the path. Codex docs moved (not read).
 
 ## J007
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Persisted Skill alias: an optional `alias` on the installed record (project manifest, user-global state, Profile export) and a split baseline (Source digest for update detection, installed digest for local-modification detection), with no behavior change for records without alias.
 - Depends on: J006
 - Brief: [brief-r1.md](jobs/J007/brief-r1.md)
 - Blocker: None.
-- Next step: Worker run, then review.
+- Next step: None.
 
 ### Acceptance
 - Parsers accept and round-trip `alias` and still reject unknown keys; existing records parse unchanged; update detection and the local-edit guard use the right digest; tests cover both scopes.
 
+### Evidence
+
+- V001 F1-F2 fixed in A002; V002 spec pass, standards inconclusive only for implementer-reported historical RED/GREEN; coordinator job tier green at 6bd8eb9b6639a6f03467f3c738f4ab1712cdf3ca
+
 ## J008
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: `install --as <name>`: one owner for the install name (`alias ?? basename(path)`), installs `.agents/skills/<alias>` with the `name:` field of SKILL.md rewritten to the alias and the Claude link named after it; previewed and confirmed; refuses unsafe or non-kebab names, a name already managed, and App-owned names under either the original or the alias.
 - Depends on: J007
 - Brief: [brief-r1.md](jobs/J008/brief-r1.md) (pending until prepared)
 - Blocker: None.
-- Next step: Brief after J007.
+- Next step: Worker run, then review.
 
 ### Acceptance
 - CLI install with `--as` creates the alias folder and link, rewrites only `name:`, records the alias, and the preview shows alias, folder and link; refusals tested; no second basename computation.
