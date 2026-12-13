@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { runCli } from "../src/cli.js";
 
-const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> --as <name> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
+const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
 
 async function failure(argv: readonly string[]): Promise<string> {
   const errors: string[] = [];
@@ -54,6 +54,10 @@ test("install option parsing reports precise usage errors", async () => {
       assert.equal(message, expected, argv.join(" "));
     }
   }
+});
+
+test("usage text shows --as as optional", async () => {
+  assert.match(await failure(["bogus"]), /agent-depot install --scope <project\|user-global> --source <id> --skill <path> \[--as <name>\]/u);
 });
 
 test("command dispatch rejects unknown commands and subcommands with the full usage", async () => {

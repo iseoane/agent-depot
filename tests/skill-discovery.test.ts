@@ -9,6 +9,7 @@ import {
   discoverSkillsFromSources,
   NodeSourceContentAccess,
   parseSkillFrontmatter,
+  rewriteSkillFrontmatterName,
   type SourceContentAccess,
 } from "../src/skill-discovery.js";
 import { SKILL_TREE_LIMITS } from "../src/git-source.js";
@@ -90,6 +91,33 @@ test("accepts optional boolean metadata without weakening required fields", () =
   });
   assert.equal(parseSkillFrontmatter("---\nname: true\ndescription: A skill\n---\n"), undefined);
   assert.equal(parseSkillFrontmatter("---\nname: A skill\ndescription: false\n---\n"), undefined);
+});
+
+test("rewrites only the top-level name value and preserves every other byte", () => {
+  const content = "\uFEFF---\r\nname: demo   # keep this comment\r\ndescription: Stays\r\nmetadata:\r\n  name: nested\r\n---\r\n\r\nBody\r\n";
+  assert.equal(
+    Buffer.from(rewriteSkillFrontmatterName(Buffer.from(content), "demo-copy")!).toString("utf8"),
+    "\uFEFF---\r\nname: demo-copy   # keep this comment\r\ndescription: Stays\r\nmetadata:\r\n  name: nested\r\n---\r\n\r\nBody\r\n",
+  );
+});
+
+test("serializes reserved and numeric aliases as string scalars the frontmatter reader accepts", () => {
+  for (const alias of ["true", "false", "null", "123", "1demo"]) {
+    const rewritten = rewriteSkillFrontmatterName(Buffer.from("---\nname: demo\ndescription: Kept\n---\n"), alias);
+    assert.notEqual(rewritten, undefined, alias);
+    assert.deepEqual(parseSkillFrontmatter(Buffer.from(rewritten!).toString("utf8")), { name: alias, description: "Kept" });
+  }
+});
+
+test("refuses a name value that is not a single-line scalar", () => {
+  for (const content of [
+    "---\nname: |\n  demo\ndescription: Kept\n---\n",
+    "---\nname: >-\n  demo\ndescription: Kept\n---\n",
+    "---\nname:\n  demo\ndescription: Kept\n---\n",
+  ]) {
+    assert.equal(rewriteSkillFrontmatterName(Buffer.from(content), "demo-copy"), undefined, content);
+  }
+  assert.equal(rewriteSkillFrontmatterName(Buffer.from("---\ndescription: Kept\n---\n"), "demo-copy"), undefined);
 });
 
 test("parses nested optional metadata without treating nested required fields as top-level", () => {

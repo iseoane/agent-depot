@@ -1326,6 +1326,76 @@ test("refuses an alias that matches an existing folder or a managed installation
     errors.length = 0;
     assert.equal(await runCli(args, dependencies), 1);
     assert.match(errors[0] ?? "", /already managed/u);
+
+    await writeFile(path.join(projectRoot, "agent-depot.json"), JSON.stringify({
+      version: 1,
+      skills: [{
+        source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+        path: "portable/other",
+        version: { policy: "latest" },
+        hosts: ["pi"],
+        alias: "taken",
+        installation: { path: ".agents/skills/Taken", adopted: false },
+      }],
+    }), "utf8");
+    errors.length = 0;
+    assert.equal(await runCli(args, dependencies), 1);
+    assert.match(errors[0] ?? "", /already managed/u);
+    await assert.rejects(readFile(path.join(projectRoot, ".agents", "skills", "taken", "SKILL.md")), { code: "ENOENT" });
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("refuses an alias install whose SKILL.md name is not a single-line value", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-alias-block-"));
+  const output: string[] = [];
+  const errors: string[] = [];
+  const blockTree: readonly SkillTreeFile[] = [
+    { path: "portable/demo/SKILL.md", content: Buffer.from("---\nname: |\n  demo\ndescription: Demo\n---\n\n# Demo\n"), executable: false },
+  ];
+  try {
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: {
+        async readSkillTree() { return blockTree; },
+        async readSkillTreeSnapshot() { return { files: blockTree, resolvedVersion: cliResolvedVersion }; },
+      },
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = [
+      "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+      "--as", "demo-copy", "--host", "pi", "--version", "latest", "--portable-v1", "--yes",
+    ];
+    assert.equal(await runCli(args, dependencies), 1);
+    assert.match(errors[0] ?? "", /no single-line SKILL\.md frontmatter name value to rewrite as alias "demo-copy"/u);
+    await assert.rejects(readFile(path.join(projectRoot, ".agents", "skills", "demo-copy", "SKILL.md")), { code: "ENOENT" });
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("refuses --as with repeated --skill selections before planning and writes nothing", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-alias-multi-"));
+  const errors: string[] = [];
+  try {
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: () => undefined,
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = [
+      "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+      "--skill", "portable/demo", "--as", "demo-copy", "--host", "pi", "--version", "latest",
+      "--portable-v1", "--yes",
+    ];
+    assert.equal(await runCli(args, dependencies), 1);
+    assert.match(errors[0] ?? "", /--as installs one Skill at a time; pass a single --skill selection/u);
+    assert.deepEqual(await readdir(projectRoot), []);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
