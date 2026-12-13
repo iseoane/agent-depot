@@ -2156,6 +2156,95 @@ test("previews collisions for each manifest selection before confirmation", asyn
   }
 });
 
+function writeCliDemoManifest(projectRoot: string): Promise<void> {
+  return writeFile(path.join(projectRoot, "agent-depot.json"), JSON.stringify({
+    version: 1,
+    skills: [{
+      source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+      path: "portable/demo",
+      version: { policy: "latest" },
+      hosts: ["pi"],
+    }],
+  }), "utf8");
+}
+
+test("manifest install refuses a colliding selection without --overwrite --yes and names the colliding path", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-manifest-overwrite-refusal-"));
+  const target = path.join(projectRoot, ".agents", "skills", "demo");
+  const manifestPath = path.join(projectRoot, "agent-depot.json");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(target, { recursive: true });
+    await writeFile(path.join(target, "SKILL.md"), "locally owned", "utf8");
+    await writeCliDemoManifest(projectRoot);
+    const manifestText = await readFile(manifestPath, "utf8");
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = ["install", "--scope", "project", "--manifest", "--portable-v1"];
+
+    assert.equal(await runCli([...args, "--yes"], dependencies), 1);
+    assert.match(errors[0] ?? "", /content-mismatch collision; no path was changed/);
+    assert.ok(errors[0]?.includes(target), errors[0]);
+    assert.match(errors[0] ?? "", /Explicit overwrite requires --overwrite --yes/);
+    assert.equal(await readFile(path.join(target, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(manifestPath, "utf8"), manifestText);
+    assert.deepEqual(await retainedCliBackups(path.dirname(target)), []);
+
+    output.length = 0;
+    errors.length = 0;
+    assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
+    assert.match(errors[0] ?? "", /Installation not confirmed; rerun with --yes/);
+    const preview = output.join("\n");
+    assert.ok(preview.includes(`COLLISION: ${target} (content-mismatch)`), preview);
+    assert.match(preview, /fail-closed; no path will be changed without --yes; rerun with --overwrite --yes to apply the overwrite plan/i);
+    assert.match(preview, /if confirmed: old Skill would be moved to a retained backup at .*\.agent-depot-backup-<generated-suffix>/i);
+    assert.equal(await readFile(path.join(target, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(manifestPath, "utf8"), manifestText);
+    assert.deepEqual(await retainedCliBackups(path.dirname(target)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("manifest install replaces a colliding selection with a retained backup when --overwrite --yes is supplied", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-manifest-overwrite-"));
+  const target = path.join(projectRoot, ".agents", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(target, { recursive: true });
+    await writeFile(path.join(target, "SKILL.md"), "locally owned", "utf8");
+    await writeCliDemoManifest(projectRoot);
+
+    assert.equal(await runCli(["install", "--scope", "project", "--manifest", "--portable-v1", "--overwrite", "--yes"], {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line) => output.push(line),
+      stderr: (line) => errors.push(line),
+    }), 0, errors.join("\n"));
+    assert.equal(await readFile(path.join(target, "SKILL.md"), "utf8"), "## D");
+    const installed = output.join("\n");
+    assert.match(installed, /target will be replaced because --overwrite --yes was supplied/i);
+    const backupMatch = installed.match(/Persistent backup retained at (.+)$/m);
+    assert.ok(backupMatch?.[1], installed);
+    assert.equal(await readFile(path.join(backupMatch![1]!, "SKILL.md"), "utf8"), "locally owned");
+    assert.deepEqual(await retainedCliBackups(path.dirname(target)), [path.basename(backupMatch![1]!)]);
+    const manifest = JSON.parse(await readFile(path.join(projectRoot, "agent-depot.json"), "utf8")) as {
+      skills: Array<{ installation?: { path?: string } }>;
+    };
+    assert.equal(manifest.skills[0]?.installation?.path, ".agents/skills/demo");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
 test("resolves a project manifest on a fresh machine without global Source lookup", async () => {
   const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-fresh-"));
   const calls: string[] = [];
