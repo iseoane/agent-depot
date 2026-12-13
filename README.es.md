@@ -453,7 +453,9 @@ Host.
 | Contenido idéntico | Agent Depot lo adopta en su sitio. |
 | Skill ya registrado como gestionado | Cámbialo con `update apply`, no con una reinstalación. |
 | Directorio real sin seguimiento con contenido distinto | Se rechaza por defecto. El reemplazo requiere `--overwrite` y `--yes`. |
-| Enlace simbólico, archivo especial, árbol inseguro o ubicación de Claude ambigua | Se rechaza (falla en cerrado). |
+| Directorios reales en ambas ubicaciones inspeccionadas | Se rechaza por defecto. Con `--overwrite --yes`, el árbol seleccionado se instala en la ubicación canónica (o se conserva cuando ya coincide), el directorio de Claude pasa a ser el enlace de directorio gestionado y cada directorio reemplazado conserva su propia copia de seguridad. |
+| Enlace de directorio de Claude | Se rechaza por defecto. Con `--overwrite --yes`, un enlace cuyo propio destino llega a la ubicación canónica sin atravesar un componente se conserva; cualquier otro enlace, incluido uno que atraviese un directorio, se reemplaza sin copia de seguridad y la previsualización nombra su destino anterior. |
+| Enlace simbólico en la ubicación canónica, una ruta que no es un directorio, archivo especial o árbol inseguro | Se rechaza (falla en cerrado). La previsualización indica el rechazo y su motivo, así que nunca anuncia un reemplazo que no ocurre. |
 
 Una carrera entre la previsualización y la mutación también falla en cerrado.
 
@@ -465,14 +467,16 @@ agent-depot install --scope project --source builtin:agent-depot \
 ```
 
 Sin `--yes`, no cambia ningún archivo ni estado de instalación. Con ambos indicadores,
-la previsualización indica que el destino se reemplazará y muestra el patrón de copia
-de seguridad `.agent-depot-backup-<generated-suffix>`. El mismo contrato se aplica a
-`--scope user-global`.
+la previsualización lista cada ruta que cambiará con su acción y el patrón de copia de
+seguridad `.agent-depot-backup-<generated-suffix>` junto a cada directorio reemplazado;
+un destino inseguro indica en su lugar el rechazo y su motivo. El mismo contrato se
+aplica a `--scope user-global`.
 
-1. Agent Depot mueve el directorio original exacto a una copia de seguridad persistente
-   junto a la instalación.
-2. Instala el árbol inmutable de la previsualización.
-3. La CLI imprime la ruta de la copia de seguridad. Agent Depot nunca borra
+1. Agent Depot mueve cada directorio original exacto a una copia de seguridad
+   persistente junto a él.
+2. Instala el árbol inmutable de la previsualización en la ubicación canónica y
+   reemplaza una ubicación de Claude por el enlace de directorio gestionado.
+3. La CLI imprime cada ruta de copia de seguridad retenida. Agent Depot nunca borra
    automáticamente una copia de seguridad correcta.
 
 Si falla el reemplazo o la escritura del manifiesto o del estado global, Agent Depot

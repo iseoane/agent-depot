@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, readdir, rename, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, readdir, realpath, rename, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -560,11 +560,11 @@ test("native Windows overwrite exposes a junction and transaction rollback resto
     assert.equal(inspection.collision?.reason, "content-mismatch");
 
     const transaction = await installProjectSkillTransaction({ ...request, inspection }, options);
-    const backupPath = transaction.result.backupPath;
+    const [backupPath] = transaction.result.backupPaths;
     assert.ok(backupPath);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "SKILL");
     assert.deepEqual(await readFile(path.join(existing, "assets", "data.bin")), Buffer.from([0x00, 0xff, 0x80]));
-    assert.equal(await readFile(path.join(backupPath!, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(path.join(backupPath, "SKILL.md"), "utf8"), "locally owned");
     const aliasInfo = await lstat(claudePath);
     assert.equal(aliasInfo.isSymbolicLink(), true);
     const target = await readlink(claudePath);
@@ -574,7 +574,7 @@ test("native Windows overwrite exposes a junction and transaction rollback resto
     await transaction.rollback();
     await assert.rejects(lstat(claudePath), { code: "ENOENT" });
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "locally owned");
-    await assert.rejects(lstat(backupPath!), { code: "ENOENT" });
+    await assert.rejects(lstat(backupPath), { code: "ENOENT" });
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -596,13 +596,564 @@ test("overwrites one untracked real directory with a retained exact backup", asy
       resolvedVersion: { kind: "builtin-package", version: "0.1.0" },
     }, { projectRoot, sourceAccess: accessFor() });
 
-    assert.ok(result.backupPath);
+    assert.equal(result.backupPaths.length, 1);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "SKILL");
-    assert.equal(await readFile(path.join(result.backupPath!, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(path.join(result.backupPaths[0]!, "SKILL.md"), "utf8"), "locally owned");
     if (process.platform !== "win32") { // Windows has no POSIX mode bits
-      assert.equal((await lstat(path.join(result.backupPath!, "SKILL.md"))).mode & 0o111, 0o111);
+      assert.equal((await lstat(path.join(result.backupPaths[0]!, "SKILL.md"))).mode & 0o111, 0o111);
     }
     assert.equal(await readFile(path.join(existing, "assets", "data.bin")).then((value) => value[1]), 0xff);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+async function retainedBackups(directory: string): Promise<readonly string[]> {
+  return (await readdir(directory))
+    .filter((name) => name.startsWith(".agent-depot-backup-"))
+    .map((name) => path.join(directory, name));
+}
+
+test("replaces a different Claude directory beside an identical canonical tree with one backup", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await writeDemoTree(canonicalPath);
+    await mkdir(claudePath, { recursive: true });
+    await writeFile(path.join(claudePath, "SKILL.md"), "claude owned");
+    const canonicalBefore = await lstat(canonicalPath);
+
+    const result = await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(result.canonicalPath, canonicalPath);
+    assert.equal(result.claudePath, claudePath);
+    assert.equal((await lstat(canonicalPath)).ino, canonicalBefore.ino);
+    assert.deepEqual(await readdir(path.join(projectRoot, ".agents", "skills")), ["demo"]);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    const backups = await retainedBackups(path.dirname(claudePath));
+    assert.equal(backups.length, 1);
+    assert.equal(await readFile(path.join(backups[0]!, "SKILL.md"), "utf8"), "claude owned");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("keeps a Claude directory link that points to the replaced canonical Skill", async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await directoryLink(path.relative(path.dirname(claudePath), canonicalPath), claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    const backups = await retainedBackups(path.dirname(canonicalPath));
+    assert.equal(backups.length, 1);
+    assert.equal(await readFile(path.join(backups[0]!, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    assert.deepEqual(await readdir(path.dirname(claudePath)), ["demo"]);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("replaces a different canonical tree and an identical Claude directory with one backup each", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    await writeDemoTree(claudePath);
+
+    const result = await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(result.canonicalPath, canonicalPath);
+    assert.equal(result.claudePath, claudePath);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    const canonicalBackups = await retainedBackups(path.dirname(canonicalPath));
+    assert.equal(canonicalBackups.length, 1);
+    assert.equal(await readFile(path.join(canonicalBackups[0]!, "SKILL.md"), "utf8"), "locally owned");
+    const claudeBackups = await retainedBackups(path.dirname(claudePath));
+    assert.equal(claudeBackups.length, 1);
+    assert.equal(await readFile(path.join(claudeBackups[0]!, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("replaces a Claude directory link that points elsewhere without retaining a backup", async (t) => {
+  const projectRoot = await makeProject();
+  const unrelatedRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    await writeFile(path.join(unrelatedRoot, "SKILL.md"), "unrelated skill");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await directoryLink(unrelatedRoot, claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal((await retainedBackups(path.dirname(canonicalPath))).length, 1);
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    assert.deepEqual(await readdir(path.dirname(claudePath)), ["demo"]);
+    assert.equal(await readFile(path.join(unrelatedRoot, "SKILL.md"), "utf8"), "unrelated skill");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+    await rm(unrelatedRoot, { recursive: true, force: true });
+  }
+});
+
+test("restores a replaced Claude directory link when the managed link is not created", async (t) => {
+  const projectRoot = await makeProject();
+  const unrelatedRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const originalLinkText = `${unrelatedRoot}${path.sep}.`;
+  try {
+    await writeDemoTree(canonicalPath);
+    await writeFile(path.join(unrelatedRoot, "SKILL.md"), "unrelated skill");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await symlink(originalLinkText, claudePath, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    let links = 0;
+    const fileSystem = adoptionFileSystem({
+      symlink: async (target: string, candidate: string, type: "dir" | "junction") => {
+        links += 1;
+        if (links === 1) throw new Error("managed link creation failed");
+        await symlink(target, candidate, type);
+      },
+    });
+
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+        overwrite: true,
+      }, { projectRoot, sourceAccess: accessFor(), fileSystem }),
+      (error: Error) => /managed link creation failed/i.test(error.message) && !/rollback was incomplete/i.test(error.message),
+    );
+
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), unrelatedRoot);
+    // The rollback recreates the user's exact link text, not a normalized target.
+    if (process.platform !== "win32") assert.equal(await readlink(claudePath), originalLinkText);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+    await rm(unrelatedRoot, { recursive: true, force: true });
+  }
+});
+
+test("does not keep a Claude link that only lexically resolves to the canonical path", { skip: process.platform === "win32" }, async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const originalLinkText = `${path.dirname(canonicalPath)}${path.sep}missing${path.sep}..${path.sep}demo`;
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      // A Windows junction normalizes this traversal, so the case is POSIX-only.
+      await symlink(originalLinkText, claudePath, "dir");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    // The link text normalizes to the canonical path, but the missing directory
+    // makes it dangling, so it does not resolve to the canonical Skill.
+    await assert.rejects(realpath(claudePath));
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal(await realpath(claudePath), await realpath(canonicalPath));
+    assert.deepEqual(await retainedBackups(path.dirname(claudePath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("restores a replaced relative directory symlink with its original text", { skip: process.platform !== "win32" }, async (t) => {
+  const projectRoot = await makeProject();
+  const unrelatedRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const originalLinkText = path.relative(path.dirname(claudePath), unrelatedRoot);
+  try {
+    await writeDemoTree(canonicalPath);
+    await writeFile(path.join(unrelatedRoot, "SKILL.md"), "unrelated skill");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await symlink(originalLinkText, claudePath, "dir");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory symlinks need Windows Developer Mode or elevation (EPERM)");
+        return;
+      }
+      throw error;
+    }
+    let links = 0;
+    const fileSystem = adoptionFileSystem({
+      symlink: async (target: string, candidate: string, type: "dir" | "junction") => {
+        links += 1;
+        if (links === 1) throw new Error("managed link creation failed");
+        await symlink(target, candidate, type);
+      },
+    });
+
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+        overwrite: true,
+      }, { projectRoot, sourceAccess: accessFor(), fileSystem }),
+      /managed link creation failed/i,
+    );
+
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(await readlink(claudePath), originalLinkText);
+    assert.equal(await realpath(claudePath), await realpath(unrelatedRoot));
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+    await rm(unrelatedRoot, { recursive: true, force: true });
+  }
+});
+
+test("replaces a Claude link whose own target traverses a symlinked alias", { skip: process.platform === "win32" }, async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const aliasPath = path.join(projectRoot, "alias");
+  const aliasTraversal = `${projectRoot}${path.sep}alias${path.sep}..`;
+  try {
+    await mkdir(path.join(canonicalPath, "legacy"), { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    await writeFile(path.join(canonicalPath, "legacy", "SKILL.md"), "old tree legacy");
+    try {
+      await directoryLink(path.join(canonicalPath, "legacy"), aliasPath);
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      // The raw text is not canonical, but it resolves there while `legacy`
+      // exists; after the overwrite moves the old tree it no longer does.
+      await symlink(aliasTraversal, claudePath, "dir");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory symlinks are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    assert.equal(await realpath(claudePath), await realpath(canonicalPath));
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal(await realpath(claudePath), await realpath(canonicalPath));
+    assert.notEqual(await readlink(claudePath), aliasTraversal);
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("replaces a Claude link whose own target traverses a real canonical directory", { skip: process.platform === "win32" }, async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const traversalText = `${canonicalPath}${path.sep}legacy${path.sep}..`;
+  try {
+    await mkdir(path.join(canonicalPath, "legacy"), { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    await writeFile(path.join(canonicalPath, "legacy", "SKILL.md"), "old tree legacy");
+    try {
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      // The traversal resolves to the canonical directory while `legacy`
+      // exists; after the overwrite moves that directory it no longer does.
+      await symlink(traversalText, claudePath, "dir");
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory symlinks are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    assert.equal(await realpath(claudePath), await realpath(canonicalPath));
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.notEqual(await readlink(claudePath), traversalText);
+    assert.equal(await realpath(claudePath), await realpath(canonicalPath));
+    assert.deepEqual(await retainedBackups(path.dirname(claudePath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("keeps a direct managed link to the canonical leaf that the install creates", async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await assert.rejects(lstat(path.join(projectRoot, ".agents")), { code: "ENOENT" });
+    try {
+      await directoryLink(path.relative(path.dirname(claudePath), canonicalPath), claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    const managedText = await readlink(claudePath);
+    await assert.rejects(realpath(claudePath));
+    const fileSystem = adoptionFileSystem({
+      symlink: async () => { throw new Error("recreated a direct managed link that should be kept"); },
+    });
+
+    await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor(), fileSystem });
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal(await readlink(claudePath), managedText);
+    assert.equal(await realpath(claudePath), await realpath(canonicalPath));
+    assert.deepEqual(await retainedBackups(path.dirname(claudePath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("does not classify an indirect Claude alias as the managed link", async (t) => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const aliasPath = path.join(projectRoot, "canonical-alias");
+  try {
+    await writeDemoTree(canonicalPath);
+    try {
+      await directoryLink(canonicalPath, aliasPath);
+      await mkdir(path.dirname(claudePath), { recursive: true });
+      await directoryLink(path.relative(path.dirname(claudePath), aliasPath), claudePath);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("directory links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+
+    const inspection = await inspectProjectSkillInstallation({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+    const claudeLocation = inspection.locations.find((location) => location.path === claudePath);
+    assert.equal(claudeLocation?.status, "collision");
+    assert.equal(claudeLocation?.collision?.reason, "symbolic-link");
+    assert.equal(claudeLocation?.linkResolvesToCanonical, undefined);
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+      }, { projectRoot, sourceAccess: accessFor() }),
+      /does not point to the existing canonical Skill/i,
+    );
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("creates the canonical parent tree when only a Claude directory exists", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await mkdir(claudePath, { recursive: true });
+    await writeFile(path.join(claudePath, "SKILL.md"), "claude owned");
+
+    const result = await installProjectSkill({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal(result.canonicalPath, canonicalPath);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+    assert.deepEqual(await readdir(path.join(projectRoot, ".agents", "skills")), ["demo"]);
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+    const backups = await retainedBackups(path.dirname(claudePath));
+    assert.equal(backups.length, 1);
+    assert.equal(await readFile(path.join(backups[0]!, "SKILL.md"), "utf8"), "claude owned");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("rolls back a Claude directory replacement that was already moved", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  try {
+    await writeDemoTree(canonicalPath);
+    await mkdir(claudePath, { recursive: true });
+    await writeFile(path.join(claudePath, "SKILL.md"), "claude owned");
+
+    const transaction = await installProjectSkillTransaction({
+      selection: { ...selection, hosts: ["pi", "claude"] },
+      source,
+      previewTree: tree,
+      portableV1: true,
+      overwrite: true,
+    }, { projectRoot, sourceAccess: accessFor() });
+
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal((await retainedBackups(path.dirname(claudePath))).length, 1);
+
+    await transaction.rollback();
+
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), false);
+    assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "claude owned");
+    assert.deepEqual(await retainedBackups(path.dirname(claudePath)), []);
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "SKILL");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("restores the first replacement when the second replacement fails", async () => {
+  const projectRoot = await makeProject();
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  let renames = 0;
+  const fileSystem = adoptionFileSystem({
+    rename: async (from: string, to: string) => {
+      renames += 1;
+      if (renames === 3) throw new Error("Claude replacement move failed");
+      await rename(from, to);
+    },
+  });
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
+    await writeDemoTree(claudePath);
+
+    await assert.rejects(
+      installProjectSkill({
+        selection: { ...selection, hosts: ["pi", "claude"] },
+        source,
+        previewTree: tree,
+        portableV1: true,
+        overwrite: true,
+      }, { projectRoot, sourceAccess: accessFor(), fileSystem }),
+      /Claude replacement move failed/i,
+    );
+
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
+    assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), false);
+    assert.deepEqual(await readdir(path.dirname(canonicalPath)), ["demo"]);
+    assert.deepEqual(await readdir(path.dirname(claudePath)), ["demo"]);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -699,11 +1250,11 @@ test("fails closed when rollback backup content changes", async () => {
       portableV1: true,
       overwrite: true,
     }, { projectRoot, sourceAccess: accessFor() });
-    await writeFile(path.join(transaction.result.backupPath!, "SKILL.md"), "concurrent backup mutation");
+    await writeFile(path.join(transaction.result.backupPaths[0]!, "SKILL.md"), "concurrent backup mutation");
 
     await assert.rejects(transaction.rollback(), /Rollback was incomplete.*retained backup.*differs/i);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "SKILL");
-    assert.equal(await readFile(path.join(transaction.result.backupPath!, "SKILL.md"), "utf8"), "concurrent backup mutation");
+    assert.equal(await readFile(path.join(transaction.result.backupPaths[0]!, "SKILL.md"), "utf8"), "concurrent backup mutation");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -726,35 +1277,7 @@ test("preserves a concurrently modified replacement during rollback", async () =
 
     await assert.rejects(transaction.rollback(), /Rollback was incomplete.*concurrently modified Skill/i);
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "concurrent replacement mutation");
-    assert.equal(await readFile(path.join(transaction.result.backupPath!, "SKILL.md"), "utf8"), "locally owned");
-  } finally {
-    await rm(projectRoot, { recursive: true, force: true });
-  }
-});
-
-test("rejects canonical overwrite when Claude is a separate identical real directory", async () => {
-  const projectRoot = await makeProject();
-  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
-  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
-  try {
-    await mkdir(canonicalPath, { recursive: true });
-    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
-    await mkdir(claudePath, { recursive: true });
-    for (const file of tree) {
-      const destination = path.join(claudePath, ...file.path.slice("portable/demo/".length).split("/"));
-      await mkdir(path.dirname(destination), { recursive: true });
-      await writeFile(destination, Buffer.from(file.content));
-    }
-
-    await assert.rejects(
-      installProjectSkill({ selection: { ...selection, hosts: ["pi", "claude"] }, source, previewTree: tree, portableV1: true, overwrite: true }, {
-        projectRoot,
-        sourceAccess: accessFor(),
-      }),
-      /Claude location is a separate real directory.*ambiguous|separate real directory/i,
-    );
-    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
-    assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "SKILL");
+    assert.equal(await readFile(path.join(transaction.result.backupPaths[0]!, "SKILL.md"), "utf8"), "locally owned");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -801,7 +1324,10 @@ test("rolls back an overwrite when the replacement move fails", async () => {
     chmod,
     symlink,
     readlink,
-    rm: async (candidate: string) => { await rm(candidate, { recursive: true, force: true }); },
+    rm: async (candidate: string) => {
+      if (candidate.includes(".agent-depot-overwrite-")) throw new Error("stage removal denied");
+      await rm(candidate, { recursive: true, force: true });
+    },
     rmdir,
     rename: async (from: string, to: string) => {
       renames += 1;
@@ -820,8 +1346,9 @@ test("rolls back an overwrite when the replacement move fails", async () => {
         sourceAccess: accessFor(),
         fileSystem: base,
       }),
-      /replacement move failed/i,
+      /replacement move failed.*could not remove staging tree/,
     );
+    // A failed stage cleanup does not veto restoring the backup to its original path.
     assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), "locally owned");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
@@ -1303,7 +1830,7 @@ test("adoption refuses an existing Skill with different content", async () => {
     await writeDemoTree(canonicalPath);
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally edited");
   });
-  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); when it is the only conflicting location, a single install with --overwrite --yes replaces it.*backup\. No path was changed\.$/u);
+  assert.match(error?.message ?? "", /already exists at .* with different content \(.*\); a single install with --overwrite --yes replaces every conflicting Skill location.*backup\. No path was changed\.$/u);
 });
 
 test("adoption refuses an existing Skill path that is not a directory", async () => {

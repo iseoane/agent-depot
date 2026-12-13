@@ -428,7 +428,9 @@ Skill; no other Host path is searched.
 | Identical content | Agent Depot adopts it in place. |
 | Skill already recorded as managed | Change it with `update apply`, not a repeat install. |
 | Untracked real directory with different content | Refused by default. Replacement needs both `--overwrite` and `--yes`. |
-| Symlink, special file, unsafe tree or ambiguous Claude location | Refused (fails closed). |
+| Real directories at both inspected locations | Refused by default. With `--overwrite --yes`, the selected tree is installed at the canonical location (or kept when it already matches), the Claude directory becomes the managed directory link, and each replaced directory keeps its own backup. |
+| Claude directory link | Refused by default. With `--overwrite --yes`, a link whose own target reaches the canonical location without a component traversal is kept; any other link, including one that traverses a directory, is replaced without a backup, and the preview names its old target. |
+| Symbolic link at the canonical location, a path that is not a directory, special file or unsafe tree | Refused (fails closed). The preview states the refusal and its reason, so it never announces a replacement that does not happen. |
 
 A race between preview and mutation also fails closed.
 
@@ -440,14 +442,15 @@ agent-depot install --scope project --source builtin:agent-depot \
 ```
 
 Without `--yes`, no file or installation state changes. With both flags, the preview
-says the target will be replaced and shows the `.agent-depot-backup-<generated-suffix>`
-backup pattern. The same contract applies to `--scope user-global`.
+lists every path it will change with its action and the `.agent-depot-backup-<generated-suffix>`
+backup beside each replaced directory; an unsafe target instead states the refusal and
+its reason. The same contract applies to `--scope user-global`.
 
-1. Agent Depot moves the exact original directory to a persistent backup beside the
-   installation.
-2. It installs the immutable preview tree.
-3. The CLI prints the backup path. Agent Depot never deletes a successful backup
-   automatically.
+1. Agent Depot moves each exact original directory to a persistent backup beside it.
+2. It installs the immutable preview tree at the canonical location and replaces a
+   Claude location with the managed directory link.
+3. The CLI prints every retained backup path. Agent Depot never deletes a successful
+   backup automatically.
 
 If replacement or the manifest/global-state write fails, Agent Depot restores the
 original in the same process before it returns the error. Rollback verifies the
