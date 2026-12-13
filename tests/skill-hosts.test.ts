@@ -202,10 +202,15 @@ test("host changes and removal follow an alias and leave an original-named Skill
     assert.equal(await readFile(path.join(aliasCanonical, "SKILL.md"), "utf8"), "---\nname: demo-copy\n---\n");
     assert.equal(await readFile(path.join(original, "SKILL.md"), "utf8"), "original bytes");
 
-    const full = await planHostRemoval(await managed(), ["pi"], options);
+    const restored = await planHostAddition(await managed(), ["claude"], options);
+    await executeHostAddition(restored, operations, options, await operations.listUserGlobalInstallations!(), true);
+    assert.equal(path.resolve(path.dirname(aliasClaude), await readlink(aliasClaude)), aliasCanonical);
+
+    const full = await planHostRemoval(await managed(), ["claude", "pi"], options);
     assert.equal(full.kind, "full");
     await executeHostRemoval(full, operations, options, await operations.listUserGlobalInstallations!());
     assert.equal(await exists(aliasCanonical), false);
+    assert.equal(await exists(aliasClaude), false);
     assert.equal(await readFile(path.join(original, "SKILL.md"), "utf8"), "original bytes");
     assert.deepEqual(await operations.listUserGlobalInstallations!(), []);
   } finally {
