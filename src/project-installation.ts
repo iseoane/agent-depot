@@ -99,7 +99,7 @@ export interface ProjectSkillInstallationLocationInspection {
   readonly collision?: ProjectSkillInstallationCollision;
   /** Original text of an inspected symbolic link exactly as read, so rollback can recreate it. */
   readonly linkTarget?: string;
-  /** True when the inspected link's own target designates the canonical Skill directory through real directory components. */
+  /** True when the inspected link's own target names the canonical Skill directory without a component traversal. */
   readonly linkResolvesToCanonical?: boolean;
   /** Link type to recreate on rollback; Windows junctions cannot store relative text. */
   readonly linkType?: "dir" | "junction";
@@ -277,7 +277,7 @@ export async function inspectProjectSkillRemoval(
         );
       }
       const target = await fileSystem.readlink(claudePath);
-      if (!await linkTargetsCanonicalDirectly(claudePath, target, canonicalPath, fileSystem)) {
+      if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath)) {
         throw new ProjectInstallationError(
           "unsafe-target",
           `Cannot remove the tracked Skill because its Claude directory link does not point to the canonical installation: ${claudePath}; no path was changed`,
@@ -439,7 +439,7 @@ export async function inspectProjectSkillHostAddition(
       createPaths.push(claudePath);
     } else {
       const target = existing.isSymbolicLink() ? await fileSystem.readlink(claudePath) : undefined;
-      if (target === undefined || !await linkTargetsCanonicalDirectly(claudePath, target, canonicalPath, fileSystem)) {
+      if (target === undefined || !linkNamesCanonicalSkill(claudePath, target, canonicalPath)) {
         throw new ProjectInstallationError(
           "target-conflict",
           `Cannot expose ${JSON.stringify(removal.skillName)} to Claude because ${JSON.stringify(claudePath)} already exists and is not the managed directory link to the installed Skill; no path was changed.`,
@@ -770,7 +770,7 @@ async function inspectSkillLocation(
   if (information.isSymbolicLink()) {
     const linkTarget = await readLinkText(candidate, fileSystem);
     const linkResolvesToCanonical = linkTarget !== undefined && candidate === context.claudePath &&
-      await linkTargetsCanonicalDirectly(candidate, linkTarget, context.canonicalPath, fileSystem);
+      linkNamesCanonicalSkill(candidate, linkTarget, context.canonicalPath);
     const exposure = linkResolvesToCanonical && context.canonicalIdentical;
     if (exposure && linkTarget !== undefined) {
       return Object.freeze({
@@ -817,44 +817,24 @@ async function readLinkText(candidate: string, fileSystem: ProjectInstallationFi
 
 /**
  * The one managed-link rule shared by inspection, preview, execution, adoption
- * and Host lifecycle checks: the stored target must name the canonical Skill
- * directory through real directory components. `..` is applied lexically, so a
- * traversal through a symlinked alias is rejected even when it happens to
- * resolve to the canonical directory at inspection time. The final leaf may be
- * absent because this transaction installs it; an absent intermediate
- * component, like a link inside the target, is rejected.
+ * and Host lifecycle checks: the stored target may climb out of the link's own
+ * directory with leading `..` segments, but no `..` may follow a named
+ * component, and the text resolved against the link's parent must name exactly
+ * the canonical Skill directory. A component traversal such as
+ * `<canonical>/legacy/..` or `alias/..` can dangle after this transaction moves
+ * a directory, so it is not the managed link. The final leaf may be absent
+ * because this transaction installs it.
  */
-async function linkTargetsCanonicalDirectly(
-  linkPath: string,
-  linkTarget: string,
-  canonicalPath: string,
-  fileSystem: ProjectInstallationFileSystem,
-): Promise<boolean> {
-  if (path.resolve(path.dirname(linkPath), linkTarget) !== canonicalPath) return false;
-  const absolute = path.isAbsolute(linkTarget);
-  const root = path.parse(linkTarget).root;
-  let current = absolute ? root : path.dirname(linkPath);
-  const segments = (absolute ? linkTarget.slice(root.length) : linkTarget)
-    .split(process.platform === "win32" ? /[\\/]/u : "/")
-    .filter((segment) => segment !== "" && segment !== ".");
-  for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index]!;
+function linkNamesCanonicalSkill(linkPath: string, linkTarget: string, canonicalPath: string): boolean {
+  let named = false;
+  for (const segment of linkTarget.split(process.platform === "win32" ? /[\\/]/u : "/")) {
     if (segment === "..") {
-      current = path.dirname(current);
-      continue;
+      if (named) return false;
+    } else if (segment !== "" && segment !== ".") {
+      named = true;
     }
-    const next = path.join(current, segment);
-    let information: Stats;
-    try {
-      information = await fileSystem.lstat(next);
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-      return index === segments.length - 1 && next === canonicalPath;
-    }
-    if (information.isSymbolicLink() || !information.isDirectory()) return false;
-    current = next;
   }
-  return current === canonicalPath;
+  return path.resolve(path.dirname(linkPath), linkTarget) === canonicalPath;
 }
 
 /**
@@ -1891,7 +1871,7 @@ async function assertClaudeSymlinkTargetsCanonical(
       `Cannot inspect the Claude Skill symlink at ${JSON.stringify(claudePath)}: ${errorMessage(error)}. No path was changed.`,
     );
   }
-  if (!await linkTargetsCanonicalDirectly(claudePath, target, canonicalPath, fileSystem) || !existingPaths.includes(canonicalPath)) {
+  if (!linkNamesCanonicalSkill(claudePath, target, canonicalPath) || !existingPaths.includes(canonicalPath)) {
     throw new ProjectInstallationError(
       "unsafe-target",
       `Cannot adopt the Claude Skill symlink at ${JSON.stringify(claudePath)} because it does not point to the existing canonical Skill; no path was changed.`,
