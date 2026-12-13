@@ -108,7 +108,12 @@ export interface ProjectSkillInstallationLocationInspection {
   readonly linkTarget?: string;
   /** True when the inspected link's own target names the canonical Skill directory without a component traversal. */
   readonly linkResolvesToCanonical?: boolean;
-  /** Recorded link type: recreates the link on rollback and names it in a preview; Windows junctions cannot store relative text. */
+  /**
+   * Recorded link type: recreates the link on rollback. Only Windows distinguishes
+   * junctions, and portable Node APIs expose no reparse tag; a junction always stores
+   * an absolute target, so an absolute Windows target is recorded as a junction
+   * without establishing the type of the existing entry.
+   */
   readonly linkType?: "dir" | "junction";
   /** Stable identity captured for the immediate pre-mutation race check. */
   readonly identity?: string;
@@ -861,12 +866,17 @@ function linkTypeFor(linkTarget: string, platform: NodeJS.Platform): "dir" | "ju
 
 /** The link type Agent Depot creates for the Claude Host location on `platform`. */
 export function claudeLinkTypeName(platform: NodeJS.Platform): "directory junction" | "directory symlink" {
-  return linkTypeName(platform === "win32" ? "junction" : "dir");
+  return platform === "win32" ? "directory junction" : "directory symlink";
 }
 
-/** The user-facing name of one directory link type. */
-export function linkTypeName(type: "dir" | "junction"): "directory junction" | "directory symlink" {
-  return type === "junction" ? "directory junction" : "directory symlink";
+/**
+ * The user-facing name of an inspected directory link. Portable Node APIs expose no
+ * reparse tag, and a directory symlink may store the absolute target text of a
+ * junction: only a relative target establishes the type, so an absolute Windows
+ * target is named as a generic directory link.
+ */
+export function existingLinkTypeName(type: "dir" | "junction"): "directory link" | "directory symlink" {
+  return type === "junction" ? "directory link" : "directory symlink";
 }
 
 /** The one next step for a failed Claude link creation, phrased for the platform's link type. */

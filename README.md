@@ -337,8 +337,8 @@ agent-depot source migrate <old-id> <new-id> --all --yes
 User-global installations use the canonical Host locations under your home directory:
 `.agents/skills/<skill>` and, when you request Claude, a directory link at
 `.claude/skills/<skill>` (a relative symlink on POSIX, an absolute-target junction on
-Windows). Every preview and every link-creation failure names that link type for your
-platform. They are independent of project manifests. Agent Depot records them in the
+Windows). Every install preview and every link-creation failure names the type it
+creates for your platform. They are independent of project manifests. Agent Depot records them in the
 shared per-user Source state, so separate CLI invocations reuse the same records.
 
 Before you confirm with `--yes`, the preview shows the Source, the Skill, the Hosts and
@@ -433,7 +433,7 @@ Skill; no other Host path is searched.
 | Path recorded as another Skill's managed installation | Refused even with `--overwrite --yes`; no path is changed. |
 | Untracked real directory with different content | Refused by default. Replacement needs both `--overwrite` and `--yes`. |
 | Real directories at both inspected locations | Refused by default. With `--overwrite --yes`, the selected tree is installed at the canonical location (or kept when it already matches), the Claude directory becomes the managed directory link, and each replaced directory keeps its own backup. |
-| Claude directory link | Refused by default. With `--overwrite --yes`, a link whose own target reaches the canonical location without a component traversal is kept; any other link, including one that traverses a directory, is replaced without a backup, and the preview names its old target. |
+| Claude directory link | Refused by default. With `--overwrite --yes`, a link whose own target reaches the canonical location without a component traversal is kept; any other link, including one that traverses a directory, is replaced without a backup, and the preview names its old target. An absolute Windows target cannot establish whether the entry is a junction or a directory symlink, so the preview names it a directory link; a relative target is named a directory symlink. |
 | Symbolic link at the canonical location, a path that is not a directory, special file or unsafe tree | Refused (fails closed). The preview states the refusal and its reason, so it never announces a replacement that does not happen. |
 
 A race between preview and mutation also fails closed.
