@@ -71,6 +71,8 @@ export interface ProjectInstallationOptions {
   readonly projectRoot: string;
   readonly sourceAccess: ProjectSkillTreeAccess;
   readonly fileSystem?: ProjectInstallationFileSystem;
+  /** Platform whose link conventions and link wording apply; defaults to `process.platform`. */
+  readonly platform?: NodeJS.Platform;
   /**
    * Where tracked installation paths come from. Project manifests are
    * repository-controlled (default); the user-global state file is written only
