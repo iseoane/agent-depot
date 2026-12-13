@@ -185,6 +185,25 @@ test("import plan classifies identical choices and shows conflicts without writi
   assert.equal(await readFile(path.join(home, "apps", "existing.json"), "utf8"), JSON.stringify(recipe));
 });
 
+test("an alias that differs from the existing choice conflicts and keeps the existing choice", async t => {
+  const { operations, apps } = await fixture(t);
+  await operations.addUserGlobalInstallation!({ ...parseProfile({ ...profile, skills: [{ ...selection, alias: "demo-copy" }] }).skills[0]!,
+    installation: { path: ".agents/skills/demo-copy", adopted: false } });
+  const aliased = parseProfile({ ...profile, sources: [], apps: [], skills: [{ ...selection, alias: "demo" }] });
+  const plan = await buildProfileImport(aliased, operations, apps);
+  assert.deepEqual(plan.items.map(item => item.status), ["conflict"]);
+  assert.match(plan.items[0]!.difference!, /alias: existing "demo-copy" -> incoming "demo"/);
+  assert.match(plan.preview.join("\n"), /conflict: Skill doctor-md-agents; alias differ/);
+  assert.equal((await operations.listUserGlobalInstallations!())[0]!.alias, "demo-copy");
+
+  const matching = parseProfile({ ...profile, sources: [], apps: [], skills: [{ ...selection, alias: "demo-copy" }] });
+  assert.deepEqual((await buildProfileImport(matching, operations, apps)).items.map(item => item.status), ["same"]);
+  const unaliased = parseProfile({ ...profile, sources: [], apps: [], skills: [selection] });
+  const missing = await buildProfileImport(unaliased, operations, apps);
+  assert.deepEqual(missing.items.map(item => item.status), ["conflict"]);
+  assert.match(missing.items[0]!.difference!, /alias: existing "demo-copy" -> incoming null/);
+});
+
 test("confirmed import installs recorded Hosts and methods, writes unapproved recipes and continues after failures", async t => {
   const { home, operations, apps } = await fixture(t);
   const input = parseProfile({ ...profile, skills: [selection, { ...selection, path: "missing-skill" }],

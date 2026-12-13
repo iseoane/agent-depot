@@ -10,6 +10,7 @@ import { applySkillUpdate, applyUpdateBatch, previewSkillUpdate } from "../src/s
 import { assessUpdateBatch } from "../src/update-batch.js";
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceInstallationContext, type SourceOperations } from "../src/sources.js";
 import type { SkillTreeFile } from "../src/skill-discovery.js";
+import { skillTreeBaseline } from "../src/skill-discovery.js";
 import { directoryLink } from "./link-helpers.js";
 
 const oldVersion = { kind: "builtin-package" as const, version: "0.1.0" };
@@ -94,6 +95,56 @@ test("previews an immutable update and requires explicit overwrite confirmation 
       /explicit overwrite confirmation/i,
     );
     assert.equal(await readFile(target, "utf8"), "locally edited");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("keeps an alias record current from its Source baseline and still guards later local edits", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-update-"));
+  try {
+    const selection = await setupSkill(root, "demo", "name: demo\n");
+    const sourceTree = tree("demo", "name: demo\n");
+    await writeFile(path.join(root, ".agents", "skills", "demo", "SKILL.md"), "name: demo-copy\n");
+    const aliased: ProjectSkillSelection = {
+      ...selection,
+      alias: "demo-copy",
+      installation: {
+        ...selection.installation!,
+        baseline: skillTreeBaseline(tree("demo", "name: demo-copy\n")),
+        sourceBaseline: skillTreeBaseline(sourceTree),
+      },
+    };
+    const item = (await assessUpdateBatch([aliased], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() {
+          return { files: sourceTree, resolvedVersion: oldVersion };
+        },
+      },
+    })).items[0]!;
+    assert.equal(item.status, "current");
+
+    const changedSource = tree("demo", "name: demo\nnew\n");
+    const updateable = (await assessUpdateBatch([aliased], {
+      resolveSource: async () => BUILT_IN_SOURCE,
+      sourceAccess: {
+        async readSkillTreeSnapshot() {
+          return { files: changedSource, resolvedVersion: newVersion };
+        },
+      },
+    })).items[0]!;
+    assert.equal(updateable.status, "updateable");
+
+    const options = {
+      projectRoot: root,
+      scope: "project" as const,
+      sourceAccess: { async readSkillTree(): Promise<never> { throw new Error("must use immutable preview"); } },
+    };
+    assert.equal((await previewSkillUpdate(updateable, options)).overwriteRequired, false);
+
+    await writeFile(path.join(root, ".agents", "skills", "demo", "SKILL.md"), "locally edited");
+    assert.equal((await previewSkillUpdate(updateable, options)).overwriteRequired, true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -35,6 +35,7 @@ import {
   parseProjectManifest,
   ProjectManifestStore,
   PROJECT_HOSTS,
+  sourceContentBaseline,
   type ProjectHost,
   type ProjectSkillSelection,
   type VersionPolicy,
@@ -552,8 +553,10 @@ async function planUserGlobalSkillMigration(
     ? await operations.readSkillTreeSnapshot(newSource, selection.path)
     : undefined;
   assertReplacementSnapshot(selection, snapshot);
-  const contentMatches = selection.installation?.baseline !== undefined && snapshot !== undefined &&
-    selection.installation.baseline.digest === skillTreeBaseline(snapshot.files).digest;
+  const recordedSourceBaseline = selection.installation === undefined
+    ? undefined : sourceContentBaseline(selection.installation);
+  const contentMatches = recordedSourceBaseline !== undefined && snapshot !== undefined &&
+    recordedSourceBaseline.digest === skillTreeBaseline(snapshot.files).digest;
   const source = selection.version.policy === "fixed"
     ? { kind: "external" as const, url: newSource.url, ref: selection.version.version }
     : { kind: "external" as const, url: newSource.url };
@@ -563,6 +566,7 @@ async function planUserGlobalSkillMigration(
       path: selection.installation.path,
       adopted: selection.installation.adopted,
       ...(selection.installation.baseline === undefined ? {} : { baseline: selection.installation.baseline }),
+      ...(selection.installation.sourceBaseline === undefined ? {} : { sourceBaseline: selection.installation.sourceBaseline }),
       ...(contentMatches && snapshot?.resolvedVersion !== undefined ? { resolvedVersion: snapshot.resolvedVersion } : {}),
     };
   return {

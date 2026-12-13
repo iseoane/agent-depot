@@ -56,7 +56,7 @@ function skillIdentity(skill: ProjectSkillSelection): string {
     ? { ...source, url: canonicalizeGitSourceUrl(source.url) } : source, skill.path]);
 }
 function skillChoices(skill: ProjectSkillSelection) {
-  return { hosts: [...skill.hosts].sort(), version: skill.version, methods: skill.methods };
+  return { hosts: [...skill.hosts].sort(), version: skill.version, methods: skill.methods, alias: skill.alias };
 }
 function recipeIdentity(recipe: Profile["apps"][number]): string {
   return canonical([recipe.name, recipe.platform]);

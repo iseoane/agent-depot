@@ -1,5 +1,6 @@
 import {
   builtinPinMismatch,
+  sourceContentBaseline,
   parseProjectManifest,
   type ProjectManifest,
   type ProjectSkillSelection,
@@ -290,17 +291,19 @@ function assessEvidence(
     };
   }
 
-  const installedBaseline = selection.installation?.baseline;
-  if (!installedBaseline) {
+  const sourceBaseline = selection.installation === undefined
+    ? undefined
+    : sourceContentBaseline(selection.installation);
+  if (!sourceBaseline) {
     return {
       status: "unknown",
       reason: "The installed Skill has no trustworthy content baseline",
     };
   }
-  if (installedBaseline.digest !== currentBaseline.digest) {
+  if (sourceBaseline.digest !== currentBaseline.digest) {
     return {
       status: "updateable",
-      reason: "The current Source snapshot differs from the installed content baseline",
+      reason: "The current Source snapshot differs from the Source baseline recorded at installation",
     };
   }
   return {

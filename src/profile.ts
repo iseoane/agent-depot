@@ -167,7 +167,7 @@ export function parseProfile(value: unknown): Profile {
     }
   });
   const skills = list(root.skills, "skills");
-  skills.forEach((value, index) => object(value, ["source", "path", "version", "hosts", "methods"], `skills[${index}]`));
+  skills.forEach((value, index) => object(value, ["source", "path", "alias", "version", "hosts", "methods"], `skills[${index}]`));
   let parsedSkills: readonly ProjectSkillSelection[];
   try {
     parsedSkills = parseProjectManifest({ version: 1, skills }, "profile").skills;

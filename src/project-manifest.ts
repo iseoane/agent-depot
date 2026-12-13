@@ -97,8 +97,28 @@ export interface ProjectSkillInstallation {
   readonly adopted: boolean;
   /** Resolved Source evidence captured at installation time; absent means unknown. */
   readonly resolvedVersion?: ResolvedVersionEvidence;
-  /** Content baseline captured at installation time; absent means unknown. */
+  /** Baseline of the installed tree captured at installation time; absent means unknown. */
   readonly baseline?: SkillInstallationBaseline;
+  /**
+   * Source tree digest captured at installation time; decides whether an update is
+   * available. Absent means it equals `baseline`, which is the case for records
+   * installed without a content rewrite.
+   */
+  readonly sourceBaseline?: SkillInstallationBaseline;
+}
+
+/**
+ * The Source tree digest that decides whether an update is available. A record
+ * written before the split stores only `baseline`; the installed tree then holds
+ * the Source bytes unchanged, so the same digest serves as both.
+ */
+export function sourceContentBaseline(installation: ProjectSkillInstallation): SkillInstallationBaseline | undefined {
+  return installation.sourceBaseline ?? installation.baseline;
+}
+
+/** The installed tree digest that decides whether a local modification needs overwrite confirmation. */
+export function installedContentBaseline(installation: ProjectSkillInstallation): SkillInstallationBaseline | undefined {
+  return installation.baseline;
 }
 
 export interface ProjectSkillSelection {
@@ -107,6 +127,8 @@ export interface ProjectSkillSelection {
   readonly path: string;
   readonly version: VersionPolicy;
   readonly hosts: readonly ProjectHost[];
+  /** Installed folder name when the Skill is installed under another name; absent means the Source directory name. */
+  readonly alias?: string;
   /** Optional user-provided fallback commands for installation and future updates. */
   readonly methods?: ProjectSkillMethods;
   /** Actual project installation location, when this selection has been installed. */
@@ -182,6 +204,15 @@ function normalizeSkillPath(value: unknown, label: string, manifestPath: string)
     throw new ProjectManifestError(manifestPath, `${label} must identify a skill below its Source root`);
   }
   return normalized;
+}
+
+/** An alias names the installed folder, so it is one path segment rather than a relative path. */
+function parseAlias(value: unknown, label: string, manifestPath: string): string {
+  const alias = nonEmptyString(value, label, manifestPath);
+  if (alias === "." || alias === ".." || alias.includes("/") || alias.includes("\\")) {
+    throw new ProjectManifestError(manifestPath, `${label} must be a single path segment`);
+  }
+  return alias;
 }
 
 interface InstallationMethodParserOptions {
@@ -458,7 +489,7 @@ function parseInstallation(value: unknown, source: ProjectSource, manifestPath: 
   if (!isRecord(value)) {
     throw new ProjectManifestError(manifestPath, `${label} must be an object`);
   }
-  assertKeys(value, ["path", "adopted", "resolvedVersion", "baseline"], label, manifestPath);
+  assertKeys(value, ["path", "adopted", "resolvedVersion", "baseline", "sourceBaseline"], label, manifestPath);
   if (typeof value.adopted !== "boolean") {
     throw new ProjectManifestError(manifestPath, `${label}.adopted must be a boolean`);
   }
@@ -472,11 +503,15 @@ function parseInstallation(value: unknown, source: ProjectSource, manifestPath: 
   const baseline = value.baseline === undefined
     ? undefined
     : parseInstallationBaseline(value.baseline, `${label}.baseline`, manifestPath);
+  const sourceBaseline = value.sourceBaseline === undefined
+    ? undefined
+    : parseInstallationBaseline(value.sourceBaseline, `${label}.sourceBaseline`, manifestPath);
   return Object.freeze({
     path: pathValue,
     adopted: value.adopted,
     ...(resolvedVersion === undefined ? {} : { resolvedVersion }),
     ...(baseline === undefined ? {} : { baseline }),
+    ...(sourceBaseline === undefined ? {} : { sourceBaseline }),
   });
 }
 
@@ -515,7 +550,7 @@ function parseSelection(value: unknown, manifestPath: string, index: number): Pr
   if (!isRecord(value)) {
     throw new ProjectManifestError(manifestPath, `${label} must be an object`);
   }
-  assertKeys(value, ["source", "path", "version", "hosts", "installation", "methods"], label, manifestPath);
+  assertKeys(value, ["source", "path", "version", "hosts", "alias", "installation", "methods"], label, manifestPath);
   const source = parseSource(value.source, manifestPath, index);
   const version = parseVersionPolicy(value.version, source, manifestPath, index);
   const pinnedRef = source.kind === "external" && "url" in source ? source.ref : undefined;
@@ -532,6 +567,7 @@ function parseSelection(value: unknown, manifestPath: string, index: number): Pr
   const installation = value.installation === undefined
     ? undefined
     : parseInstallation(value.installation, source, manifestPath, index);
+  const alias = value.alias === undefined ? undefined : parseAlias(value.alias, `${label}.alias`, manifestPath);
   const methods = value.methods === undefined
     ? undefined
     : parseMethods(value.methods, manifestPath, index);
@@ -552,6 +588,7 @@ function parseSelection(value: unknown, manifestPath: string, index: number): Pr
     path: normalizeSkillPath(value.path, `${label}.path`, manifestPath),
     version,
     hosts: parseHosts(value.hosts, manifestPath, index),
+    ...(alias === undefined ? {} : { alias }),
     ...(installation === undefined ? {} : { installation }),
     ...(methods === undefined ? {} : { methods }),
   });

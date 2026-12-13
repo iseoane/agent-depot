@@ -409,6 +409,46 @@ test("loads legacy Source state and persists user-global installations in the sh
   });
 });
 
+test("round-trips a user-global alias and split baseline and rejects unknown record keys", async () => {
+  await withState(async (statePath, gitAccess) => {
+    const record = {
+      source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+      path: "portable/demo",
+      alias: "demo-copy",
+      version: { policy: "latest" },
+      hosts: ["pi"],
+      installation: {
+        path: ".agents/skills/demo-copy",
+        adopted: false,
+        baseline: { algorithm: "sha256", digest: "b".repeat(64) },
+        sourceBaseline: { algorithm: "sha256", digest: "a".repeat(64) },
+      },
+    };
+    await writeFile(statePath, JSON.stringify({ version: 1, gitSources: [], userGlobalInstallations: [record] }), "utf8");
+    const operations = createSourceOperations({ statePath, gitAccess });
+    assert.deepEqual(await operations.listUserGlobalInstallations!(), [record]);
+
+    await operations.addUserGlobalInstallation!({
+      source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+      path: "portable/other",
+      alias: "other-copy",
+      version: { policy: "latest" },
+      hosts: ["pi"],
+      installation: { path: ".agents/skills/other-copy", adopted: false },
+    });
+    const saved = JSON.parse(await readFile(statePath, "utf8")) as { userGlobalInstallations: { alias?: string }[] };
+    assert.deepEqual(saved.userGlobalInstallations.map((entry) => entry.alias), ["demo-copy", "other-copy"]);
+
+    await writeFile(statePath, JSON.stringify({ version: 1, gitSources: [], userGlobalInstallations: [
+      { ...record, aliasSource: "demo" },
+    ] }), "utf8");
+    await assert.rejects(
+      operations.listUserGlobalInstallations!(),
+      (error: unknown) => error instanceof SourceStateError && error.message.includes("unsupported field"),
+    );
+  });
+});
+
 test("reconciles selected user-global records and removes catalog data without touching caches", async () => {
   await withState(async (statePath, gitAccess) => {
     const operations = createSourceOperations({ statePath, gitAccess });

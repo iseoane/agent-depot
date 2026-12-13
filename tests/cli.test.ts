@@ -19,6 +19,7 @@ import { NodeSourceContentAccess, skillTreeBaseline, type SkillTreeFile } from "
 import { AGENT_DEPOT_PACKAGE_VERSION, type ProjectSkillSelection } from "../src/project-manifest.js";
 import type { ProjectInstallationFileSystem } from "../src/project-installation.js";
 import { runCli } from "../src/cli.js";
+import { assessUpdateBatch } from "../src/update-batch.js";
 import { isInstalled, loadInstalledSkills } from "../src/tui/catalog-installs.js";
 import { directoryLink } from "./link-helpers.js";
 
@@ -955,6 +956,76 @@ function cliSourceAccess(tree: readonly SkillTreeFile[] = cliTree) {
     },
   };
 }
+
+test("a content-identical Source migration preserves a split baseline and stays current", async () => {
+  const homeDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-migrate-split-home-"));
+  const stateDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-migrate-split-state-"));
+  const output: string[] = [];
+  const errors: string[] = [];
+  const oldCommit = "c".repeat(40);
+  const newCommit = "d".repeat(40);
+  try {
+    const sourceAccess = {
+      async readSnapshot() { return []; },
+      async readSkillTreeSnapshot(source: Source, skillPath: string) {
+        assert.equal(skillPath, "portable/demo");
+        assert.equal(source.kind, "git");
+        return {
+          files: cliTree,
+          resolvedVersion: { kind: "git-commit" as const, commit: source.url.includes("new-migration") ? newCommit : oldCommit },
+        };
+      },
+    };
+    const operations = createSourceOperations({
+      statePath: path.join(stateDirectory, "sources.json"),
+      sourceContentAccess: sourceAccess,
+    });
+    const oldSource = await operations.addGitSource("https://github.com/example/old-migration.git");
+    const newSource = await operations.addGitSource("https://github.com/example/new-migration.git");
+    // Aliased install rewrites the Skill name, so the installed bytes differ from the Source bytes by design.
+    const aliasedTree: readonly SkillTreeFile[] = [
+      { path: "portable/demo/SKILL.md", content: Uint8Array.from([0x23, 0x23, 0x20, 0x41]), executable: false },
+      { path: "portable/demo/scripts/run.sh", content: Uint8Array.from([0x23, 0x21, 0x2f, 0x62]), executable: true },
+    ];
+    const selection: ProjectSkillSelection = {
+      source: { kind: "external", url: oldSource.url },
+      path: "portable/demo",
+      version: { policy: "latest" },
+      hosts: ["pi"],
+      alias: "demo-copy",
+      installation: {
+        path: ".agents/skills/demo-copy",
+        adopted: false,
+        resolvedVersion: { kind: "git-commit", commit: oldCommit },
+        baseline: skillTreeBaseline(aliasedTree),
+        sourceBaseline: skillTreeBaseline(cliTree),
+      },
+    };
+    await operations.addUserGlobalInstallation!(selection);
+
+    assert.equal(await runCli(["source", "migrate", oldSource.id, newSource.id, "--skill", "portable/demo", "--yes"],
+      { operations, homeDirectory, stdout: line => output.push(line), stderr: line => errors.push(line) }), 0);
+    assert.deepEqual(errors, []);
+    const migrated = (await operations.listUserGlobalInstallations!())[0]!;
+    assert.deepEqual(migrated.installation, {
+      path: ".agents/skills/demo-copy",
+      adopted: false,
+      resolvedVersion: { kind: "git-commit", commit: newCommit },
+      baseline: skillTreeBaseline(aliasedTree),
+      sourceBaseline: skillTreeBaseline(cliTree),
+    });
+    const assessment = (await assessUpdateBatch([migrated], {
+      resolveSource: async () => newSource,
+      sourceAccess: {
+        async readSkillTreeSnapshot() { return { files: cliTree, resolvedVersion: { kind: "git-commit" as const, commit: newCommit } }; },
+      },
+    })).items[0]!;
+    assert.equal(assessment.status, "current");
+  } finally {
+    await rm(homeDirectory, { recursive: true, force: true });
+    await rm(stateDirectory, { recursive: true, force: true });
+  }
+});
 
 test("previews and explicitly migrates user-global identities without moving files or writing manifests", async () => {
   const homeDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-migrate-home-"));
