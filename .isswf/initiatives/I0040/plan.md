@@ -37,25 +37,25 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V001-V002 findings fixed in A002-A003; V003 inconclusive only for historical RED/GREEN, reproduced by the coordinator; job tier green at 0dda0a43926d8b413f354cd729a10bcae5a9b0d2
 
 ## J003
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Windows junction lifecycle coverage: install, repeat/adopt, host add, alias-only removal and full removal over a junction, with canonical sentinel assertions; tests must run, not skip, in the Windows CI job.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J002.
+- Next step: Pi worker implements brief-r1 in worktree i0040-j003.
 
 ### Acceptance
 - Green Windows CI job with the new tests listed as run; full removal never deletes through a junction.
 
 ## J004
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Link identity normalization on Windows: compare link targets with a Windows-aware key (realpath and case folding) where a managed link is recognized, so a spelling difference does not make a managed junction look foreign.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J002.
+- Next step: Pi worker implements brief-r1 in worktree i0040-j004.
 
 ### Acceptance
 - New fixtures for differing case and path spelling pass; foreign-link refusal unchanged.
