@@ -102,16 +102,19 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V003 pass; V004 delta (Windows test fix) inconclusive only for missing candidate checks, now covered: job tier and CI (check, windows) green at 1df1388
 
 ## J007
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: TUI catálogo: ante una colisión, avisar antes de confirmar y dejar elegir "no instalar" o "sobrescribir" (preview de rutas y backups, mismo flujo core que el CLI); `tests/tui-catalog-batch.test.tsx:121` pulsa de verdad la confirmación.
 - Depends on: J005
 - Brief: [brief-r1.md](jobs/J007/brief-r1.md)
 - Blocker: None.
-- Next step: Pi worker implements brief-r1 in worktree i0041-j007.
+- Next step: None.
 
 ### Acceptance
 - Tests TUI: con colisión, `y` no instala sin elegir; "no instalar" no cambia nada; "sobrescribir" reemplaza con backup; pnpm typecheck, lint, test pasan.
+
+### Evidence
+- Reviews V001-V004 in jobs/J007 (V004 pass; V003 RED/GREEN reproduced by the coordinator); PR #13 merged at 9b5f262 on green CI (check, windows) at head 0821328466d04820cebadd75c5a4327ff9d3f2c6; close verification close-verification.json (all seven checks passed).
 
 ## Decisions
 - Operator 2026-12-08: add J002 (large Skill files, archify) and J003 (Package update with an installed commit missing from the Source) to I0041; not started. The isSWF package update was handled by the operator.
