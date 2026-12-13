@@ -312,15 +312,16 @@ export function outputInstallPreview(
     output(`    replace the colliding target at ${inspection.targetPath}, retain a backup of the existing Skill at ${backupPreviewPath(inspection.targetPath)}, and install the selected source files`);
   } else if (writePlan !== undefined) {
     output("    apply the overwrite plan above in order; no other path changes");
-  } else if (overwriteOutcome !== undefined && "refusal" in overwriteOutcome) {
+  } else if (refusal !== undefined) {
     output("    nothing; the overwrite is refused");
   } else {
     output("    reconcile the selected source files below: adopt identical files, create missing files, and refuse conflicts");
   }
   output("  selected source files:");
-  const fileAction = canonicalInstalled
-    ? "install into the replacement target"
-    : writePlan !== undefined ? "kept in the identical canonical tree; only the Claude location changes" : "adopt if identical, create if missing";
+  const fileAction = refusal !== undefined
+    ? "not written; the overwrite is refused"
+    : canonicalInstalled ? "install into the replacement target"
+      : writePlan !== undefined ? "kept in the identical canonical tree; only the Claude location changes" : "adopt if identical, create if missing";
   for (const file of files) {
     output(`    ${file.path} (${file.content.byteLength} bytes${file.executable ? ", executable" : ""}; ${fileAction})`);
   }
