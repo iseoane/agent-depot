@@ -53,16 +53,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V001 F1-F2 fixed in A002 (test-only); V002 inconclusive only because native Windows execution is observed on the initiative PR CI; job tier green at 25e5ee1a11ce32817d2731482dbb8416cad4bcfc
 
 ## J004
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Link identity normalization on Windows: compare link targets with a Windows-aware key (realpath and case folding) where a managed link is recognized, so a spelling difference does not make a managed junction look foreign.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Pi worker implements brief-r1 in worktree i0040-j004.
+- Next step: None.
 
 ### Acceptance
 - New fixtures for differing case and path spelling pass; foreign-link refusal unchanged.
+
+### Evidence
+
+- V004 pass at cf263fc37e70f0e180d30cc743a830e782259136 (operator-granted extra round); V005 pass on the merge 3407356f5a2e4d00d9304e258314bfdc3d15c410 (CHANGELOG-only conflict, both entries kept); job tier green at the merge; V003 F2 dismissed and F4 not-material by operator 2026-12-13
 
 ## J005
 - Status: pending
