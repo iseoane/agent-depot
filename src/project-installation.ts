@@ -386,7 +386,7 @@ export async function removeProjectSkill(
   }
   for (const candidate of [...current.paths].reverse().filter((candidate) => selected.includes(candidate))) {
     if (deletePaths === undefined) {
-      await fileSystem.rm(candidate);
+      await removeInspectedPath(candidate, fileSystem);
     } else {
       await unlinkManagedSymlink(candidate, fileSystem);
     }
@@ -394,10 +394,28 @@ export async function removeProjectSkill(
 }
 
 /**
+ * Deletes one inspected path without following a directory link: a link entry is
+ * unlinked and only a real directory is deleted recursively, so full removal never
+ * delegates the Claude link to a recursive delete.
+ */
+async function removeInspectedPath(candidate: string, fileSystem: ProjectInstallationFileSystem): Promise<void> {
+  const information = await fileSystem.lstat(candidate).catch((error: unknown) => {
+    if (isMissing(error)) return undefined;
+    throw error;
+  });
+  if (information === undefined) return;
+  if (information.isSymbolicLink()) {
+    await (fileSystem.unlink ?? unlink)(candidate);
+    return;
+  }
+  await fileSystem.rm(candidate);
+}
+
+/**
  * Deletes one managed directory link without ever following or recursing into it:
  * look at the path immediately before, require a link, then unlink it.
- * Partial Host removal only ever deletes the Claude link, so it uses this
- * instead of the recursive `rm` that full removal needs for the canonical directory.
+ * Partial Host removal only ever deletes the Claude link, so it refuses anything
+ * else there instead of deleting a directory the record no longer describes.
  */
 async function unlinkManagedSymlink(candidate: string, fileSystem: ProjectInstallationFileSystem): Promise<void> {
   const information = await fileSystem.lstat(candidate);
