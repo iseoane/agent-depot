@@ -92,7 +92,7 @@ export interface PackageOperations {
   approvalStatus(selection: PackageSelection, action?: PackageAction): Promise<PackageApprovalStatus>;
   /** Re-derives the declaration from the current snapshot and writes the receipt. */
   approve(selection: PackageSelection, action?: PackageAction): Promise<void>;
-  /** Refreshes the Source first, per ADR 0004, then freezes the plan. */
+  /** Refreshes the Source first, then freezes the plan. */
   planLifecycle(selection: PackageSelection, action: PackageAction): Promise<PackageLifecyclePlan>;
   /** Requires confirmation and a current receipt, re-derives, runs, re-observes, records. */
   executeLifecycle(plan: PackageLifecyclePlan, confirmed: boolean): Promise<PackageLifecycleResult>;
@@ -161,7 +161,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       : resolveProjectSource(projectSource);
   }
 
-  /** ADR 0004: a preview that leads to a write refreshes the Source first. */
+  /** A preview that leads to a write refreshes the Source first. */
   async function refreshSourceFor(selection: PackageSelection): Promise<Source> {
     const source = await resolveSourceFor(selection.source);
     if (source.kind === "builtin") {

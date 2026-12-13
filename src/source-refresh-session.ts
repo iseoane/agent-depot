@@ -42,7 +42,7 @@ export interface SourceRefreshSession {
   settled(): Promise<void>;
 }
 
-/** ADR 0004 (amended): how long a refresh made by this process stands in for the one a preview needs. */
+/** How long a refresh made by this process stands in for the one a preview needs. */
 const FRESHNESS_WINDOW_MS = 60 * 60 * 1000;
 const BACKGROUND_CONCURRENCY = 2;
 /** The next read of the same load usually follows a released one within this time. */
