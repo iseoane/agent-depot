@@ -45,14 +45,15 @@ export function collisionNotice(item: BatchItem): { readonly warning: string; re
   const detail = item.prepared?.plan.inspection.collision;
   if (collision === undefined || detail === undefined) return undefined;
   const name = item.skill.name;
+  const identity = `${name} from ${item.skill.sourceId} (${item.skill.path})`;
   return collision.overwriteAllowed
     ? {
-        warning: `${name} collides with a ${detail.reason} at ${detail.path}; choose skip or overwrite as previewed.`,
-        keys: `s skip ${name} (change nothing) \u00b7 o overwrite ${name} as previewed \u00b7 n or Esc cancel the whole install`,
+        warning: `${identity} collides with a ${detail.reason} at ${detail.path}; choose skip or overwrite as previewed.`,
+        keys: `s skip (change nothing) \u00b7 o overwrite ${identity} as previewed \u00b7 n or Esc cancel the whole install`,
       }
     : {
-        warning: `${name} collides with a ${detail.reason} at ${detail.path}; the overwrite is refused for this unsafe target, so only skip is offered.`,
-        keys: `s skip ${name} (change nothing) \u00b7 n or Esc cancel the whole install`,
+        warning: `${identity} collides with a ${detail.reason} at ${detail.path}; the overwrite is refused for this target, so only skip is offered.`,
+        keys: "s skip (change nothing) \u00b7 n or Esc cancel the whole install",
       };
 }
 

@@ -427,6 +427,7 @@ Skill; no other Host path is searched.
 | --- | --- |
 | Identical content | Agent Depot adopts it in place. |
 | Skill already recorded as managed | Change it with `update apply`, not a repeat install. |
+| Path recorded as another Skill's managed installation | Refused even with `--overwrite --yes`; no path is changed. |
 | Untracked real directory with different content | Refused by default. Replacement needs both `--overwrite` and `--yes`. |
 | Real directories at both inspected locations | Refused by default. With `--overwrite --yes`, the selected tree is installed at the canonical location (or kept when it already matches), the Claude directory becomes the managed directory link, and each replaced directory keeps its own backup. |
 | Claude directory link | Refused by default. With `--overwrite --yes`, a link whose own target reaches the canonical location without a component traversal is kept; any other link, including one that traverses a directory, is replaced without a backup, and the preview names its old target. |
@@ -1355,9 +1356,11 @@ Scrollable previews elsewhere in the TUI show every declaration and execution te
 - A Skill that collides with different existing content is not written by `y`: the
   preview shows the collision and the overwrite plan, with every replaced path, its
   `.agent-depot-backup-*` backup and the link action, or the stated refusal for an
-  unsafe target. You then press `s` to skip that Skill without changing anything or
-  `o` to overwrite it as previewed. A batch asks once per colliding Skill and installs
-  the others as usual; an unsafe collision offers only `s`.
+  unsafe target or for a path another managed Skill owns. You then press `s` to skip
+  that Skill without changing anything or `o` to overwrite it as previewed. A batch
+  asks once per colliding Skill and installs the others as usual; a refused collision
+  offers only `s`, and an overwrite never replaces what the same batch just adopted
+  for another Skill.
 - An install refreshes its Git Source before the preview, so the content you
   confirm is the content that is applied. The Updates view refreshes
   the Git Sources in use when you enter it and on `r`.

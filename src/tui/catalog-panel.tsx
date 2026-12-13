@@ -109,7 +109,7 @@ export function ActionPanel({ mode }: { readonly mode: ActionMode }) {
       return notice === undefined || item === undefined
         ? null
         : (
-          <BorderPanel title={`Skill collision \u00b7 ${item.skill.name}`}>
+          <BorderPanel title={`Skill collision \u00b7 ${item.skill.name} (${item.skill.sourceId} \u00b7 ${item.skill.path})`}>
             <Text color={theme.warning}>{notice.warning}</Text>
             <Text color={theme.muted}>{notice.keys}</Text>
           </BorderPanel>

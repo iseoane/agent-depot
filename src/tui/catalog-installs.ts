@@ -14,6 +14,7 @@ import {
 import {
   defaultProjectSkillTreeAccess,
   executeSingleInstall,
+  managedOverlapRefusal,
   needsAdditionalHostExposure,
   outputSingleInstallPreview,
   overwriteOutcomeFor,
@@ -176,7 +177,12 @@ export async function prepareInstall(
       manifestPath: manifestStore.path,
     });
   }
-  const overwrite = plan.inspection.collision === undefined ? undefined : overwriteOutcomeFor(plan.inspection, choice.hosts);
+  const overlapRefusal = plan.inspection.collision === undefined
+    ? undefined
+    : managedOverlapRefusal(plan.context.existing, plan.selection, plan.inspection, plan.context.root);
+  const overwrite = overlapRefusal !== undefined
+    ? { refusal: overlapRefusal }
+    : plan.inspection.collision === undefined ? undefined : overwriteOutcomeFor(plan.inspection, choice.hosts);
   const lines: string[] = [];
   // A collision is reviewed through the overwrite the CLI shows for --overwrite, so the
   // paths, the backups and any refusal are the plan behind the choice the user takes.
@@ -212,6 +218,14 @@ export async function prepareInstall(
   };
 }
 
+/** The persisted records of this install's scope, as they stand now. */
+async function currentRecords(prepared: PreparedInstall, operations: SourceOperations): Promise<readonly ProjectSkillSelection[]> {
+  if (prepared.manifestStore !== undefined) return (await prepared.manifestStore.load()).skills;
+  const list = operations.listUserGlobalInstallations;
+  if (list === undefined) throw new Error("Configured Source operations cannot manage user-global installation state");
+  return list();
+}
+
 /** Execute step: installs and persists the record; returns the result lines. */
 export async function runInstall(
   prepared: PreparedInstall,
@@ -226,7 +240,10 @@ export async function runInstall(
     ...(confirmAdditionalHostExposure ? { confirmAdditionalHostExposure: true } : {}),
     ...(overwrite ? { overwrite: true } : {}),
   };
-  const plan = { ...prepared.plan, request };
+  // Ownership is rechecked against the records on disk now: an earlier batch item can own the target this overwrite replaces.
+  const plan = overwrite
+    ? { ...prepared.plan, request, context: { ...prepared.plan.context, existing: await currentRecords(prepared, operations) } }
+    : { ...prepared.plan, request };
   const persist = manifestStore
     ? async (record: ProjectSkillSelection) => {
         // Read at persist time: a batch installs several Skills, and each record must keep the ones saved before it.

@@ -452,6 +452,7 @@ Host.
 | --- | --- |
 | Contenido idéntico | Agent Depot lo adopta en su sitio. |
 | Skill ya registrado como gestionado | Cámbialo con `update apply`, no con una reinstalación. |
+| Ruta registrada como instalación gestionada de otro Skill | Se rechaza incluso con `--overwrite --yes`; no cambia ninguna ruta. |
 | Directorio real sin seguimiento con contenido distinto | Se rechaza por defecto. El reemplazo requiere `--overwrite` y `--yes`. |
 | Directorios reales en ambas ubicaciones inspeccionadas | Se rechaza por defecto. Con `--overwrite --yes`, el árbol seleccionado se instala en la ubicación canónica (o se conserva cuando ya coincide), el directorio de Claude pasa a ser el enlace de directorio gestionado y cada directorio reemplazado conserva su propia copia de seguridad. |
 | Enlace de directorio de Claude | Se rechaza por defecto. Con `--overwrite --yes`, un enlace cuyo propio destino llega a la ubicación canónica sin atravesar un componente se conserva; cualquier otro enlace, incluido uno que atraviese un directorio, se reemplaza sin copia de seguridad y la previsualización nombra su destino anterior. |
@@ -1445,10 +1446,12 @@ Las demás previsualizaciones desplazables de la TUI muestran todas las declarac
 - Un Skill que colisiona con contenido existente distinto no se escribe con `y`: la
   previsualización muestra la colisión y el plan de sobrescritura, con cada ruta
   reemplazada, su copia `.agent-depot-backup-*` y la acción sobre el enlace, o el
-  rechazo indicado para un destino inseguro. Después pulsas `s` para omitir ese Skill
-  sin cambiar nada u `o` para sobrescribirlo tal como se previsualizó. Un lote pregunta
-  una vez por cada Skill en colisión e instala los demás como siempre; una colisión
-  insegura solo ofrece `s`.
+  rechazo indicado para un destino inseguro o para una ruta que ya pertenece a otro
+  Skill gestionado. Después pulsas `s` para omitir ese Skill sin cambiar nada u `o`
+  para sobrescribirlo tal como se previsualizó. Un lote pregunta una vez por cada Skill
+  en colisión e instala los demás como siempre; una colisión rechazada solo ofrece `s`,
+  y una sobrescritura nunca reemplaza lo que el mismo lote acaba de adoptar para otro
+  Skill.
 - Una instalación refresca su Source Git antes de la previsualización, de modo que el
   contenido que confirmas es el contenido que se aplica. La vista Updates refresca
   las Sources Git en uso cuando entras en ella y con `r`.
