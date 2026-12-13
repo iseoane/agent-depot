@@ -812,7 +812,7 @@ test("does not keep a Claude link that only lexically resolves to the canonical 
   const projectRoot = await makeProject();
   const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
   const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
-  const originalLinkText = path.join(path.dirname(canonicalPath), "missing", "..", "demo");
+  const originalLinkText = `${path.dirname(canonicalPath)}${path.sep}missing${path.sep}..${path.sep}demo`;
   try {
     await mkdir(canonicalPath, { recursive: true });
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned");
