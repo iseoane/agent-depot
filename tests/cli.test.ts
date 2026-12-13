@@ -142,7 +142,7 @@ test("does not expose discovery selection or refresh the built-in Source", async
     stderr: (line) => errors.push(line),
   }), 1);
   assert.deepEqual(errors, [
-    "Error: Usage:\n  agent-depot source list\n  agent-depot source add <url>\n  agent-depot source refresh <id> [--yes]\n  agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]\n  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]\n  agent-depot discover <source-id> [source-id...]\n  agent-depot install --scope <project|user-global> --source <id> --skill <path> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]\n  agent-depot install --scope project --manifest --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]\n  agent-depot update check --scope <project|user-global> [--package <selection>...] [--project <path>]\n  agent-depot update apply --scope <project|user-global> (--all | --skill <id|path>... | --app <name>... | --package <selection>...) [--yes] [--confirm-path <relative-path>...] [--project <path>]\n    --project <path> picks the project directory for --scope project (default: the current directory).\n    Apps and Packages run after Skills; --all --scope project skips Apps and Packages.\n  agent-depot self update [--yes] (npm global installations only; otherwise prints manual guidance)\n  agent-depot doctor [--json] [--fix [--yes]] (diagnosis of installation, state, caches, Skill links and App recipes; --fix previews, then removes stale locks and leftovers)\n  agent-depot skill remove <id|path>... [--yes]\n  agent-depot skill remove <id|path> --host <host>... [--yes]\n  agent-depot skill host add <id|path> --host <host>... [--yes] [--confirm-additional-host]\n  agent-depot uninstall [--skills] [--unmanaged-skill <exact-global-path>...] [--data] [--cli] [--yes]\n  agent-depot app schema|list\n  agent-depot app validate <file>...\n  agent-depot app approve <name> [--yes]\n  agent-depot app install|update|uninstall <name> [--yes] [--manual-done]\n  agent-depot app uninstall <name> --forget [--yes]\n  agent-depot package list\n  agent-depot package discover <source-id>\n  agent-depot package inspect <selection> --host <host>\n  agent-depot package approve <selection> --host <host> [--action <install|update|uninstall>]\n  agent-depot package install|update|uninstall <selection> --host <host> [--yes]\n  agent-depot package forget <selection> --host <host> --yes\n  agent-depot export [--out <file> [--overwrite]] [--no-sources] [--no-skills] [--no-apps] [--no-packages] [--source <id|url>...] [--skill <path|name>...] [--app <name>...] [--package <selection>...]\n  agent-depot import <file> [--yes] [--no-sources] [--no-skills] [--no-apps] [--no-packages] [--source <id|url>...] [--skill <path|name>...] [--app <name>...] [--package <selection>...]\n  agent-depot tui [--project <path>]\n  agent-depot --version\n\nOptions for every command, anywhere on the line:\n  --verbose  stream the full child output (npm, pi, git, App commands) to stderr line by line as it runs,\n             instead of a spinner and the last few lines; stdout is unchanged.",
+    "Error: Usage:\n  agent-depot source list\n  agent-depot source add <url>\n  agent-depot source refresh <id> [--yes]\n  agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]\n  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]\n  agent-depot discover <source-id> [source-id...]\n  agent-depot install --scope <project|user-global> --source <id> --skill <path> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]\n  agent-depot install --scope project --manifest --portable-v1 [--overwrite] [--yes] [--confirm-additional-host] [--project <path>]\n    --yes confirms the install; replacing a colliding Skill requires --overwrite and --yes together.\n  agent-depot update check --scope <project|user-global> [--package <selection>...] [--project <path>]\n  agent-depot update apply --scope <project|user-global> (--all | --skill <id|path>... | --app <name>... | --package <selection>...) [--yes] [--confirm-path <relative-path>...] [--project <path>]\n    --project <path> picks the project directory for --scope project (default: the current directory).\n    Apps and Packages run after Skills; --all --scope project skips Apps and Packages.\n  agent-depot self update [--yes] (npm global installations only; otherwise prints manual guidance)\n  agent-depot doctor [--json] [--fix [--yes]] (diagnosis of installation, state, caches, Skill links and App recipes; --fix previews, then removes stale locks and leftovers)\n  agent-depot skill remove <id|path>... [--yes]\n  agent-depot skill remove <id|path> --host <host>... [--yes]\n  agent-depot skill host add <id|path> --host <host>... [--yes] [--confirm-additional-host]\n  agent-depot uninstall [--skills] [--unmanaged-skill <exact-global-path>...] [--data] [--cli] [--yes]\n  agent-depot app schema|list\n  agent-depot app validate <file>...\n  agent-depot app approve <name> [--yes]\n  agent-depot app install|update|uninstall <name> [--yes] [--manual-done]\n  agent-depot app uninstall <name> --forget [--yes]\n  agent-depot package list\n  agent-depot package discover <source-id>\n  agent-depot package inspect <selection> --host <host>\n  agent-depot package approve <selection> --host <host> [--action <install|update|uninstall>]\n  agent-depot package install|update|uninstall <selection> --host <host> [--yes]\n  agent-depot package forget <selection> --host <host> --yes\n  agent-depot export [--out <file> [--overwrite]] [--no-sources] [--no-skills] [--no-apps] [--no-packages] [--source <id|url>...] [--skill <path|name>...] [--app <name>...] [--package <selection>...]\n  agent-depot import <file> [--yes] [--no-sources] [--no-skills] [--no-apps] [--no-packages] [--source <id|url>...] [--skill <path|name>...] [--app <name>...] [--package <selection>...]\n  agent-depot tui [--project <path>]\n  agent-depot --version\n\nOptions for every command, anywhere on the line:\n  --verbose  stream the full child output (npm, pi, git, App commands) to stderr line by line as it runs,\n             instead of a spinner and the last few lines; stdout is unchanged.",
     "Error: The package-owned built-in Source cannot be refreshed or changed",
   ]);
 });
@@ -2243,6 +2243,60 @@ test("manifest install replaces a colliding selection with a retained backup whe
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
+});
+
+test("manifest install refuses an overwrite that overlaps a selection skipped for a pinned version", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-manifest-overwrite-skipped-"));
+  const target = path.join(projectRoot, ".agents", "skills", "demo");
+  const manifestPath = path.join(projectRoot, "agent-depot.json");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(target, { recursive: true });
+    await writeFile(path.join(target, "SKILL.md"), "pinned owner", "utf8");
+    await writeFile(manifestPath, JSON.stringify({
+      version: 1,
+      skills: [
+        {
+          source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+          path: "portable/other",
+          version: { policy: "fixed", version: "0.0.1" },
+          hosts: ["pi"],
+          installation: { path: ".agents/skills/demo", adopted: false },
+        },
+        {
+          source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+          path: "portable/demo",
+          version: { policy: "latest" },
+          hosts: ["pi"],
+        },
+      ],
+    }), "utf8");
+    const manifestText = await readFile(manifestPath, "utf8");
+
+    assert.equal(await runCli(["install", "--scope", "project", "--manifest", "--portable-v1", "--overwrite", "--yes"], {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line) => output.push(line),
+      stderr: (line) => errors.push(line),
+    }), 1, output.join("\n"));
+    assert.ok(output.some((line) => /Skipped portable\/other: pinned to Agent Depot 0\.0\.1/u.test(line)), output.join("\n"));
+    assert.match(errors[0] ?? "", /overlaps the managed installation .*\.agents.*skills.*demo.*belonging to another Source\/Skill selection; no path was changed/u);
+    assert.equal(await readFile(path.join(target, "SKILL.md"), "utf8"), "pinned owner");
+    assert.equal(await readFile(manifestPath, "utf8"), manifestText);
+    assert.deepEqual(await retainedCliBackups(path.dirname(target)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("help shows --overwrite and --yes separately for a manifest install", async () => {
+  const lines: string[] = [];
+  assert.equal(await runCli(["--help"], { stdout: (line) => lines.push(line) }), 0);
+  const help = lines.join("\n");
+  assert.match(help, /agent-depot install --scope project --manifest --portable-v1 \[--overwrite\] \[--yes\]/u);
+  assert.match(help, /replacing a colliding Skill requires --overwrite and --yes together/u);
 });
 
 test("resolves a project manifest on a fresh machine without global Source lookup", async () => {
