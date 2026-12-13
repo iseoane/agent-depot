@@ -37,16 +37,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V001-V002 findings fixed in A002-A003; V003 inconclusive only for historical RED/GREEN, reproduced by the coordinator; job tier green at 0dda0a43926d8b413f354cd729a10bcae5a9b0d2
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Windows junction lifecycle coverage: install, repeat/adopt, host add, alias-only removal and full removal over a junction, with canonical sentinel assertions; tests must run, not skip, in the Windows CI job.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Pi worker implements brief-r1 in worktree i0040-j003.
+- Next step: None.
 
 ### Acceptance
 - Green Windows CI job with the new tests listed as run; full removal never deletes through a junction.
+
+### Evidence
+
+- V001 F1-F2 fixed in A002 (test-only); V002 inconclusive only because native Windows execution is observed on the initiative PR CI; job tier green at 25e5ee1a11ce32817d2731482dbb8416cad4bcfc
 
 ## J004
 - Status: in-progress
