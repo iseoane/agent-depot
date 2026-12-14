@@ -183,7 +183,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J012/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator fixes the regexes on feat/i0040-j012, then review.
+- Next step: Merged into initiative/I0040 at 656a98b (V001 pass); mark completed at initiative close.
 
 ### Acceptance
 - Both tests pass on Windows and Linux; the regexes still require the path components and the full message.
