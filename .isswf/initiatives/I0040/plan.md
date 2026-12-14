@@ -165,13 +165,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V002 pass at b264bdd34d283719a08d34f41840a56b438b2844; V003 delta pass at merge 5138cdd89f83cc86591dda2ff6b165db539adcc5; coordinator isswf-verify --tier job passed (typecheck, lint, test); e2e and pack are CI
 
 ## J011
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Host-removal preview names the real link type: `src/skill-hosts.ts` removal preview says "managed Claude symlink" on every platform; use the J002 `claudeLinkTypeName` seam so Windows says "directory junction" (found by J005 on 2026-12-14).
 - Depends on: J002
-- Brief: [brief-r1.md](jobs/J011/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J011/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief; needs an operator start.
+- Next step: Coordinator implements the removal-preview wording on feat/i0040-j011, then review.
 
 ### Acceptance
 - Linux tests assert the win32 removal-preview wording through the injected platform; no POSIX wording change.
