@@ -171,7 +171,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J011/brief-r1.md)
 - Blocker: None.
-- Next step: Integrate feat/i0040-j011 (68004f4, V001 pass) into initiative/I0040.
+- Next step: Merged into initiative/I0040 at 4a8daf7 (V001 pass); mark completed at initiative close, which needs the close verification (CI) and an operator decision on the pre-existing Windows-only regex failures in tests/project-installation.test.ts.
 
 ### Acceptance
 - Linux tests assert the win32 removal-preview wording through the injected platform; no POSIX wording change.
