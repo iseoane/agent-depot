@@ -76,6 +76,19 @@ test("skill host add previews new locations and changes nothing without --yes", 
   });
 });
 
+test("skill host remove previews the real Claude link type and changes nothing without --yes", async () => {
+  await withSkill(["pi", "claude"], async ({ home, operations, lines, errors, cli }) => {
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      lines.length = 0;
+      errors.length = 0;
+      assert.equal(await cli(["skill", "remove", "portable/one", "--host", "claude"], platform), 1);
+      assert.match(errors.join("\n"), /not confirmed|--yes/u);
+      assert.ok(lines.some((line) => line.includes(`delete ${claude(home)} (managed Claude ${wording})`)), lines.join("\n"));
+    }
+    assert.deepEqual(await hostsOf(operations), ["pi", "claude"]);
+  });
+});
+
 test("skill host add needs --confirm-additional-host even with --yes", async () => {
   await withSkill(["pi"], async ({ home, operations, errors, cli }) => {
     assert.equal(await cli(["skill", "host", "add", "one", "--host", "claude", "--yes"]), 1);

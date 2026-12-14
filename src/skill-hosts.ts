@@ -148,7 +148,7 @@ export async function planHostRemoval(
   const deletePaths = removed.includes("claude") && inspection.paths.includes(claudePath) ? [claudePath] : [];
   const preview = [`  remove hosts ${removed.join(", ")} from ${JSON.stringify(selection.path)}; remaining hosts: ${remaining.join(", ")}`];
   if (deletePaths.length > 0) {
-    preview.push(`    delete ${claudePath} (managed Claude symlink)`, `    keep ${canonicalPath} (serves the remaining hosts)`);
+    preview.push(`    delete ${claudePath} (managed Claude ${claudeLinkTypeName(options.platform ?? process.platform)})`, `    keep ${canonicalPath} (serves the remaining hosts)`);
   } else {
     preview.push(`    no files are deleted: ${inspection.paths[0]} is kept for the remaining hosts`);
   }
