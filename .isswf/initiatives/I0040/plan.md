@@ -69,13 +69,13 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V004 pass at cf263fc37e70f0e180d30cc743a830e782259136 (operator-granted extra round); V005 pass on the merge 3407356f5a2e4d00d9304e258314bfdc3d15c410 (CHANGELOG-only conflict, both entries kept); job tier green at the merge; V003 F2 dismissed and F4 not-material by operator 2026-12-13
 
 ## J005
-- Status: pending
+- Status: in-progress
 - Size: S
 - Objective: Real-account verification record: the operator runs the checklist from research-r1.md Q5 on a standard Windows account without admin and Developer Mode off (symlink EPERM, junction created, Claude Code discovers the Skill, removal keeps the canonical copy); results go into docs/research/host-resource-compatibility.md and SPEC.md.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the checklist brief after J002; needs the operator on a real Windows account.
+- Next step: Operator runs the brief-r1 checklist in a standard non-admin Windows account; coordinator records results in the research doc and SPEC.md.
 
 ### Acceptance
 - Recorded evidence; the open item closed or re-scoped.
