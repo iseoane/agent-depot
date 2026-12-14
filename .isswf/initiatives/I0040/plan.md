@@ -1,7 +1,7 @@
 # I0040: Symlinks de Skills en Windows sin privilegios
 
 Type: maintenance
-Status: in-progress
+Status: completed
 
 Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-compatibility.md`: probar la creación de symlinks en una cuenta Windows estándar sin administrador y confirmar que Claude Code descubre la Skill enlazada; evaluar junction como alternativa. La política de fallo ya está decidida (parar con guía, sin copia duplicada).
 
@@ -165,40 +165,52 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V002 pass at b264bdd34d283719a08d34f41840a56b438b2844; V003 delta pass at merge 5138cdd89f83cc86591dda2ff6b165db539adcc5; coordinator isswf-verify --tier job passed (typecheck, lint, test); e2e and pack are CI
 
 ## J011
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Host-removal preview names the real link type: `src/skill-hosts.ts` removal preview says "managed Claude symlink" on every platform; use the J002 `claudeLinkTypeName` seam so Windows says "directory junction" (found by J005 on 2026-12-14).
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J011/brief-r1.md)
 - Blocker: None.
-- Next step: Merged into initiative/I0040 at 4a8daf7 (V001 pass); mark completed at initiative close, which needs the close verification (CI) and an operator decision on the pre-existing Windows-only regex failures in tests/project-installation.test.ts.
+- Next step: None.
 
 ### Acceptance
 - Linux tests assert the win32 removal-preview wording through the injected platform; no POSIX wording change.
 
+### Evidence
+
+- V001 pass; merged into initiative/I0040 at 4a8daf7; PR #14 merged at bbe73d8 with green CI run 49314472351
+
 ## J012
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Windows-safe path regex in the two install-failure wording tests of tests/project-installation.test.ts (JSON.stringify doubles backslashes on Windows); found by J011 V001 F2.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J012/brief-r1.md)
 - Blocker: None.
-- Next step: Merged into initiative/I0040 at 656a98b (V001 pass); mark completed at initiative close.
+- Next step: None.
 
 ### Acceptance
 - Both tests pass on Windows and Linux; the regexes still require the path components and the full message.
 
+### Evidence
+
+- V001 pass; merged into initiative/I0040 at 656a98b; PR #14 merged at bbe73d8 with green CI run 49314472351
+
 ## J013
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Runner-independent win32 link identity tests: three J004 tests fail on the windows-latest runner (8.3 TEMP, normalized symlink text); found by PR #14 CI.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J013/brief-r1.md)
 - Blocker: None.
-- Next step: Merged into initiative/I0040 after V001 pass and green branch CI run 49312138865 at f658d1c; mark completed at initiative close.
+- Next step: None.
 
 ### Acceptance
 - The three tests pass or skip with a reason on the Windows runner; the Windows CI job is green.
+
+### Evidence
+
+- V001 pass; branch CI run 49312138865 green at f658d1c; merged at 6869847; PR #14 merged at bbe73d8 with green CI run 49314472351
 
 ## Decisions
 
@@ -215,3 +227,4 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Coordinator defaults 2026-12-13 (from J006, revisable by the operator): alias names follow lowercase kebab-case, 1-64 characters; the alias travels in Profile exports; App-owned exclusion applies to both the original and the alias name; Catalog and Installations show the alias with the Source path.
 - Operator 2026-12-13, J008: V003 F1 residual dismissed (a Source Skill whose `name:` holds only a comment is malformed; the reader already takes that comment as the name before J008, and an alias install leaves a valid `name:` with the chosen alias). V001 F6 not-material. Integrate J008.
 - 2026-12-14 Process gap: jobs were validated only on the operator's Windows machine (non-elevated, long TEMP) and the Windows runner first ran at the initiative PR #14, which surfaced J012 and J013. Operator raised that jobs keep piling up. Coordinator rule from now on: run CI on the job branch (workflow_dispatch) before merging a job into the initiative.
+- 2026-12-14 Close: operator authorized merging PR #14 (merged by iseoane at bbe73d8). Close record source ci = run 49314472351 at bbe73d8 (typecheck, lint, test, script-tests, e2e; Linux and Windows). skills and pack are not in the push run (pack skipped, skills absent from CI): the coordinator ran `node scripts/test-skills.mjs` and `pnpm test:pack` on Windows at bbe73d8, both exit 0.
