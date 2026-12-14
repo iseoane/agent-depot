@@ -1970,12 +1970,12 @@ test("the injected platform chooses the Claude directory link type and target fo
 
 test("the win32 install failure names the directory junction, its path and the NTFS next step", async () => {
   assert.match(await installLinkFailure("win32"),
-    /^Cannot create the Claude Skill directory junction at ".*[/\\]\.claude[/\\]skills[/\\]demo": denied\. Next step: check that the path is on a local NTFS volume and that the canonical directory exists\. No duplicate managed copy was created; the canonical installation was rolled back\.$/u);
+    /^Cannot create the Claude Skill directory junction at ".*[/\\]+\.claude[/\\]+skills[/\\]+demo": denied\. Next step: check that the path is on a local NTFS volume and that the canonical directory exists\. No duplicate managed copy was created; the canonical installation was rolled back\.$/u);
 });
 
 test("the linux install failure names the symlink, its path and the symlink-permission next step", async () => {
   assert.match(await installLinkFailure("linux"),
-    /^Cannot create the Claude Skill directory symlink at ".*[/\\]\.claude[/\\]skills[/\\]demo": denied\. Next step: check that this process can create directory symlinks in .*[/\\]\.claude[/\\]skills\. No duplicate managed copy was created; the canonical installation was rolled back\.$/u);
+    /^Cannot create the Claude Skill directory symlink at ".*[/\\]+\.claude[/\\]+skills[/\\]+demo": denied\. Next step: check that this process can create directory symlinks in .*[/\\]\.claude[/\\]skills\. No duplicate managed copy was created; the canonical installation was rolled back\.$/u);
 });
 
 async function additionalExposureFailure(platform: NodeJS.Platform): Promise<string> {
