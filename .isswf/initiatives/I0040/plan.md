@@ -75,7 +75,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Operator runs the brief-r1 checklist in a standard non-admin Windows account; coordinator records results in the research doc and SPEC.md.
+- Next step: Review and integrate feat/i0040-j005 (e0041b8, docs only) into initiative/I0040; open finding: host-removal preview still says "managed Claude symlink" on Windows (src/skill-hosts.ts:151).
 
 ### Acceptance
 - Recorded evidence; the open item closed or re-scoped.
@@ -157,6 +157,9 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - The collision step lists the three choices; `r` prompts for a valid name, previews and installs the alias, leaving the colliding Skill byte-identical; invalid names are refused in the prompt.
 
 ## Decisions
+
+- 2026-12-14 J005 re-scope. Question: the operator cannot create user accounts on any machine; run the checklist in the non-elevated session of the admin account (filtered token, symlink EPERM verified) instead of a standard account, including user-global? Answer: yes, including user-global. Evidence and residual gap recorded in docs/research/host-resource-compatibility.md.
+- 2026-12-14 J005 incident: `skill remove` (user-global only) was run with --yes from a scratch project and removed the user-global doctor-md-skill and agent-depot-apprecipe; both reinstalled at once with hosts claude and pi (from the sibling record), 9 Claude junctions restored.
 - Operator 2026-12-13: start order I0041, then I0040, then I0038 ("despues del 41 el 40 y luego el 38"). I0040 J001 started while I0041 J005 waits on the reviewer usage limit.
 - Operator 2026-12-13, P2: previews name the real link type ("directory junction" on Windows, "symlink" elsewhere) in CLI and TUI, with an actionable next step on failure. Answer: "Tipo real".
 - Operator 2026-12-13, P3: macOS stays unsupported; no changes or tests for it. Answer: "Dejarlo fuera".
