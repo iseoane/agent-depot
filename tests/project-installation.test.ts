@@ -1077,7 +1077,8 @@ function windowsSpellingVolume(
   overrides: Partial<ProjectInstallationFileSystem> = {},
 ): ProjectInstallationFileSystem {
   return adoptionFileSystem({
-    realpath: async (candidate: string) => candidate === spelledPath ? canonicalPath : realpath(candidate),
+    // Resolve the canonical path too: the temporary root may itself be an 8.3 short name.
+    realpath: async (candidate: string) => realpath(candidate === spelledPath ? canonicalPath : candidate),
     ...overrides,
   });
 }
@@ -1143,7 +1144,10 @@ test("keeps a managed Claude link whose win32 target differs only in separator s
       throw error;
     }
     const storedText = await readlink(claudePath);
-    assert.notEqual(storedText, canonicalPath);
+    if (storedText === canonicalPath) {
+      t.skip("this volume normalizes the stored symlink text, so no separator-only spelling exists");
+      return;
+    }
     const fileSystem = adoptionFileSystem({
       symlink: async () => { throw new Error("recreated a managed link that should be kept"); },
     });
