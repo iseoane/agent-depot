@@ -69,16 +69,20 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - V004 pass at cf263fc37e70f0e180d30cc743a830e782259136 (operator-granted extra round); V005 pass on the merge 3407356f5a2e4d00d9304e258314bfdc3d15c410 (CHANGELOG-only conflict, both entries kept); job tier green at the merge; V003 F2 dismissed and F4 not-material by operator 2026-12-13
 
 ## J005
-- Status: in-progress
+- Status: completed
 - Size: S
 - Objective: Real-account verification record: the operator runs the checklist from research-r1.md Q5 on a standard Windows account without admin and Developer Mode off (symlink EPERM, junction created, Claude Code discovers the Skill, removal keeps the canonical copy); results go into docs/research/host-resource-compatibility.md and SPEC.md.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Integrate feat/i0040-j005 (b0b0f19, V002 pass) into initiative/I0040.
+- Next step: None.
 
 ### Acceptance
 - Recorded evidence; the open item closed or re-scoped.
+
+### Evidence
+
+- V001 fail (F1-F3) fixed in A001 at b0b0f19a9da20d133f9c198657c2ed38709379b4; V002 pass; merged into initiative/I0040 at 676aa64; validation under the operator-approved re-scope (non-elevated admin session), standard account and Skill invocation not observed
 
 ## J006
 - Status: completed
@@ -156,6 +160,22 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 ### Acceptance
 - The collision step lists the three choices; `r` prompts for a valid name, previews and installs the alias, leaving the colliding Skill byte-identical; invalid names are refused in the prompt.
 
+### Evidence
+
+- V002 pass at b264bdd34d283719a08d34f41840a56b438b2844; V003 delta pass at merge 5138cdd89f83cc86591dda2ff6b165db539adcc5; coordinator isswf-verify --tier job passed (typecheck, lint, test); e2e and pack are CI
+
+## J011
+- Status: pending
+- Size: S
+- Objective: Host-removal preview names the real link type: `src/skill-hosts.ts` removal preview says "managed Claude symlink" on every platform; use the J002 `claudeLinkTypeName` seam so Windows says "directory junction" (found by J005 on 2026-12-14).
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J011/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief; needs an operator start.
+
+### Acceptance
+- Linux tests assert the win32 removal-preview wording through the injected platform; no POSIX wording change.
+
 ## Decisions
 
 - 2026-12-14 J005 re-scope. Question: the operator cannot create user accounts on any machine; run the checklist in the non-elevated session of the admin account (filtered token, symlink EPERM verified) instead of a standard account, including user-global? Answer: yes, including user-global. Evidence and residual gap recorded in docs/research/host-resource-compatibility.md.
@@ -170,7 +190,3 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Operator 2026-12-13, J006 product answers: rename both the folder and the `name:` field ("Carpeta y name:"); CLI `install --as <name>`; TUI third key plus name prompt on collision; one alias per record (identity stays Source and path).
 - Coordinator defaults 2026-12-13 (from J006, revisable by the operator): alias names follow lowercase kebab-case, 1-64 characters; the alias travels in Profile exports; App-owned exclusion applies to both the original and the alias name; Catalog and Installations show the alias with the Source path.
 - Operator 2026-12-13, J008: V003 F1 residual dismissed (a Source Skill whose `name:` holds only a comment is malformed; the reader already takes that comment as the name before J008, and an alias install leaves a valid `name:` with the chosen alias). V001 F6 not-material. Integrate J008.
-
-### Evidence
-
-- V002 pass at b264bdd34d283719a08d34f41840a56b438b2844; V003 delta pass at merge 5138cdd89f83cc86591dda2ff6b165db539adcc5; coordinator isswf-verify --tier job passed (typecheck, lint, test); e2e and pack are CI
