@@ -176,6 +176,18 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 ### Acceptance
 - Linux tests assert the win32 removal-preview wording through the injected platform; no POSIX wording change.
 
+## J012
+- Status: in-progress
+- Size: S
+- Objective: Windows-safe path regex in the two install-failure wording tests of tests/project-installation.test.ts (JSON.stringify doubles backslashes on Windows); found by J011 V001 F2.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J012/brief-r1.md)
+- Blocker: None.
+- Next step: Coordinator fixes the regexes on feat/i0040-j012, then review.
+
+### Acceptance
+- Both tests pass on Windows and Linux; the regexes still require the path components and the full message.
+
 ## Decisions
 
 - 2026-12-14 J005 re-scope. Question: the operator cannot create user accounts on any machine; run the checklist in the non-elevated session of the admin account (filtered token, symlink EPERM verified) instead of a standard account, including user-global? Answer: yes, including user-global. Evidence and residual gap recorded in docs/research/host-resource-compatibility.md.
