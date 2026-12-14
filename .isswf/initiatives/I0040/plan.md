@@ -75,7 +75,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Review and integrate feat/i0040-j005 (e0041b8, docs only) into initiative/I0040; open finding: host-removal preview still says "managed Claude symlink" on Windows (src/skill-hosts.ts:151).
+- Next step: Integrate feat/i0040-j005 (b0b0f19, V002 pass) into initiative/I0040.
 
 ### Acceptance
 - Recorded evidence; the open item closed or re-scoped.
