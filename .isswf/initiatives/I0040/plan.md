@@ -188,6 +188,18 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 ### Acceptance
 - Both tests pass on Windows and Linux; the regexes still require the path components and the full message.
 
+## J013
+- Status: in-progress
+- Size: S
+- Objective: Runner-independent win32 link identity tests: three J004 tests fail on the windows-latest runner (8.3 TEMP, normalized symlink text); found by PR #14 CI.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J013/brief-r1.md)
+- Blocker: None.
+- Next step: Coordinator fixes the tests on feat/i0040-j013, runs branch CI, then review.
+
+### Acceptance
+- The three tests pass or skip with a reason on the Windows runner; the Windows CI job is green.
+
 ## Decisions
 
 - 2026-12-14 J005 re-scope. Question: the operator cannot create user accounts on any machine; run the checklist in the non-elevated session of the admin account (filtered token, symlink EPERM verified) instead of a standard account, including user-global? Answer: yes, including user-global. Evidence and residual gap recorded in docs/research/host-resource-compatibility.md.
@@ -202,3 +214,4 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Operator 2026-12-13, J006 product answers: rename both the folder and the `name:` field ("Carpeta y name:"); CLI `install --as <name>`; TUI third key plus name prompt on collision; one alias per record (identity stays Source and path).
 - Coordinator defaults 2026-12-13 (from J006, revisable by the operator): alias names follow lowercase kebab-case, 1-64 characters; the alias travels in Profile exports; App-owned exclusion applies to both the original and the alias name; Catalog and Installations show the alias with the Source path.
 - Operator 2026-12-13, J008: V003 F1 residual dismissed (a Source Skill whose `name:` holds only a comment is malformed; the reader already takes that comment as the name before J008, and an alias install leaves a valid `name:` with the chosen alias). V001 F6 not-material. Integrate J008.
+- 2026-12-14 Process gap: jobs were validated only on the operator's Windows machine (non-elevated, long TEMP) and the Windows runner first ran at the initiative PR #14, which surfaced J012 and J013. Operator raised that jobs keep piling up. Coordinator rule from now on: run CI on the job branch (workflow_dispatch) before merging a job into the initiative.
