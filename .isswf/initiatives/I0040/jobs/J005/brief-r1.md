@@ -7,6 +7,8 @@ Record operator-run evidence, on a standard local Windows account without admin 
 Operator job start for I0040 J005, 2026-12-14 ("dale"). Coordinator-owned: this brief, the checklist, and the documentation edits from the recorded results. No release, no code change.
 
 ## Inputs
+- Target codebase base (full Git SHA): ed45a8a86072f970e8dc6a649cb0d01521a8bd01 (initiative/I0040)
+- Checks and expected evidence: `git diff --check ed45a8a86072f970e8dc6a649cb0d01521a8bd01 HEAD` (docs only; check tier none)
 - Checklist source: `.isswf/initiatives/I0040/jobs/J001/research-r1.md` Q5 "Manual on a real standard Windows account".
 - Build under test: repository `dist/` built from current `main` (package version 0.6.21 + Unreleased), run with `node <repo>/dist/cli.js`. The globally installed 0.6.19 is not the build under test.
 - Host machine facts observed by the coordinator: Developer Mode registry value `AllowDevelopmentWithoutDevLicense` absent (off); repository folder grants `BUILTIN\Usuarios` read/execute.
