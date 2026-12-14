@@ -195,7 +195,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J013/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator fixes the tests on feat/i0040-j013, runs branch CI, then review.
+- Next step: Merged into initiative/I0040 after V001 pass and green branch CI run 49312138865 at f658d1c; mark completed at initiative close.
 
 ### Acceptance
 - The three tests pass or skip with a reason on the Windows runner; the Windows CI job is green.
