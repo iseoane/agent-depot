@@ -171,7 +171,7 @@ Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-c
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J011/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator implements the removal-preview wording on feat/i0040-j011, then review.
+- Next step: Integrate feat/i0040-j011 (68004f4, V001 pass) into initiative/I0040.
 
 ### Acceptance
 - Linux tests assert the win32 removal-preview wording through the injected platform; no POSIX wording change.
