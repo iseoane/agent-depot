@@ -56,7 +56,7 @@ function skillIdentity(skill: ProjectSkillSelection): string {
     ? { ...source, url: canonicalizeGitSourceUrl(source.url) } : source, skill.path]);
 }
 function skillChoices(skill: ProjectSkillSelection) {
-  return { hosts: [...skill.hosts].sort(), version: skill.version, methods: skill.methods };
+  return { hosts: [...skill.hosts].sort(), version: skill.version, methods: skill.methods, alias: skill.alias };
 }
 function recipeIdentity(recipe: Profile["apps"][number]): string {
   return canonical([recipe.name, recipe.platform]);
@@ -384,7 +384,8 @@ async function installImportedSkill(selection: Profile["skills"][number], operat
   // A Skill's Source identity is self-contained even when its Source block was filtered out.
   const resolvedSource = await (operations.resolveProjectSource ? operations.resolveProjectSource(source) : resolveProjectSource(source));
   const install = await planSingleInstall({ scope: "user-global", sourceId: resolvedSource.id, skillPath: selection.path,
-    version: selection.version, hosts: selection.hosts, ref: source.kind === "external" ? source.ref : undefined,
+    version: selection.version, hosts: selection.hosts, ...(selection.alias === undefined ? {} : { alias: selection.alias }),
+    ref: source.kind === "external" ? source.ref : undefined,
     method: selection.methods?.install, portableV1: true, confirmed: true, overwrite: false, confirmAdditionalHostExposure: false },
   { operations: { ...operations, listSources: async () => [resolvedSource] }, sourceAccess: operations.readSkillTreeSnapshot ? {
     readSkillTree: async (source, skillPath) => (await operations.readSkillTreeSnapshot!(source, skillPath)).files,

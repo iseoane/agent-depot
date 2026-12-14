@@ -35,6 +35,7 @@ import {
   parseProjectManifest,
   ProjectManifestStore,
   PROJECT_HOSTS,
+  sourceContentBaseline,
   type ProjectHost,
   type ProjectSkillSelection,
   type VersionPolicy,
@@ -43,6 +44,7 @@ import {
   inspectAbsentManagedSkillRecord,
   inspectProjectSkillInstallation,
   assertNoOverlappingProjectSkillRemovalTargets,
+  isValidSkillAliasName,
   type ProjectInstallationOptions,
   type ProjectSkillInstallationInspection,
   type ProjectSkillInstallationResult,
@@ -147,7 +149,7 @@ const USAGE = [
   "  agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]",
   "  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]",
   "  agent-depot discover <source-id> [source-id...]",
-  "  agent-depot install --scope <project|user-global> --source <id> --skill <path> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
+  "  agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
   "  agent-depot install --scope project --manifest --portable-v1 [--overwrite] [--yes] [--confirm-additional-host] [--project <path>]",
   "    --yes confirms the install; replacing a colliding Skill requires --overwrite and --yes together.",
   "  agent-depot update check --scope <project|user-global> [--package <selection>...] [--project <path>]",
@@ -180,7 +182,7 @@ const USAGE = [
   "  --verbose  stream the full child output (npm, pi, git, App commands) to stderr line by line as it runs,",
   "             instead of a spinner and the last few lines; stdout is unchanged.",
 ].join("\n");
-const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
+const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
 const DISCOVER_USAGE = "Usage: agent-depot discover <source-id> [source-id...]\nSelect at least one Source ID explicitly; run `agent-depot source list` to see registered Sources";
 const REMOVE_SOURCE_USAGE = "Usage: agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]";
 const MIGRATE_SOURCE_USAGE = "Usage: agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]";
@@ -552,8 +554,10 @@ async function planUserGlobalSkillMigration(
     ? await operations.readSkillTreeSnapshot(newSource, selection.path)
     : undefined;
   assertReplacementSnapshot(selection, snapshot);
-  const contentMatches = selection.installation?.baseline !== undefined && snapshot !== undefined &&
-    selection.installation.baseline.digest === skillTreeBaseline(snapshot.files).digest;
+  const recordedSourceBaseline = selection.installation === undefined
+    ? undefined : sourceContentBaseline(selection.installation);
+  const contentMatches = recordedSourceBaseline !== undefined && snapshot !== undefined &&
+    recordedSourceBaseline.digest === skillTreeBaseline(snapshot.files).digest;
   const source = selection.version.policy === "fixed"
     ? { kind: "external" as const, url: newSource.url, ref: selection.version.version }
     : { kind: "external" as const, url: newSource.url };
@@ -563,6 +567,7 @@ async function planUserGlobalSkillMigration(
       path: selection.installation.path,
       adopted: selection.installation.adopted,
       ...(selection.installation.baseline === undefined ? {} : { baseline: selection.installation.baseline }),
+      ...(selection.installation.sourceBaseline === undefined ? {} : { sourceBaseline: selection.installation.sourceBaseline }),
       ...(contentMatches && snapshot?.resolvedVersion !== undefined ? { resolvedVersion: snapshot.resolvedVersion } : {}),
     };
   return {
@@ -1547,7 +1552,7 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
   for (const line of await describeProjectTarget(projectRoot, manifestStore.path)) output(line);
   for (let index = 0; index < resolved.length; index += 1) {
     const item = resolved[index]!;
-    outputInstallPreview(item.selection, item.source, projectRoot, output, item.files, item.method, "project", inspections[index], options.overwrite, options.confirmed);
+    outputInstallPreview(item.selection, item.source, projectRoot, output, item.files, item.method, "project", inspections[index], options.overwrite, options.confirmed, dependencies.installationOptions?.platform ?? process.platform);
   }
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
   // The ownership guard reads every manifest record, including one this run
@@ -1658,6 +1663,7 @@ interface InstallOptions {
   readonly fromManifest: boolean;
   readonly sourceId?: string;
   readonly skillPath?: string;
+  readonly alias?: string;
   readonly hosts: readonly ProjectHost[];
   readonly version?: VersionPolicy;
   readonly ref?: string;
@@ -1674,6 +1680,8 @@ interface InstallDraft {
   project?: string;
   sourceId?: string;
   skillPath?: string;
+  skillPathCount?: number;
+  alias?: string;
   versionValue?: string;
   ref?: string;
   method?: unknown;
@@ -1699,7 +1707,8 @@ const INSTALL_VALUE_OPTIONS = new Map<string, (draft: InstallDraft, value: strin
   ["--scope", (draft, value) => { draft.scope = value; }],
   ["--project", (draft, value) => { draft.project = value; }],
   ["--source", (draft, value) => { draft.sourceId = value; }],
-  ["--skill", (draft, value) => { draft.skillPath = value; }],
+  ["--skill", (draft, value) => { draft.skillPath = value; draft.skillPathCount = (draft.skillPathCount ?? 0) + 1; }],
+  ["--as", (draft, value) => { draft.alias = value; }],
   ["--host", (draft, value) => { collectHosts(draft.hosts, value); }],
   ["--version", (draft, value) => { draft.versionValue = value; }],
   ["--ref", (draft, value) => { draft.ref = value; }],
@@ -1739,12 +1748,24 @@ function parseInstallOptions(argv: readonly string[]): InstallOptions {
 }
 
 function finalizeInstallOptions(draft: InstallDraft): InstallOptions {
-  const { scope, sourceId, skillPath, versionValue, ref, method, fromManifest, hosts, overwrite } = draft;
+  const { scope, sourceId, skillPath, alias, versionValue, ref, method, fromManifest, hosts, overwrite } = draft;
   if (scope !== "project" && scope !== "user-global") {
     throw new CliUsageError("Installation scope must be explicit: use --scope project or --scope user-global");
   }
   if (draft.project !== undefined && scope !== "project") {
     throw new CliUsageError("--project only applies to --scope project");
+  }
+  if (alias !== undefined && !isValidSkillAliasName(alias)) {
+    throw new CliUsageError("--as must be a lowercase kebab-case name of 1 to 64 characters");
+  }
+  if (fromManifest && alias !== undefined) {
+    throw new CliUsageError("--as cannot be combined with --manifest; install one Skill at a time");
+  }
+  if (alias !== undefined && skillPath === undefined) {
+    throw new CliUsageError("--as requires one --skill selection");
+  }
+  if (alias !== undefined && (draft.skillPathCount ?? 0) > 1) {
+    throw new CliUsageError("--as installs one Skill at a time; pass a single --skill selection");
   }
   const selectsSkill = sourceId !== undefined || skillPath !== undefined || ref !== undefined || hosts.length > 0;
   if (fromManifest) {
@@ -1762,6 +1783,7 @@ function finalizeInstallOptions(draft: InstallDraft): InstallOptions {
     fromManifest,
     sourceId,
     skillPath,
+    ...(alias === undefined ? {} : { alias }),
     hosts: Object.freeze(hosts),
     version: versionValue === undefined ? undefined : parseVersionOption(versionValue),
     ref,

@@ -131,6 +131,29 @@ test("treats a latest installation with matching version and baseline as current
   assert.equal(assessment.items[0]?.status, "current");
 });
 
+test("compares update detection against the Source baseline, not the installed digest", async () => {
+  const sourceFiles = [file("demo/SKILL.md", "name: demo\n")];
+  const installedFiles = [file("demo/SKILL.md", "name: demo-copy\n")];
+  const assessment = await assessUpdateBatch([
+    selection({
+      source: BUILT_IN_SOURCE,
+      path: "demo",
+      installation: {
+        path: ".agents/skills/demo-copy",
+        adopted: false,
+        resolvedVersion: builtinV2,
+        baseline: skillTreeBaseline(installedFiles),
+        sourceBaseline: skillTreeBaseline(sourceFiles),
+      },
+    }),
+  ], {
+    resolveSource: async () => BUILT_IN_SOURCE,
+    sourceAccess: withSnapshot(BUILT_IN_SOURCE, "demo", { files: sourceFiles, resolvedVersion: builtinV2 }),
+  });
+
+  assert.equal(assessment.items[0]?.status, "current");
+});
+
 test("never proposes a downgrade when the running Agent Depot is older than the installed built-in Skill", async () => {
   const currentFiles = [file("demo/SKILL.md", "older content")];
   const newer = { kind: "builtin-package" as const, version: "0.10.0" };

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { assertNoSymlinkPath } from "./path-safety.js";
 import { fileURLToPath } from "node:url";
+import { TextDecoder } from "node:util";
 import path from "node:path";
 
 import {
@@ -322,13 +323,20 @@ function compareCanonical(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** One top-level `key: value` line; the value is the rest of the line, any comment included. */
+const FRONTMATTER_ENTRY = /^(?<key>[A-Za-z][A-Za-z0-9_-]*)\s*:\s*(?<value>.*)$/u;
+const FRONTMATTER_ENTRY_PREFIX = /^(?<key>[A-Za-z][A-Za-z0-9_-]*)\s*:\s*/u;
+/** A `|` or `>` header, whose scalar continues on the following indented lines. */
+const FRONTMATTER_BLOCK_SCALAR = /^[|>][+-]?\d*\s*$/u;
+const FRONTMATTER_DELIMITER = /^(?:---|\.\.\.)\s*$/u;
+
 /** Collects scalar frontmatter values up to the closing delimiter; undefined when malformed or unclosed. */
 function readFrontmatterValues(lines: readonly string[]): Map<string, string | boolean> | undefined {
   const values = new Map<string, string | boolean>();
   let index = 1;
   while (index < lines.length) {
     const line = lines[index];
-    if (/^(?:---|\.\.\.)\s*$/u.test(line)) {
+    if (FRONTMATTER_DELIMITER.test(line)) {
       return values;
     }
     if (line.trim() === "" || /^\s*#/u.test(line)) {
@@ -347,7 +355,7 @@ function readFrontmatterValues(lines: readonly string[]): Map<string, string | b
 /** Reads one top-level entry starting at index and returns the next index, or undefined when malformed. */
 function readFrontmatterEntry(lines: readonly string[], index: number, values: Map<string, string | boolean>): number | undefined {
   const line = lines[index];
-  const match = /^(?<key>[A-Za-z][A-Za-z0-9_-]*)\s*:\s*(?<value>.*)$/u.exec(line);
+  const match = FRONTMATTER_ENTRY.exec(line);
   if (!match || line.startsWith(" ") || line.startsWith("\t")) {
     return undefined;
   }
@@ -361,7 +369,7 @@ function readFrontmatterEntry(lines: readonly string[], index: number, values: M
     return consumeNestedMapping(lines, index + 1);
   }
 
-  if (/^[|>][+-]?\d*\s*$/u.test(rawValue)) {
+  if (FRONTMATTER_BLOCK_SCALAR.test(rawValue)) {
     const block: string[] = [];
     let next = index + 1;
     while (next < lines.length) {
@@ -403,6 +411,117 @@ export function parseSkillFrontmatter(content: string): { name: string; descript
     return undefined;
   }
   return { name, description };
+}
+
+/**
+ * Rewrites only the top-level `name:` frontmatter value as a string scalar and
+ * leaves every byte outside that value untouched. Returns undefined when the
+ * document is not UTF-8 or has no single-line `name:` value to rewrite.
+ */
+export function rewriteSkillFrontmatterName(content: Uint8Array, name: string): Uint8Array | undefined {
+  const text = decodeUtf8(content);
+  if (text === undefined) {
+    return undefined;
+  }
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  // Even indexes are lines, odd indexes are their separators, so byte offsets
+  // accumulate over both and the original bytes outside the value survive.
+  const parts = text.slice(bom.length).split(/(\r\n|\r|\n)/u);
+  if (!/^---\s*$/u.test(parts[0] ?? "")) {
+    return undefined;
+  }
+  let lineStart = Buffer.byteLength(`${bom}${parts[0] ?? ""}${parts[1] ?? ""}`, "utf8");
+  let valueStart: number | undefined;
+  let valueEnd = 0;
+  for (let index = 2; index < parts.length; index += 2) {
+    const line = parts[index] ?? "";
+    if (FRONTMATTER_DELIMITER.test(line)) {
+      break;
+    }
+    const prefix = FRONTMATTER_ENTRY_PREFIX.exec(line);
+    if (prefix?.groups?.key === "name") {
+      if (valueStart !== undefined) {
+        // A second top-level name entry makes the value ambiguous; refuse rather than guess.
+        return undefined;
+      }
+      const rest = line.slice(prefix[0].length);
+      const end = singleLineScalarEnd(rest);
+      if (end === undefined) {
+        return undefined;
+      }
+      valueStart = lineStart + Buffer.byteLength(prefix[0], "utf8");
+      valueEnd = valueStart + Buffer.byteLength(rest.slice(0, end), "utf8");
+    }
+    lineStart += Buffer.byteLength(`${line}${parts[index + 1] ?? ""}`, "utf8");
+  }
+  if (valueStart === undefined) {
+    return undefined;
+  }
+  const bytes = Buffer.from(content.buffer, content.byteOffset, content.byteLength);
+  const rewritten = Buffer.concat([
+    bytes.subarray(0, valueStart),
+    Buffer.from(serializeSkillName(name), "utf8"),
+    bytes.subarray(valueEnd),
+  ]);
+  // The frontmatter reader this output feeds must read back the alias, or the result is refused.
+  return parseSkillFrontmatter(rewritten.toString("utf8"))?.name === name ? new Uint8Array(rewritten) : undefined;
+}
+
+/** Decodes strict UTF-8, or returns undefined so a non-UTF-8 document is refused rather than re-encoded. */
+function decodeUtf8(content: Uint8Array): string | undefined {
+  try {
+    // ignoreBOM keeps a leading byte-order mark in the text so the offsets match the input.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(content);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The end of the scalar in `rest`, excluding trailing spaces and a comment; undefined for a block or missing value. */
+function singleLineScalarEnd(rest: string): number | undefined {
+  const start = rest.length - rest.trimStart().length;
+  const value = rest.slice(start);
+  if (value.startsWith("\"") || value.startsWith("'")) {
+    const end = quotedScalarEnd(value);
+    if (end === undefined) {
+      return undefined;
+    }
+    const suffix = value.slice(end);
+    return suffix.trim() === "" || /^[ \t]+#/u.test(suffix) ? start + end : undefined;
+  }
+  const bare = value.replace(/[ \t]+#.*$/u, "").replace(/[ \t]+$/u, "");
+  if (bare === "" || FRONTMATTER_BLOCK_SCALAR.test(bare)) {
+    return undefined;
+  }
+  return start + bare.length;
+}
+
+/** Returns the index just after a closed quoted scalar, or undefined when the quote is unclosed. */
+function quotedScalarEnd(rest: string): number | undefined {
+  const quote = rest[0];
+  let index = 1;
+  while (index < rest.length) {
+    if (quote === "\"" && rest[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (rest[index] === quote) {
+      if (quote === "'" && rest[index + 1] === "'") {
+        index += 2;
+        continue;
+      }
+      return index + 1;
+    }
+    index += 1;
+  }
+  return undefined;
+}
+
+/** Reserved words and a leading digit make a bare scalar a non-string for YAML consumers. */
+const PLAIN_SCALAR_NAME = /^(?!true$|false$|null$|yes$|no$|on$|off$|y$|n$)[a-z][a-z0-9-]*$/u;
+
+function serializeSkillName(name: string): string {
+  return PLAIN_SCALAR_NAME.test(name) ? name : JSON.stringify(name);
 }
 
 async function readSelectedSkillDirectory(
@@ -618,7 +737,7 @@ function consumeNestedMapping(lines: readonly string[], start: number, depth = 0
       index += 1;
       continue;
     }
-    if (/^(?:---|\.\.\.)\s*$/u.test(line) || !/^\s/u.test(line)) {
+    if (FRONTMATTER_DELIMITER.test(line) || !/^\s/u.test(line)) {
       break;
     }
     if (/^\t/u.test(line)) {
@@ -675,22 +794,25 @@ function consumeNestedBlockScalar(lines: readonly string[], start: number, inden
 
 function parseScalar(rawValue: string): string | boolean | undefined {
   const value = rawValue.trim();
-  if (value.startsWith("\"")) {
-    if (!value.endsWith("\"") || value.length < 2) {
+  if (value.startsWith("\"") || value.startsWith("'")) {
+    const end = quotedScalarEnd(value);
+    if (end === undefined) {
       return undefined;
     }
-    try {
-      const parsed: unknown = JSON.parse(value);
-      return typeof parsed === "string" ? parsed : undefined;
-    } catch {
+    const suffix = value.slice(end);
+    if (suffix !== "" && !/^[ \t]+#/u.test(suffix)) {
       return undefined;
     }
-  }
-  if (value.startsWith("'")) {
-    if (!value.endsWith("'") || value.length < 2) {
-      return undefined;
+    const literal = value.slice(0, end);
+    if (value.startsWith("\"")) {
+      try {
+        const parsed: unknown = JSON.parse(literal);
+        return typeof parsed === "string" ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
     }
-    return value.slice(1, -1).replace(/''/gu, "'");
+    return literal.slice(1, -1).replace(/''/gu, "'");
   }
   const plain = value.replace(/\s+#.*$/u, "").trim();
   if (!plain || /^(?:null|~|\[|\{|\]|\})$/iu.test(plain)) {

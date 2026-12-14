@@ -216,7 +216,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   if (appMode !== undefined) return <AppPanel mode={appMode} />;
   // A paged declaration owns the view: rows of the tree above it would not be counted in its height.
   if (isPackageMode(action)) return <PackagePanel mode={action} />;
-  if (action.kind === "confirm-install") return <InstallConfirmPanel mode={action} />;
+  if (action.kind === "confirm-install" || action.kind === "alias-preview") return <InstallConfirmPanel mode={action} />;
 
   return (
     <Box flexDirection="column">

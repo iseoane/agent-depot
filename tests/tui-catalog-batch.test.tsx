@@ -18,6 +18,7 @@ import { directoryLink } from "./link-helpers.js";
 import { deferCleanup } from "./test-cleanup.js";
 
 const ENTER = "\r";
+const ESC = "\u001B";
 const NAMES = ["alpha", "beta", "gamma"] as const;
 const resolvedVersion = { kind: "builtin-package" as const, version: AGENT_DEPOT_PACKAGE_VERSION! };
 
@@ -149,6 +150,22 @@ async function collidingCopy(f: Fixture, name: string): Promise<string> {
 const collisionPreview = async (view: View): Promise<string> =>
   squash(pagedRows(await pageToEnd(view.lastFrame, view.stdin)).join("")).replaceAll("\\", "/");
 
+/** Source bytes whose frontmatter `name:` an alias install rewrites to the new name. */
+const ALPHA_WITH_NAME = "---\nname: alpha\ndescription: Alpha\n---\n";
+const BETA_WITH_NAME = "---\nname: beta\ndescription: beta\n---\n";
+/** The colliding copy of beta, as {@link collidingCopy} writes it. */
+const LOCAL_BETA = "---\nname: beta\ndescription: beta\n---\nlocal\n";
+
+/** Opens the collision step of the highlighted Skill after paging through its install preview. */
+async function openCollision(view: View, name: string, hostKeys: readonly string[] = ["1"]): Promise<string> {
+  await highlight(view, name);
+  view.stdin.write("i");
+  await choose(view, hostKeys, "2", "1");
+  await pageToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  return waitForFrame(view.lastFrame, new RegExp(`Skill collision \\u00b7 ${name}`, "u"));
+}
+
 test("a colliding install asks for skip or overwrite and y alone changes nothing", async (t) => {
   const f = await fixture(t);
   const existing = await collidingCopy(f, "alpha");
@@ -159,12 +176,12 @@ test("a colliding install asks for skip or overwrite and y alone changes nothing
   const preview = await collisionPreview(view);
   assert.match(preview, /COLLISION:.*\.agents\/skills\/alpha\(content-mismatch\)/u);
   assert.match(preview, /overwritebackup:.*\.agent-depot-backup-<generated-suffix>/u);
-  assert.match(preview, /CHOICE:yasksyoutoskip\(nochange\)oroverwriteaspreviewed/u);
+  assert.match(preview, /CHOICE:.*skip\(changenothing\).*rinstallunderanothername/u);
   view.stdin.write("y");
   const choice = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
   const hint = squash(choice);
   assert.match(hint, /Skillcollision·alpha\(builtin:agent-depot·portable\/alpha\)/u);
-  assert.match(hint, /chooseskiporoverwrite/u);
+  assert.match(hint, /chooseskip\(changenothing\),overwriteaspreviewed,orinstallunderanothername/u);
   assert.ok(hint.includes("ooverwritealphafrombuiltin:agent-depot(portable/alpha)aspreviewed"), hint);
   assert.ok(!/Installed Skill/.test(choice), choice);
   assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
@@ -241,7 +258,7 @@ test("a batch asks per colliding skill, installs the others and skips what the u
   await pageToEnd(view.lastFrame, view.stdin);
   view.stdin.write("y");
   const first = await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
-  assert.match(squash(first), /chooseskiporoverwrite/u);
+  assert.match(squash(first), /chooseskip\(changenothing\),overwriteaspreviewed,orinstallunderanothername/u);
   assert.match(squash(first), /Skillcollision·alpha\(builtin:agent-depot·portable\/alpha\)/u);
   view.stdin.write("s");
   const second = await waitForFrame(view.lastFrame, /Skill collision · beta/u);
@@ -255,6 +272,219 @@ test("a batch asks per colliding skill, installs the others and skips what the u
   assert.equal(await readFile(path.join(beta, "SKILL.md"), "utf8"), "## beta");
   assert.equal(await readFile(path.join(f.home, ".agents", "skills", "gamma", "SKILL.md"), "utf8"), "## gamma");
   assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => record.path).sort(), ["portable/beta", "portable/gamma"]);
+  view.unmount();
+});
+
+test("the collision step offers installing under another name and Esc returns to it", async (t) => {
+  const f = await fixture(t, { contents: { "portable/alpha": ALPHA_WITH_NAME } });
+  const existing = await collidingCopy(f, "alpha");
+  const view = await mount(f);
+  const choice = await openCollision(view, "alpha");
+  assert.match(squash(choice), /rinstallunderanothername/u, choice);
+  view.stdin.write("r");
+  const prompt = await waitForFrame(view.lastFrame, /Enter confirm/u);
+  assert.match(squash(prompt), /underanothername/u);
+  assert.equal(await exists(path.join(f.home, ".agents", "skills", "alpha-two")), false);
+  view.stdin.write(ESC);
+  const back = await waitForFrame(view.lastFrame, (frame) => frame !== prompt);
+  assert.match(back, /Skill collision · alpha/u);
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
+  view.stdin.write("n");
+  await waitForFrame(view.lastFrame, /Install cancelled/u);
+  view.unmount();
+});
+
+/** A Skill whose folder differs in letter case, so the batch claim check folds case like the core. */
+const DELTA: SkillCandidate = { sourceId: BUILT_IN_SOURCE.id, path: "portable/Delta", name: "Delta", description: "Delta skill" };
+
+test("a name another Skill of the batch installs to is refused inline, then a free name installs the batch", async (t) => {
+  const f = await fixture(t, { skills: [...skills, DELTA], contents: { "portable/alpha": ALPHA_WITH_NAME } });
+  const existing = await collidingCopy(f, "alpha");
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  await step(view, " ");
+  await highlight(view, "beta");
+  await step(view, " ");
+  await highlight(view, "Delta");
+  await step(view, " ");
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  await pageToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("beta");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:beta_"));
+  view.stdin.write("\r");
+  const planned = await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("alreadyinstallstobeta"));
+  assert.match(squash(planned), /Cannotinstallalphaasbeta:anotherSkillofthisinstallalreadyinstallstobeta/u);
+  view.stdin.write(ESC);
+  await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("delta");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:delta_"));
+  view.stdin.write("\r");
+  const folded = await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("alreadyinstallstoDelta"));
+  assert.match(squash(folded), /Cannotinstallalphaasdelta/u);
+  view.stdin.write(ESC);
+  await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("alpha-two");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:alpha-two_"));
+  view.stdin.write("\r");
+  const preview = squash(await readToEnd(view.lastFrame, view.stdin)).replaceAll("\\", "/");
+  assert.match(preview, /alias:"alpha-two"->folder\.agents\/skills\/alpha-two/u, preview);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, (frame) => /Installed Skill "alpha-two"/.test(frame) && /Installed Skill "beta"/.test(frame) && /Installed Skill "Delta"/.test(frame));
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.equal(await readFile(path.join(f.home, ".agents", "skills", "beta", "SKILL.md"), "utf8"), "## beta");
+  assert.equal(await readFile(path.join(f.home, ".agents", "skills", "Delta", "SKILL.md"), "utf8"), "## Delta");
+  assert.deepEqual(
+    (await f.operations.listUserGlobalInstallations!()).map((record) => [record.path, record.alias]).sort(),
+    [["portable/Delta", undefined], ["portable/alpha", "alpha-two"], ["portable/beta", undefined]],
+  );
+  view.unmount();
+});
+
+test("two Skills planned under the same new name are refused and need distinct names", async (t) => {
+  const f = await fixture(t, { contents: { "portable/alpha": ALPHA_WITH_NAME, "portable/beta": BETA_WITH_NAME } });
+  const alpha = await collidingCopy(f, "alpha");
+  const beta = await collidingCopy(f, "beta");
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  await step(view, " ");
+  await highlight(view, "beta");
+  await step(view, " ");
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  await pageToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("shared");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:shared_"));
+  view.stdin.write("\r");
+  await readToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  const second = await waitForFrame(view.lastFrame, /Skill collision · beta/u);
+  assert.ok(!/Skill collision · alpha/u.test(second), second);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("shared");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:shared_"));
+  view.stdin.write("\r");
+  const refused = await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("alreadyinstallstoshared"));
+  assert.match(squash(refused), /Cannotinstallbetaasshared/u);
+  view.stdin.write(ESC);
+  await waitForFrame(view.lastFrame, /Skill collision · beta/u);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("beta-two");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:beta-two_"));
+  view.stdin.write("\r");
+  await readToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, (frame) => /Installed Skill "shared"/.test(frame) && /Installed Skill "beta-two"/.test(frame));
+  assert.equal(await readFile(path.join(alpha, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.equal(await readFile(path.join(beta, "SKILL.md"), "utf8"), LOCAL_BETA);
+  assert.deepEqual(
+    (await f.operations.listUserGlobalInstallations!()).map((record) => [record.path, record.alias]).sort(),
+    [["portable/alpha", "shared"], ["portable/beta", "beta-two"]],
+  );
+  view.unmount();
+});
+
+test("an invalid name is refused in the prompt and writes nothing", async (t) => {
+  const f = await fixture(t, { contents: { "portable/alpha": ALPHA_WITH_NAME } });
+  const existing = await collidingCopy(f, "alpha");
+  const view = await mount(f);
+  await openCollision(view, "alpha");
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("Alpha_Two");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:Alpha_Two_"));
+  view.stdin.write("\r");
+  const refused = await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Aliasmustbealowercasekebab-case"));
+  assert.match(squash(refused), /Alpha_Two/u);
+  assert.equal(await exists(path.join(f.home, ".agents", "skills", "Alpha_Two")), false);
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
+  view.unmount();
+});
+
+test("a name the core refuses is shown inline in the prompt and writes nothing", async (t) => {
+  const f = await fixture(t, { contents: { "portable/alpha": ALPHA_WITH_NAME } });
+  const existing = await collidingCopy(f, "alpha");
+  const view = await mount(f);
+  await openCollision(view, "alpha");
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("alpha");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:alpha_"));
+  view.stdin.write("\r");
+  const refused = await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("chooseanothername"));
+  assert.match(squash(refused), /CannotinstallSkill"portable\/alpha"as"alpha"/u);
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.deepEqual(await f.operations.listUserGlobalInstallations!(), []);
+  view.unmount();
+});
+
+test("a valid name previews the alias plan and installs it, leaving the colliding Skill byte-identical", async (t) => {
+  const f = await fixture(t, { contents: { "portable/alpha": ALPHA_WITH_NAME } });
+  const existing = await collidingCopy(f, "alpha");
+  const view = await mount(f);
+  await openCollision(view, "alpha", ["1", "2"]);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("alpha-two");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:alpha-two_"));
+  view.stdin.write("\r");
+  const preview = squash(await readToEnd(view.lastFrame, view.stdin)).replaceAll("\\", "/");
+  assert.match(preview, /alias:"alpha-two"->folder\.agents\/skills\/alpha-two;Claudelink\.claude\/skills\/alpha-two/u, preview);
+  assert.match(preview, /namerewrite:SKILL\.mdfrontmattername->"alpha-two"/u, preview);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /Installed Skill "alpha-two"/u);
+  assert.equal(await readFile(path.join(existing, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.match(await readFile(path.join(f.home, ".agents", "skills", "alpha-two", "SKILL.md"), "utf8"), /^---\nname: alpha-two\n/u);
+  assert.equal((await lstat(path.join(f.home, ".claude", "skills", "alpha-two"))).isSymbolicLink(), true);
+  assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => [record.path, record.alias]), [["portable/alpha", "alpha-two"]]);
+  view.unmount();
+});
+
+test("install under another name decides only that Skill and the batch still asks for the rest", async (t) => {
+  const f = await fixture(t, { contents: { "portable/alpha": ALPHA_WITH_NAME } });
+  const alpha = await collidingCopy(f, "alpha");
+  const beta = await collidingCopy(f, "beta");
+  const view = await mount(f);
+  await highlight(view, "alpha");
+  await step(view, " ");
+  await highlight(view, "beta");
+  await step(view, " ");
+  view.stdin.write("i");
+  await choose(view, ["1"], "2", "1");
+  await pageToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  await waitForFrame(view.lastFrame, /Skill collision · alpha/u);
+  view.stdin.write("r");
+  await waitForFrame(view.lastFrame, /Enter confirm/u);
+  view.stdin.write("alpha-two");
+  await waitForFrame(view.lastFrame, (frame) => squash(frame).includes("Name:alpha-two_"));
+  view.stdin.write("\r");
+  await readToEnd(view.lastFrame, view.stdin);
+  view.stdin.write("y");
+  const second = await waitForFrame(view.lastFrame, /Skill collision · beta/u);
+  assert.ok(!/Skill collision · alpha/u.test(second), second);
+  view.stdin.write("s");
+  const done = await waitForFrame(view.lastFrame, /Skipped beta/u);
+  assert.match(done, /Installed Skill "alpha-two"/u);
+  assert.equal(await readFile(path.join(alpha, "SKILL.md"), "utf8"), LOCAL_ALPHA);
+  assert.equal(await readFile(path.join(beta, "SKILL.md"), "utf8"), LOCAL_BETA);
+  assert.deepEqual((await f.operations.listUserGlobalInstallations!()).map((record) => [record.path, record.alias]), [["portable/alpha", "alpha-two"]]);
   view.unmount();
 });
 

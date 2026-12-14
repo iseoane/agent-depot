@@ -10,8 +10,12 @@ import {
 import { pathsOverlap } from "./path-safety.js";
 import { describeProjectTarget } from "./project-target.js";
 import {
+  claudeLinkTypeName,
   inspectProjectSkillInstallation,
+  installName,
   installProjectSkillTransaction,
+  existingLinkTypeName,
+  isValidSkillAliasName,
   planProjectSkillOverwrite,
   ProjectInstallationError,
   validateProjectSkillInstallationPreview,
@@ -51,7 +55,7 @@ import { CliUsageError } from "./usage-error.js";
  * resolve, inspect, preview, then execute. Used by the CLI and the TUI.
  */
 
-const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
+const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
 
 /** Installation options that are not part of the Skill selection. */
 export interface InstallOptionsSubset {
@@ -74,12 +78,16 @@ export type InstallSelectionOptions = InstallOptionsSubset & {
   readonly sourceId: string;
   readonly skillPath: string;
   readonly version: VersionPolicy;
+  readonly alias?: string;
 };
 
 export async function selectInstallSource(
   options: InstallSelectionOptions,
   operations: SourceOperations,
 ): Promise<{ source: Source; projectSource: ProjectSource; selection: ProjectSkillSelection }> {
+  if (options.alias !== undefined && !isValidSkillAliasName(options.alias)) {
+    throw new CliUsageError("--as must be a lowercase kebab-case name of 1 to 64 characters");
+  }
   const source = await findSource(operations, options.sourceId);
   const projectSource = projectSourceFromSource(source, options.ref, options.version);
   if (projectSource.kind === "builtin" && options.version.policy === "fixed" &&
@@ -95,6 +103,7 @@ export async function selectInstallSource(
       path: options.skillPath,
       version: options.version,
       hosts: options.hosts,
+      ...(options.alias === undefined ? {} : { alias: options.alias }),
       ...(options.method === undefined ? {} : { methods: { install: options.method } }),
     }],
   }).skills[0];
@@ -257,9 +266,11 @@ export function outputInstallPreview(
   inspection: ProjectSkillInstallationInspection | undefined,
   overwrite: boolean,
   confirmed: boolean,
+  platform: NodeJS.Platform,
   managedRefusal?: string,
 ): void {
-  const skillName = path.posix.basename(selection.path);
+  const linkName = claudeLinkTypeName(platform);
+  const skillName = installName(selection);
   const canonicalPath = path.join(projectRoot, ".agents", "skills", skillName);
   const claudePath = path.join(projectRoot, ".claude", "skills", skillName);
   const overwriteOutcome = inspection?.collision === undefined ? undefined : overwriteOutcomeFor(inspection, selection.hosts);
@@ -268,6 +279,10 @@ export function outputInstallPreview(
   const canonicalInstalled = writePlan?.actions.some((action) =>
     action.path === canonicalPath && (action.kind === "install" || action.kind === "replace-with-backup")) === true;
   output(`Preview: reconcile Skill ${JSON.stringify(skillName)} from ${source.id} (destination determined by safe inspection)`);
+  if (selection.alias !== undefined) {
+    output(`  alias: ${JSON.stringify(selection.alias)} -> folder ${path.posix.join(".agents", "skills", skillName)}${selection.hosts.includes("claude") ? `; Claude link ${path.posix.join(".claude", "skills", skillName)}` : ""}`);
+    output(`  name rewrite: SKILL.md frontmatter name -> ${JSON.stringify(selection.alias)}; other bytes are unchanged`);
+  }
   output(`  scope: ${scope}; hosts: ${selection.hosts.join(",")}; version policy: ${formatVersionPolicy(selection.version)}`);
   if (inspection) {
     output(`  target: ${inspection.targetPath}`);
@@ -283,7 +298,7 @@ export function outputInstallPreview(
           output(`  overwrite backup: old Skill will be moved to a retained backup at ${backupPreviewPath(inspection.targetPath)} (generated at transaction time; never pruned automatically)`);
         } else {
           output("  overwrite plan:");
-          for (const action of writePlan.actions) output(`    ${describeOverwriteAction(action, inspection)}`);
+          for (const action of writePlan.actions) output(`    ${describeOverwriteAction(action, inspection, linkName)}`);
         }
         if (confirmed) {
           output("  collision handling: target will be replaced because --overwrite --yes was supplied");
@@ -328,7 +343,7 @@ export function outputInstallPreview(
   output(`  possible ${scope} locations:`);
   output(`    ${canonicalPath} (canonical Host location; safe inspection determines whether this is used)`);
   if (selection.hosts.includes("claude")) {
-    output(`    ${claudePath} (Claude Host location; fresh install exposes the canonical location by symlink with --yes)`);
+    output(`    ${claudePath} (Claude Host location; fresh install exposes the canonical location by ${linkName} with --yes)`);
   }
   if (method) {
     const cwd = path.resolve(projectRoot, method.cwd ?? ".");
@@ -352,6 +367,7 @@ export function overwriteOutcomeFor(
 function describeOverwriteAction(
   action: ProjectSkillOverwriteAction,
   inspection: ProjectSkillInstallationInspection,
+  linkName: "directory junction" | "directory symlink",
 ): string {
   switch (action.kind) {
     case "install":
@@ -359,13 +375,13 @@ function describeOverwriteAction(
     case "replace-with-backup":
       return action.path === inspection.canonicalPath
         ? `replace the colliding target at ${action.path}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}, and install the selected source files`
-        : `replace the Claude Skill directory at ${action.path} with a directory link to ${inspection.canonicalPath}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}`;
+        : `replace the Claude Skill directory at ${action.path} with a ${linkName} to ${inspection.canonicalPath}, retain a backup of the existing Skill at ${backupPreviewPath(action.path)}`;
     case "replace-link":
-      return `replace the Claude directory link at ${action.path} (current target: ${action.linkTarget}) with a directory link to ${inspection.canonicalPath}; the old link holds no data and is not backed up`;
+      return `replace the Claude ${existingLinkTypeName(action.linkType)} at ${action.path} (current target: ${action.linkTarget}) with a ${linkName} to ${inspection.canonicalPath}; the old link holds no data and is not backed up`;
     case "keep-link":
-      return `keep the Claude directory link at ${action.path} (already points to ${inspection.canonicalPath})`;
+      return `keep the Claude ${existingLinkTypeName(action.linkType)} at ${action.path} (already points to ${inspection.canonicalPath})`;
     case "create-link":
-      return `create the Claude directory link at ${action.path} -> ${inspection.canonicalPath}`;
+      return `create the Claude ${linkName} at ${action.path} -> ${inspection.canonicalPath}`;
   }
 }
 
@@ -573,6 +589,7 @@ export interface SingleInstallRequest extends InstallOptionsSubset {
   readonly sourceId: string;
   readonly skillPath: string;
   readonly version: VersionPolicy;
+  readonly alias?: string;
 }
 
 export interface SingleInstallContext {
@@ -613,7 +630,8 @@ export async function planSingleInstall(
   const { resolvedSource, resolved, installationInspection } = await resolveInstallInspection(
     selection, source, projectSource, context.root, request, context.operations, context.environment, context.sourceAccess,
   );
-  await assertInstallNotAppOwned(request, context, installationInspection);
+  assertAliasAvailable(selection, installationInspection, context);
+  await assertInstallNotAppOwned(request, selection, context, installationInspection);
   await assertInstallNotPackageOwned(request, selection, resolvedSource, context);
   const projectTarget = request.scope === "project"
     ? await describeProjectTarget(context.root, context.manifestPath ?? defaultProjectManifestPath(context.root))
@@ -628,7 +646,8 @@ export function outputSingleInstallPreview(plan: SingleInstallPlan, output: (lin
     ? undefined
     : managedOverlapRefusal(context.existing, selection, inspection, context.root);
   for (const line of projectTarget) output(line);
-  outputInstallPreview(selection, source, context.root, output, resolved.files, resolved.method, request.scope, inspection, request.overwrite, request.confirmed, managedRefusal);
+  const platform = context.environment.installationOptions?.platform ?? process.platform;
+  outputInstallPreview(selection, source, context.root, output, resolved.files, resolved.method, request.scope, inspection, request.overwrite, request.confirmed, platform, managedRefusal);
 }
 
 /**
@@ -641,7 +660,7 @@ export async function executeSingleInstall(
   output: (line: string) => void,
 ): Promise<void> {
   const { request, context, selection, resolvedSource, resolved, inspection } = plan;
-  await assertInstallNotAppOwned(request, context, inspection);
+  await assertInstallNotAppOwned(request, selection, context, inspection);
   await assertInstallNotPackageOwned(request, selection, resolvedSource, context);
   const protectedPaths = assertNoManagedInstallationOverlap(context.existing, selection, inspection, context.root, request.overwrite);
   rejectInstallationCollision(inspection, selection.hosts, request.overwrite);
@@ -697,12 +716,41 @@ export function needsAdditionalHostExposure(
 }
 
 async function assertInstallNotAppOwned(
-  request: SingleInstallRequest, context: SingleInstallContext, inspection: ProjectSkillInstallationInspection,
+  request: SingleInstallRequest, selection: ProjectSkillSelection, context: SingleInstallContext,
+  inspection: ProjectSkillInstallationInspection,
 ): Promise<void> {
   if (request.scope !== "user-global") return;
+  const options = { ...context.environment, homeDirectory: context.root };
+  const names = new Set([path.posix.basename(selection.path)]);
+  if (selection.alias !== undefined) names.add(selection.alias);
+  for (const name of names) {
+    await assertSkillNotAppOwned(name, options);
+  }
   for (const location of inspection.locations) {
     if (location.status === "missing") continue;
-    await assertSkillNotAppOwned(path.basename(location.path), { ...context.environment, homeDirectory: context.root });
+    await assertSkillNotAppOwned(path.basename(location.path), options);
+  }
+}
+
+/**
+ * An alias names a new folder: it may not reuse a folder that already exists or
+ * that another managed record owns, even with --overwrite.
+ */
+function assertAliasAvailable(
+  selection: ProjectSkillSelection,
+  inspection: ProjectSkillInstallationInspection,
+  context: SingleInstallContext,
+): void {
+  const alias = selection.alias;
+  if (alias === undefined) return;
+  const existing = inspection.locations.find((location) => location.status !== "missing");
+  if (existing !== undefined) {
+    throw new CliUsageError(`Cannot install Skill ${JSON.stringify(selection.path)} as ${JSON.stringify(alias)} because ${JSON.stringify(existing.path)} already exists; choose another name; no path was changed`);
+  }
+  const managed = context.existing.find((record) => record.installation !== undefined &&
+    path.posix.basename(record.installation.path).toLowerCase() === alias.toLowerCase());
+  if (managed !== undefined) {
+    throw new CliUsageError(`Cannot install Skill ${JSON.stringify(selection.path)} as ${JSON.stringify(alias)} because the alias is already managed by Skill ${JSON.stringify(managed.path)}; choose another name; no path was changed`);
   }
 }
 

@@ -185,6 +185,25 @@ test("import plan classifies identical choices and shows conflicts without writi
   assert.equal(await readFile(path.join(home, "apps", "existing.json"), "utf8"), JSON.stringify(recipe));
 });
 
+test("an alias that differs from the existing choice conflicts and keeps the existing choice", async t => {
+  const { operations, apps } = await fixture(t);
+  await operations.addUserGlobalInstallation!({ ...parseProfile({ ...profile, skills: [{ ...selection, alias: "demo-copy" }] }).skills[0]!,
+    installation: { path: ".agents/skills/demo-copy", adopted: false } });
+  const aliased = parseProfile({ ...profile, sources: [], apps: [], skills: [{ ...selection, alias: "demo" }] });
+  const plan = await buildProfileImport(aliased, operations, apps);
+  assert.deepEqual(plan.items.map(item => item.status), ["conflict"]);
+  assert.match(plan.items[0]!.difference!, /alias: existing "demo-copy" -> incoming "demo"/);
+  assert.match(plan.preview.join("\n"), /conflict: Skill doctor-md-agents; alias differ/);
+  assert.equal((await operations.listUserGlobalInstallations!())[0]!.alias, "demo-copy");
+
+  const matching = parseProfile({ ...profile, sources: [], apps: [], skills: [{ ...selection, alias: "demo-copy" }] });
+  assert.deepEqual((await buildProfileImport(matching, operations, apps)).items.map(item => item.status), ["same"]);
+  const unaliased = parseProfile({ ...profile, sources: [], apps: [], skills: [selection] });
+  const missing = await buildProfileImport(unaliased, operations, apps);
+  assert.deepEqual(missing.items.map(item => item.status), ["conflict"]);
+  assert.match(missing.items[0]!.difference!, /alias: existing "demo-copy" -> incoming null/);
+});
+
 test("confirmed import installs recorded Hosts and methods, writes unapproved recipes and continues after failures", async t => {
   const { home, operations, apps } = await fixture(t);
   const input = parseProfile({ ...profile, skills: [selection, { ...selection, path: "missing-skill" }],
@@ -246,6 +265,45 @@ test("import uses the configured immutable Source tree, preserves both methods, 
   assert.match(output.join("\n"), /run external method: argv=.*node/);
   assert.equal(await readFile(path.join(home, "method-ran"), "utf8"), "yes");
   assert.deepEqual((await operations.listUserGlobalInstallations!())[0]!.methods, methods);
+});
+
+async function builtinDemoFixture(t: { after(fn: () => Promise<unknown>): void }) {
+  const { home, apps } = await fixture(t);
+  const root = path.join(home, "builtin");
+  await mkdir(path.join(root, "demo"), { recursive: true });
+  await writeFile(path.join(root, "demo", "SKILL.md"), "---\nname: demo\ndescription: Demo\n---\nInstructions\n");
+  const operations = createSourceOperations({ homeDirectory: home, statePath: path.join(home, "sources.json"), builtInRoot: root });
+  const input = parseProfile({ ...profile, sources: [], apps: [], skills: [{ ...selection, path: "demo", alias: "demo-copy" }] });
+  return { home, apps, operations, input };
+}
+
+test("Profile import plans the aliased selection before inspection so the alias is the destination", async t => {
+  const { home, apps, operations, input } = await builtinDemoFixture(t);
+  const original = path.join(home, ".agents", "skills", "demo");
+  await mkdir(original, { recursive: true });
+  await writeFile(path.join(original, "SKILL.md"), "---\nname: demo\ndescription: Local\n---\nKEEP\n");
+  const output: string[] = [];
+  const results = await applyProfileImport(await buildProfileImport(input, operations, apps), operations, apps, true,
+    line => output.push(line), { homeDirectory: home });
+  assert.deepEqual(results.map(result => result.status), ["added"], JSON.stringify(results));
+  assert.equal(await readFile(path.join(home, ".agents", "skills", "demo-copy", "SKILL.md"), "utf8"),
+    "---\nname: demo-copy\ndescription: Demo\n---\nInstructions\n");
+  assert.equal(await readFile(path.join(original, "SKILL.md"), "utf8"), "---\nname: demo\ndescription: Local\n---\nKEEP\n");
+  assert.equal((await operations.listUserGlobalInstallations!())[0]!.alias, "demo-copy");
+  assert.match(output.join("\n"), /alias: "demo-copy" -> folder \.agents\/skills\/demo-copy/u);
+});
+
+test("Profile import refuses an aliased selection whose alias folder is occupied", async t => {
+  const { home, apps, operations, input } = await builtinDemoFixture(t);
+  const occupied = path.join(home, ".agents", "skills", "demo-copy");
+  await mkdir(occupied, { recursive: true });
+  await writeFile(path.join(occupied, "SKILL.md"), "---\nname: demo-copy\ndescription: Local\n---\nKEEP\n");
+  const results = await applyProfileImport(await buildProfileImport(input, operations, apps), operations, apps, true,
+    () => {}, { homeDirectory: home });
+  assert.deepEqual(results.map(result => result.status), ["failed"], JSON.stringify(results));
+  assert.match(results[0]!.detail ?? "", /as "demo-copy" because .*already exists; choose another name/u);
+  assert.equal(await readFile(path.join(occupied, "SKILL.md"), "utf8"), "---\nname: demo-copy\ndescription: Local\n---\nKEEP\n");
+  assert.deepEqual(await operations.listUserGlobalInstallations!(), []);
 });
 
 test("import rechecks additions and never overwrites conflicting destination recipes or Skill content", async t => {

@@ -15,7 +15,7 @@ interface Context {
   readonly operations: SourceOperations;
   readonly lines: string[];
   readonly errors: string[];
-  readonly cli: (argv: string[]) => Promise<number>;
+  readonly cli: (argv: string[], platform?: NodeJS.Platform) => Promise<number>;
 }
 
 const canonical = (home: string) => path.join(home, ".agents", "skills", "one");
@@ -42,7 +42,13 @@ async function withSkill(hosts: readonly ProjectHost[], run: (context: Context) 
     });
     const lines: string[] = [];
     const errors: string[] = [];
-    const cli = (argv: string[]) => runCli(argv, { operations, homeDirectory: home, stdout: (line) => lines.push(line), stderr: (line) => errors.push(line) });
+    const cli = (argv: string[], platform?: NodeJS.Platform) => runCli(argv, {
+      operations,
+      homeDirectory: home,
+      stdout: (line) => lines.push(line),
+      stderr: (line) => errors.push(line),
+      ...(platform === undefined ? {} : { installationOptions: { platform } }),
+    });
     await run({ home, operations, lines, errors, cli });
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -58,8 +64,28 @@ test("skill host add previews new locations and changes nothing without --yes", 
     assert.match(lines.join("\n"), /add hosts claude to "portable\/one"/u);
     assert.match(lines.join("\n"), /\.claude[/\\]skills[/\\]one/u);
     assert.match(errors.join("\n"), /not confirmed; rerun with --yes/u);
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      lines.length = 0;
+      errors.length = 0;
+      assert.equal(await cli(["skill", "host", "add", "portable/one", "--host", "claude"], platform), 1);
+      assert.match(errors.join("\n"), /not confirmed; rerun with --yes/u);
+      assert.ok(lines.some((line) => line.includes(`create ${claude(home)} as a ${wording} to ${canonical(home)}`)), lines.join("\n"));
+    }
     assert.equal(await exists(claude(home)), false);
     assert.deepEqual(await hostsOf(operations), ["pi"]);
+  });
+});
+
+test("skill host remove previews the real Claude link type and changes nothing without --yes", async () => {
+  await withSkill(["pi", "claude"], async ({ home, operations, lines, errors, cli }) => {
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      lines.length = 0;
+      errors.length = 0;
+      assert.equal(await cli(["skill", "remove", "portable/one", "--host", "claude"], platform), 1);
+      assert.match(errors.join("\n"), /not confirmed|--yes/u);
+      assert.ok(lines.some((line) => line.includes(`delete ${claude(home)} (managed Claude ${wording})`)), lines.join("\n"));
+    }
+    assert.deepEqual(await hostsOf(operations), ["pi", "claude"]);
   });
 });
 

@@ -15,10 +15,11 @@ import {
   type SourceOperations,
   type Source,
 } from "../src/sources.js";
-import { NodeSourceContentAccess, skillTreeBaseline, type SkillTreeFile } from "../src/skill-discovery.js";
+import { NodeSourceContentAccess, parseSkillFrontmatter, skillTreeBaseline, type SkillTreeFile } from "../src/skill-discovery.js";
 import { AGENT_DEPOT_PACKAGE_VERSION, type ProjectSkillSelection } from "../src/project-manifest.js";
 import type { ProjectInstallationFileSystem } from "../src/project-installation.js";
 import { runCli } from "../src/cli.js";
+import { assessUpdateBatch } from "../src/update-batch.js";
 import { isInstalled, loadInstalledSkills } from "../src/tui/catalog-installs.js";
 import { directoryLink } from "./link-helpers.js";
 
@@ -956,6 +957,76 @@ function cliSourceAccess(tree: readonly SkillTreeFile[] = cliTree) {
   };
 }
 
+test("a content-identical Source migration preserves a split baseline and stays current", async () => {
+  const homeDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-migrate-split-home-"));
+  const stateDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-migrate-split-state-"));
+  const output: string[] = [];
+  const errors: string[] = [];
+  const oldCommit = "c".repeat(40);
+  const newCommit = "d".repeat(40);
+  try {
+    const sourceAccess = {
+      async readSnapshot() { return []; },
+      async readSkillTreeSnapshot(source: Source, skillPath: string) {
+        assert.equal(skillPath, "portable/demo");
+        assert.equal(source.kind, "git");
+        return {
+          files: cliTree,
+          resolvedVersion: { kind: "git-commit" as const, commit: source.url.includes("new-migration") ? newCommit : oldCommit },
+        };
+      },
+    };
+    const operations = createSourceOperations({
+      statePath: path.join(stateDirectory, "sources.json"),
+      sourceContentAccess: sourceAccess,
+    });
+    const oldSource = await operations.addGitSource("https://github.com/example/old-migration.git");
+    const newSource = await operations.addGitSource("https://github.com/example/new-migration.git");
+    // Aliased install rewrites the Skill name, so the installed bytes differ from the Source bytes by design.
+    const aliasedTree: readonly SkillTreeFile[] = [
+      { path: "portable/demo/SKILL.md", content: Uint8Array.from([0x23, 0x23, 0x20, 0x41]), executable: false },
+      { path: "portable/demo/scripts/run.sh", content: Uint8Array.from([0x23, 0x21, 0x2f, 0x62]), executable: true },
+    ];
+    const selection: ProjectSkillSelection = {
+      source: { kind: "external", url: oldSource.url },
+      path: "portable/demo",
+      version: { policy: "latest" },
+      hosts: ["pi"],
+      alias: "demo-copy",
+      installation: {
+        path: ".agents/skills/demo-copy",
+        adopted: false,
+        resolvedVersion: { kind: "git-commit", commit: oldCommit },
+        baseline: skillTreeBaseline(aliasedTree),
+        sourceBaseline: skillTreeBaseline(cliTree),
+      },
+    };
+    await operations.addUserGlobalInstallation!(selection);
+
+    assert.equal(await runCli(["source", "migrate", oldSource.id, newSource.id, "--skill", "portable/demo", "--yes"],
+      { operations, homeDirectory, stdout: line => output.push(line), stderr: line => errors.push(line) }), 0);
+    assert.deepEqual(errors, []);
+    const migrated = (await operations.listUserGlobalInstallations!())[0]!;
+    assert.deepEqual(migrated.installation, {
+      path: ".agents/skills/demo-copy",
+      adopted: false,
+      resolvedVersion: { kind: "git-commit", commit: newCommit },
+      baseline: skillTreeBaseline(aliasedTree),
+      sourceBaseline: skillTreeBaseline(cliTree),
+    });
+    const assessment = (await assessUpdateBatch([migrated], {
+      resolveSource: async () => newSource,
+      sourceAccess: {
+        async readSkillTreeSnapshot() { return { files: cliTree, resolvedVersion: { kind: "git-commit" as const, commit: newCommit } }; },
+      },
+    })).items[0]!;
+    assert.equal(assessment.status, "current");
+  } finally {
+    await rm(homeDirectory, { recursive: true, force: true });
+    await rm(stateDirectory, { recursive: true, force: true });
+  }
+});
+
 test("previews and explicitly migrates user-global identities without moving files or writing manifests", async () => {
   const homeDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-migrate-home-"));
   const stateDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-migrate-state-"));
@@ -1107,7 +1178,14 @@ test("previews project selection before confirmation, then installs and persists
     assert.equal(await runCli(args, dependencies), 1);
     assert.equal(output[0], `Project: ${projectRoot}`);
     assert.ok(output.some((line) => /Preview: reconcile Skill/.test(line)));
-    assert.ok(output.some((line) => /fresh install.*symlink.*--yes/i.test(line)));
+    assert.ok(output.some((line) => /fresh install.*(?:symlink|directory junction).*--yes/i.test(line)));
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      const platformOutput: string[] = [];
+      const platformErrors: string[] = [];
+      assert.equal(await runCli(args, { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
+      assert.ok(platformOutput.some((line) => line.includes(`by ${wording} with --yes`)), platformOutput.join("\n"));
+    }
     assert.match(errors[0] ?? "", /Installation not confirmed/);
     await assert.rejects(readFile(path.join(projectRoot, "agent-depot.json")), { code: "ENOENT" });
 
@@ -1129,6 +1207,227 @@ test("previews project selection before confirmation, then installs and persists
     });
     assert.equal(await readFile(path.join(projectRoot, ".agents", "skills", "demo", "SKILL.md"), "utf8"), "## D");
     assert.equal(errors.length, 1);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("installs a project Skill under an alias, rewrites only the name, and stays current", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-alias-project-"));
+  const output: string[] = [];
+  const errors: string[] = [];
+  const aliasTree: readonly SkillTreeFile[] = [
+    { path: "portable/demo/SKILL.md", content: Buffer.from("---\nname: demo\ndescription: Demo\n---\n\n# Demo\n"), executable: false },
+    { path: "portable/demo/scripts/run.sh", content: Buffer.from("#!/bin/sh\n"), executable: true },
+  ];
+  const rewrittenSkill = "---\nname: demo-copy\ndescription: Demo\n---\n\n# Demo\n";
+  const installedTree: readonly SkillTreeFile[] = [
+    { path: "portable/demo/SKILL.md", content: Buffer.from(rewrittenSkill), executable: false },
+    { path: "portable/demo/scripts/run.sh", content: Buffer.from("#!/bin/sh\n"), executable: true },
+  ];
+  const sourceAccess = {
+    async readSkillTree(_source: typeof BUILT_IN_SOURCE, skillPath: string) {
+      assert.equal(skillPath, "portable/demo");
+      return aliasTree;
+    },
+    async readSkillTreeSnapshot(_source: typeof BUILT_IN_SOURCE, skillPath: string) {
+      assert.equal(skillPath, "portable/demo");
+      return { files: aliasTree, resolvedVersion: cliResolvedVersion };
+    },
+  };
+  try {
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess,
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = [
+      "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+      "--as", "demo-copy", "--host", "pi,claude", "--version", "latest", "--portable-v1",
+    ];
+
+    assert.equal(await runCli(args, dependencies), 1);
+    const preview = output.join("\n");
+    assert.match(preview, /alias: "demo-copy".*\.agents\/skills\/demo-copy.*\.claude\/skills\/demo-copy/u);
+    assert.match(preview, /name rewrite: SKILL\.md frontmatter name -> "demo-copy"/u);
+    assert.match(errors[0] ?? "", /Installation not confirmed/u);
+    await assert.rejects(readFile(path.join(projectRoot, ".agents", "skills", "demo-copy", "SKILL.md")), { code: "ENOENT" });
+
+    output.length = 0;
+    errors.length = 0;
+    assert.equal(await runCli([...args, "--yes"], dependencies), 0);
+    assert.deepEqual(errors, []);
+    const canonical = path.join(projectRoot, ".agents", "skills", "demo-copy");
+    const claude = path.join(projectRoot, ".claude", "skills", "demo-copy");
+    assert.equal(await readFile(path.join(canonical, "SKILL.md"), "utf8"), rewrittenSkill);
+    assert.equal(await readFile(path.join(canonical, "scripts", "run.sh"), "utf8"), "#!/bin/sh\n");
+    assert.equal((await lstat(claude)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claude), await readlink(claude)), canonical);
+    await assert.rejects(readFile(path.join(projectRoot, ".agents", "skills", "demo", "SKILL.md")), { code: "ENOENT" });
+
+    const manifest = JSON.parse(await readFile(path.join(projectRoot, "agent-depot.json"), "utf8")) as {
+      skills: Array<{ alias?: string; installation?: { path: string; baseline?: unknown; sourceBaseline?: unknown } }>;
+    };
+    assert.equal(manifest.skills[0]?.alias, "demo-copy");
+    assert.equal(manifest.skills[0]?.installation?.path, ".agents/skills/demo-copy");
+    assert.deepEqual(manifest.skills[0]?.installation?.baseline, skillTreeBaseline(installedTree));
+    assert.deepEqual(manifest.skills[0]?.installation?.sourceBaseline, skillTreeBaseline(aliasTree));
+
+    output.length = 0;
+    assert.equal(await runCli(["update", "check", "--scope", "project"], dependencies), 0);
+    assert.match(output.join("\n"), /Current \(1\)/u);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("refuses an alias that matches an existing folder or a managed installation", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-alias-taken-"));
+  const output: string[] = [];
+  const errors: string[] = [];
+  const aliasTree: readonly SkillTreeFile[] = [
+    { path: "portable/demo/SKILL.md", content: Buffer.from("---\nname: demo\ndescription: Demo\n---\n\n# Demo\n"), executable: false },
+  ];
+  try {
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: {
+        async readSkillTree() { return aliasTree; },
+        async readSkillTreeSnapshot() { return { files: aliasTree, resolvedVersion: cliResolvedVersion }; },
+      },
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = [
+      "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+      "--as", "taken", "--host", "pi", "--version", "latest", "--portable-v1", "--yes",
+    ];
+    await mkdir(path.join(projectRoot, ".agents", "skills", "taken"), { recursive: true });
+    await writeFile(path.join(projectRoot, ".agents", "skills", "taken", "SKILL.md"), "existing", "utf8");
+    assert.equal(await runCli(args, dependencies), 1);
+    assert.match(errors[0] ?? "", /already exists/u);
+    assert.equal(await readFile(path.join(projectRoot, ".agents", "skills", "taken", "SKILL.md"), "utf8"), "existing");
+
+    await rm(path.join(projectRoot, ".agents", "skills", "taken"), { recursive: true, force: true });
+    await writeFile(path.join(projectRoot, "agent-depot.json"), JSON.stringify({
+      version: 1,
+      skills: [{
+        source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+        path: "portable/other",
+        version: { policy: "latest" },
+        hosts: ["pi"],
+        alias: "taken",
+        installation: { path: ".agents/skills/taken", adopted: false },
+      }],
+    }), "utf8");
+    errors.length = 0;
+    assert.equal(await runCli(args, dependencies), 1);
+    assert.match(errors[0] ?? "", /already managed/u);
+
+    await writeFile(path.join(projectRoot, "agent-depot.json"), JSON.stringify({
+      version: 1,
+      skills: [{
+        source: { kind: "builtin", id: BUILT_IN_SOURCE.id },
+        path: "portable/other",
+        version: { policy: "latest" },
+        hosts: ["pi"],
+        alias: "taken",
+        installation: { path: ".agents/skills/Taken", adopted: false },
+      }],
+    }), "utf8");
+    errors.length = 0;
+    assert.equal(await runCli(args, dependencies), 1);
+    assert.match(errors[0] ?? "", /already managed/u);
+    await assert.rejects(readFile(path.join(projectRoot, ".agents", "skills", "taken", "SKILL.md")), { code: "ENOENT" });
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("installs a commented name line under a quoted alias and keeps the comment", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-alias-comment-"));
+  const errors: string[] = [];
+  const aliasTree: readonly SkillTreeFile[] = [
+    { path: "portable/demo/SKILL.md", content: Buffer.from("---\nname: demo # note\ndescription: Demo\n---\n\n# Demo\n"), executable: false },
+  ];
+  try {
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: {
+        async readSkillTree() { return aliasTree; },
+        async readSkillTreeSnapshot() { return { files: aliasTree, resolvedVersion: cliResolvedVersion }; },
+      },
+      stdout: () => undefined,
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = [
+      "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+      "--as", "123", "--host", "pi", "--version", "latest", "--portable-v1", "--yes",
+    ];
+    assert.equal(await runCli(args, dependencies), 0);
+    assert.deepEqual(errors, []);
+    const skill = await readFile(path.join(projectRoot, ".agents", "skills", "123", "SKILL.md"), "utf8");
+    assert.equal(skill, "---\nname: \"123\" # note\ndescription: Demo\n---\n\n# Demo\n");
+    assert.equal(parseSkillFrontmatter(skill)?.name, "123");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("refuses an alias install whose SKILL.md name is not a single-line value", async () => {
+  for (const header of ["name: |\n  demo", "name: | # literal\n  demo"]) {
+    const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-alias-block-"));
+    const errors: string[] = [];
+    const blockTree: readonly SkillTreeFile[] = [
+      { path: "portable/demo/SKILL.md", content: Buffer.from(`---\n${header}\ndescription: Demo\n---\n\n# Demo\n`), executable: false },
+    ];
+    try {
+      const dependencies = {
+        operations: fakeOperations(),
+        projectRoot,
+        sourceAccess: {
+          async readSkillTree() { return blockTree; },
+          async readSkillTreeSnapshot() { return { files: blockTree, resolvedVersion: cliResolvedVersion }; },
+        },
+        stdout: () => undefined,
+        stderr: (line: string) => errors.push(line),
+      };
+      const args = [
+        "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+        "--as", "demo-copy", "--host", "pi", "--version", "latest", "--portable-v1", "--yes",
+      ];
+      assert.equal(await runCli(args, dependencies), 1, header);
+      assert.match(errors[0] ?? "", /cannot be installed under alias "demo-copy": SKILL\.md must be UTF-8 with a single-line frontmatter name value that reads back as the alias/u);
+      await assert.rejects(readFile(path.join(projectRoot, ".agents", "skills", "demo-copy", "SKILL.md")), { code: "ENOENT" });
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true });
+    }
+  }
+});
+
+test("refuses --as with repeated --skill selections before planning and writes nothing", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-alias-multi-"));
+  const errors: string[] = [];
+  try {
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: () => undefined,
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = [
+      "install", "--scope", "project", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+      "--skill", "portable/demo", "--as", "demo-copy", "--host", "pi", "--version", "latest",
+      "--portable-v1", "--yes",
+    ];
+    assert.equal(await runCli(args, dependencies), 1);
+    assert.match(errors[0] ?? "", /--as installs one Skill at a time; pass a single --skill selection/u);
+    assert.deepEqual(await readdir(projectRoot), []);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -1238,7 +1537,14 @@ test("previews and overwrites an identical canonical tree beside a different Cla
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
     assert.match(preview, /overwrite plan:/);
-    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a directory link to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      const platformOutput: string[] = [];
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
+      assert.ok(platformOutput.some((line) => line.includes(`with a ${wording} to`)), platformOutput.join("\n"));
+    }
     assert.match(errors[0] ?? "", /Installation not confirmed/);
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "## D");
     assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "claude owned");
@@ -1282,7 +1588,14 @@ test("previews and overwrites a different canonical tree beside an identical Cla
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
     assert.match(preview, /replace the colliding target at .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>, and install the selected source files/i);
-    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a directory link to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    assert.match(preview, /replace the Claude Skill directory at .*\.claude.*skills.*demo with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      const platformOutput: string[] = [];
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
+      assert.ok(platformOutput.some((line) => line.includes(`with a ${wording} to`)), platformOutput.join("\n"));
+    }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
     assert.equal(await readFile(path.join(claudePath, "SKILL.md"), "utf8"), "## D");
     assert.equal((await lstat(claudePath)).isSymbolicLink(), false);
@@ -1317,7 +1630,7 @@ test("previews and keeps a Claude link that points to the replaced canonical tre
     await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
     try {
       await mkdir(path.dirname(claudePath), { recursive: true });
-      await directoryLink(path.relative(path.dirname(claudePath), canonicalPath), claudePath);
+      await directoryLink(path.resolve(canonicalPath), claudePath);
     } catch (error) {
       if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
         t.skip("symbolic links are unavailable in this environment");
@@ -1333,11 +1646,21 @@ test("previews and keeps a Claude link that points to the replaced canonical tre
       stderr: (line: string) => errors.push(line),
     };
     const args = ambiguousInstallArgs();
+    const existingWording = process.platform === "win32" ? "directory link" : "directory symlink";
 
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
     assert.match(preview, /replace the colliding target at .*\.agents.*skills.*demo, retain a backup of the existing Skill at .*\.agent-depot-backup-<generated-suffix>/i);
-    assert.match(preview, /keep the Claude directory link at .*\.claude.*skills.*demo/i);
+    assert.ok(preview.includes(`keep the Claude ${existingWording} at ${claudePath}`), preview);
+    // A directory symlink may store the absolute target form of a junction, so the
+    // fixture cannot establish the existing Windows type; only the new link is typed.
+    for (const [platform, wording] of [["win32", "directory link"], ["linux", "directory symlink"]] as const) {
+      const platformOutput: string[] = [];
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
+      assert.ok(platformOutput.some((line) => line.includes(`keep the Claude ${wording} at`)), platformOutput.join("\n"));
+    }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
     assert.match(errors[0] ?? "", /Installation not confirmed/);
 
@@ -1351,6 +1674,34 @@ test("previews and keeps a Claude link that points to the replaced canonical tre
     assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
     assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
     assert.deepEqual(await retainedCliBackups(path.dirname(claudePath)), []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("names an existing relative Claude link as a symlink on the injected win32 platform", { skip: process.platform === "win32" ? "a relative directory symlink needs privileged creation on Windows" : false }, async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-relative-existing-link-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
+    await mkdir(path.dirname(claudePath), { recursive: true });
+    await symlink(path.relative(path.dirname(claudePath), canonicalPath), claudePath, "dir");
+    assert.equal(await runCli([...ambiguousInstallArgs(), "--overwrite"], {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+      installationOptions: { platform: "win32" },
+    }), 1);
+    assert.match(errors.join("\n"), /Installation not confirmed/u);
+    const previewText = output.join("\n");
+    assert.ok(previewText.includes(`keep the Claude directory symlink at ${claudePath}`), previewText);
+    assert.ok(!previewText.includes("keep the Claude directory link at"), previewText);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -1385,10 +1736,19 @@ test("previews and replaces a Claude link that points elsewhere without a backup
       stderr: (line: string) => errors.push(line),
     };
     const args = ambiguousInstallArgs();
+    const existingWording = process.platform === "win32" ? "directory link" : "directory symlink";
 
     assert.equal(await runCli([...args, "--overwrite"], dependencies), 1);
     const preview = output.join("\n");
-    assert.match(preview, /replace the Claude directory link at .*\.claude.*skills.*demo \(current target: .*\) with a directory link to .*\.agents.*skills.*demo; the old link holds no data and is not backed up/i);
+    assert.ok(preview.includes(`replace the Claude ${existingWording} at ${claudePath} (current target: `), preview);
+    assert.match(preview, /with a (?:directory junction|directory symlink) to .*\.agents.*skills.*demo; the old link holds no data and is not backed up/i);
+    for (const [platform, [existing, created]] of [["win32", ["directory link", "directory junction"]], ["linux", ["directory symlink", "directory symlink"]]] as const) {
+      const platformOutput: string[] = [];
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
+      assert.ok(platformOutput.some((line) => line.includes(`replace the Claude ${existing} at`) && line.includes(`with a ${created} to`)), platformOutput.join("\n"));
+    }
     assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
     assert.match(errors[0] ?? "", /Installation not confirmed/);
 
@@ -1404,6 +1764,42 @@ test("previews and replaces a Claude link that points elsewhere without a backup
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
     await rm(unrelatedRoot, { recursive: true, force: true });
+  }
+});
+
+test("previews a created Claude link with the injected platform's link type", async () => {
+  const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-created-link-"));
+  const canonicalPath = path.join(projectRoot, ".agents", "skills", "demo");
+  const claudePath = path.join(projectRoot, ".claude", "skills", "demo");
+  const output: string[] = [];
+  const errors: string[] = [];
+  try {
+    await mkdir(canonicalPath, { recursive: true });
+    await writeFile(path.join(canonicalPath, "SKILL.md"), "locally owned", "utf8");
+    const dependencies = {
+      operations: fakeOperations(),
+      projectRoot,
+      sourceAccess: cliSourceAccess(),
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = ambiguousInstallArgs();
+
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      const platformOutput: string[] = [];
+      const platformErrors: string[] = [];
+      assert.equal(await runCli([...args, "--overwrite"], { ...dependencies, stdout: (line) => platformOutput.push(line), stderr: (line) => platformErrors.push(line), installationOptions: { platform } }), 1);
+      assert.match(platformErrors.join("\n"), /Installation not confirmed/u);
+      assert.ok(platformOutput.includes(`    create the Claude ${wording} at ${claudePath} -> ${canonicalPath}`), platformOutput.join("\n"));
+    }
+    assert.equal(await readFile(path.join(canonicalPath, "SKILL.md"), "utf8"), "locally owned");
+    await assert.rejects(lstat(claudePath), { code: "ENOENT" });
+
+    assert.equal(await runCli([...args, "--overwrite", "--yes"], dependencies), 0);
+    assert.equal((await lstat(claudePath)).isSymbolicLink(), true);
+    assert.equal(path.resolve(path.dirname(claudePath), await readlink(claudePath)), canonicalPath);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
   }
 });
 
@@ -1722,6 +2118,66 @@ test("previews and installs a user-global Skill in the injected home while shari
     const sharedOperations = createSourceOperations({ statePath: path.join(stateDirectory, "sources.json") });
     assert.ok(sharedOperations.listUserGlobalInstallations);
     assert.equal((await sharedOperations.listUserGlobalInstallations()).length, 1);
+  } finally {
+    await rm(homeDirectory, { recursive: true, force: true });
+    await rm(stateDirectory, { recursive: true, force: true });
+  }
+});
+
+test("installs a user-global Skill under an alias and records the alias and both digests", async (t) => {
+  const homeDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-global-alias-home-"));
+  const stateDirectory = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-global-alias-state-"));
+  const output: string[] = [];
+  const errors: string[] = [];
+  const aliasTree: readonly SkillTreeFile[] = [
+    { path: "portable/demo/SKILL.md", content: Buffer.from("---\nname: demo\ndescription: Demo\n---\n\n# Demo\n"), executable: false },
+  ];
+  const rewrittenSkill = "---\nname: demo-copy\ndescription: Demo\n---\n\n# Demo\n";
+  const installedTree: readonly SkillTreeFile[] = [
+    { path: "portable/demo/SKILL.md", content: Buffer.from(rewrittenSkill), executable: false },
+  ];
+  try {
+    try {
+      await directoryLink(path.join(homeDirectory, "missing-target"), path.join(homeDirectory, "link-check"));
+      await rm(path.join(homeDirectory, "link-check"));
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "EPERM" || error.code === "EACCES")) {
+        t.skip("symbolic links are unavailable in this environment");
+        return;
+      }
+      throw error;
+    }
+    const operations = createSourceOperations({ statePath: path.join(stateDirectory, "sources.json") });
+    const dependencies = {
+      operations,
+      homeDirectory,
+      sourceAccess: {
+        async readSkillTree() { return aliasTree; },
+        async readSkillTreeSnapshot() { return { files: aliasTree, resolvedVersion: cliResolvedVersion }; },
+      },
+      stdout: (line: string) => output.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    const args = [
+      "install", "--scope", "user-global", "--source", BUILT_IN_SOURCE.id, "--skill", "portable/demo",
+      "--as", "demo-copy", "--host", "pi,claude", "--version", "latest", "--portable-v1", "--yes",
+    ];
+
+    assert.equal(await runCli(args, dependencies), 0);
+    assert.deepEqual(errors, []);
+    const canonical = path.join(homeDirectory, ".agents", "skills", "demo-copy");
+    assert.equal(await readFile(path.join(canonical, "SKILL.md"), "utf8"), rewrittenSkill);
+    assert.equal((await lstat(path.join(homeDirectory, ".claude", "skills", "demo-copy"))).isSymbolicLink(), true);
+    const state = JSON.parse(await readFile(path.join(stateDirectory, "sources.json"), "utf8")) as {
+      userGlobalInstallations: Array<{ alias?: string; installation?: { path: string; baseline?: unknown; sourceBaseline?: unknown } }>;
+    };
+    assert.equal(state.userGlobalInstallations[0]?.alias, "demo-copy");
+    assert.equal(state.userGlobalInstallations[0]?.installation?.path, ".agents/skills/demo-copy");
+    assert.deepEqual(state.userGlobalInstallations[0]?.installation?.baseline, skillTreeBaseline(installedTree));
+    assert.deepEqual(state.userGlobalInstallations[0]?.installation?.sourceBaseline, skillTreeBaseline(aliasTree));
+    output.length = 0;
+    assert.equal(await runCli(["update", "check", "--scope", "user-global"], dependencies), 0);
+    assert.match(output.join("\n"), /Current \(1\)/u);
   } finally {
     await rm(homeDirectory, { recursive: true, force: true });
     await rm(stateDirectory, { recursive: true, force: true });

@@ -141,12 +141,14 @@ export async function buildProfileExport(operations: SourceOperations, apps: App
   const skills: Profile["skills"][number][] = [];
   const replicas: ProfileReplica[] = [];
   for (const skill of installations) {
-    if (owned(path.posix.basename(skill.installation?.path ?? skill.path))) {
+    if (owned(path.posix.basename(skill.path)) || (skill.alias !== undefined && owned(skill.alias)) ||
+      (skill.installation !== undefined && owned(path.posix.basename(skill.installation.path)))) {
       exclude("skills", `Skill ${skill.path}`, "App-owned");
       continue;
     }
-    const { source, path: skillPath, version, hosts, methods } = skill;
-    const selection = { source, path: skillPath, version, hosts, ...(methods ? { methods } : {}) };
+    const { source, path: skillPath, alias, version, hosts, methods } = skill;
+    const selection = { source, path: skillPath, ...(alias === undefined ? {} : { alias }), version, hosts,
+      ...(methods ? { methods } : {}) };
     try {
       skills.push(validateOne("skills", selection));
       replicas.push({ kind: "skill", source: skill.source, path: skill.path });

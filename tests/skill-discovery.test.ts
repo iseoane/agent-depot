@@ -9,6 +9,7 @@ import {
   discoverSkillsFromSources,
   NodeSourceContentAccess,
   parseSkillFrontmatter,
+  rewriteSkillFrontmatterName,
   type SourceContentAccess,
 } from "../src/skill-discovery.js";
 import { SKILL_TREE_LIMITS } from "../src/git-source.js";
@@ -77,6 +78,13 @@ test("parses quoted and folded required frontmatter fields and rejects incomplet
   assert.equal(parseSkillFrontmatter("---\n  name: indented\ndescription: text\n---\n"), undefined);
 });
 
+test("accepts a quoted required value followed by a comment", () => {
+  assert.deepEqual(parseSkillFrontmatter("---\nname: 'Quoted' # note\ndescription: \"Text\" # note\n---\n"), {
+    name: "Quoted",
+    description: "Text",
+  });
+});
+
 test("skips nested block scalars inside a metadata mapping and rejects tabs within them", () => {
   const parsed = parseSkillFrontmatter("---\nname: Nested\ndescription: With nested block\nmetadata:\n  notes: |\n    first\n\n    second\n  folded: >-\n    text\n  other: value\n---\n");
   assert.deepEqual(parsed, { name: "Nested", description: "With nested block" });
@@ -90,6 +98,55 @@ test("accepts optional boolean metadata without weakening required fields", () =
   });
   assert.equal(parseSkillFrontmatter("---\nname: true\ndescription: A skill\n---\n"), undefined);
   assert.equal(parseSkillFrontmatter("---\nname: A skill\ndescription: false\n---\n"), undefined);
+});
+
+test("rewrites only the top-level name value and preserves every other byte", () => {
+  const content = "\uFEFF---\r\nname: demo   # keep this comment\r\ndescription: Stays\r\nmetadata:\r\n  name: nested\r\n---\r\n\r\nBody\r\n";
+  assert.equal(
+    Buffer.from(rewriteSkillFrontmatterName(Buffer.from(content), "demo-copy")!).toString("utf8"),
+    "\uFEFF---\r\nname: demo-copy   # keep this comment\r\ndescription: Stays\r\nmetadata:\r\n  name: nested\r\n---\r\n\r\nBody\r\n",
+  );
+});
+
+test("serializes reserved and numeric aliases as string scalars the frontmatter reader accepts", () => {
+  for (const alias of ["true", "false", "null", "123", "1demo"]) {
+    const rewritten = rewriteSkillFrontmatterName(Buffer.from("---\nname: demo\ndescription: Kept\n---\n"), alias);
+    assert.notEqual(rewritten, undefined, alias);
+    assert.deepEqual(parseSkillFrontmatter(Buffer.from(rewritten!).toString("utf8")), { name: alias, description: "Kept" });
+  }
+});
+
+test("keeps a trailing comment when the rewritten alias needs quoting", () => {
+  const rewritten = rewriteSkillFrontmatterName(Buffer.from("---\nname: demo # note\ndescription: Kept\n---\n"), "123");
+  assert.notEqual(rewritten, undefined);
+  const text = Buffer.from(rewritten!).toString("utf8");
+  assert.equal(text, "---\nname: \"123\" # note\ndescription: Kept\n---\n");
+  assert.equal(parseSkillFrontmatter(text)?.name, "123");
+});
+
+test("refuses a block scalar header that carries a comment", () => {
+  for (const header of ["| # literal", ">- # folded", "|+2 # keep"]) {
+    assert.equal(rewriteSkillFrontmatterName(Buffer.from(`---\nname: ${header}\ndescription: Kept\n---\n`), "demo-copy"), undefined, header);
+  }
+});
+
+test("refuses a document that is not valid UTF-8 instead of re-encoding its body", () => {
+  const content = Buffer.concat([
+    Buffer.from("---\nname: demo\ndescription: Kept\n---\nbody "),
+    Buffer.from([0x66, 0xff, 0xfe]),
+  ]);
+  assert.equal(rewriteSkillFrontmatterName(content, "demo-copy"), undefined);
+});
+
+test("refuses a name value that is not a single-line scalar", () => {
+  for (const content of [
+    "---\nname: |\n  demo\ndescription: Kept\n---\n",
+    "---\nname: >-\n  demo\ndescription: Kept\n---\n",
+    "---\nname:\n  demo\ndescription: Kept\n---\n",
+  ]) {
+    assert.equal(rewriteSkillFrontmatterName(Buffer.from(content), "demo-copy"), undefined, content);
+  }
+  assert.equal(rewriteSkillFrontmatterName(Buffer.from("---\ndescription: Kept\n---\n"), "demo-copy"), undefined);
 });
 
 test("parses nested optional metadata without treating nested required fields as top-level", () => {

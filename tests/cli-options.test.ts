@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { runCli } from "../src/cli.js";
 
-const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
+const INSTALL_USAGE = "Usage: agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--overwrite --yes] [--confirm-additional-host] [--project <path>]";
 
 async function failure(argv: readonly string[]): Promise<string> {
   const errors: string[] = [];
@@ -37,6 +37,9 @@ test("install option parsing reports precise usage errors", async () => {
     [["install", "--scope", "user-global", "--manifest"], "Error: --manifest is only supported with --scope project"],
     [["install", "--scope", "project", "--manifest", "--source", "s"], "Error: --manifest cannot be combined with --source, --skill, --host, --version, --ref, or --method"],
     [["install", "--scope", "project", ...selected], "Error: --version is required for a selected Skill"],
+    [["install", "--scope", "project", ...selected, "--version", "latest", "--as", "Demo Copy"], "Error: --as must be a lowercase kebab-case name of 1 to 64 characters"],
+    [["install", "--scope", "project", "--manifest", "--as", "demo"], "Error: --as cannot be combined with --manifest; install one Skill at a time"],
+    [["install", "--scope", "project", "--version", "latest", "--as", "demo"], "Error: --as requires one --skill selection"],
     [["install", "--scope", "project", "--ref", "main"], "Error: --version is required for a selected Skill"],
     [["install", "--scope", "project"], `Error: ${INSTALL_USAGE}`],
     [["install", "--scope", "project", "--version", "fixed:"], "Error: --version fixed:<value> must provide a non-empty version without whitespace or control characters"],
@@ -51,6 +54,10 @@ test("install option parsing reports precise usage errors", async () => {
       assert.equal(message, expected, argv.join(" "));
     }
   }
+});
+
+test("usage text shows --as as optional", async () => {
+  assert.match(await failure(["bogus"]), /agent-depot install --scope <project\|user-global> --source <id> --skill <path> \[--as <name>\]/u);
 });
 
 test("command dispatch rejects unknown commands and subcommands with the full usage", async () => {

@@ -77,6 +77,10 @@ _Avoid_: Reinstall (exposure never copies or re-resolves content)
 The one directory that holds an installed skill's files for user-global use: `~/.agents/skills/<skill>`, shared by the Pi, Codex, and OpenCode Hosts. Claude Code is exposed through a managed directory link to it (a relative directory symlink on POSIX and an absolute-target junction on Windows). Removal keeps the canonical location while any Host still uses it.
 _Avoid_: Primary copy, master copy
 
+**Skill alias**:
+The lowercase kebab-case name (`install --as <name>`) under which a Skill is installed instead of its Source folder name. It names the canonical folder and the Claude link and replaces only the `name:` value in the installed `SKILL.md`; the record keeps one alias per Source and path, with the Source and installed digests.
+_Avoid_: Rename (the Source Skill is unchanged)
+
 **Built-in source**:
 The Source shipped with Agent Depot (`builtin:agent-depot`). It is fixed: it cannot be refreshed, removed, or migrated.
 _Avoid_: Default source

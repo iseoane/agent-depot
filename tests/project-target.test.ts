@@ -260,6 +260,23 @@ test("the TUI install preview shows the project root and the user-global one doe
   }
 });
 
+test("the TUI install preview names the platform's Claude link type", async () => {
+  const root = await tempDirectory("target-link-type");
+  const home = await tempDirectory("target-link-type-home");
+  try {
+    const skill = { sourceId: BUILT_IN_SOURCE.id, path: "portable/demo" } as Parameters<typeof prepareInstall>[2];
+    const operationsWithState = { ...operations, async listUserGlobalInstallations() { return []; } };
+    for (const [platform, wording] of [["win32", "directory junction"], ["linux", "directory symlink"]] as const) {
+      const environment: TuiEnvironment = { projectRoot: root, homeDirectory: home, sourceAccess: sourceAccess(demoTree), installationOptions: { platform } };
+      const prepared = await prepareInstall(operationsWithState, environment, skill, { hosts: ["claude"], version: { policy: "latest" }, scope: "project" });
+      assert.ok(prepared.preview.some((line) => line.includes(`by ${wording} with --yes`)), prepared.preview.join("\n"));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("--project rejects a path that goes through a directory link and names the linked path", async () => {
   const parent = await tempDirectory("target-link");
   try {
