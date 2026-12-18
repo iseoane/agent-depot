@@ -21,13 +21,13 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - research-r1.md (A001, dispatch 79bc2a60, opus low, partial: questions 2 and 3 unverified) plus host-verification.md (coordinator, first-party docs 2026-12-18); operator accepted the six recommended product options on 2026-12-18.
 
 ## J002
-- Status: in-progress
+- Status: awaiting-human
 - Size: S (documentation only; verified by reading and the docs check rule)
 - Objective: ADR for agent definitions and MCP servers as managed categories (two categories, Host-native formats with no conversion, explicit per-Host adapter, Host CLI preferred, user-global first, secrets only as environment-variable references); add the glossary terms to `CONTEXT.md` and update `docs/research/host-resource-compatibility.md` with the verified facts of J001 host-verification.md.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
-- Blocker: None.
-- Next step: Worker on brief r1 in the J002 worktree.
+- Blocker: The Claude reviewer launch is refused (`binding-refused: executable-or-external-git-configuration-refused`): isSWF bound review evidence rejects the repository's local `core.hooksPath=.githooks` (identity guard from I0042).
+- Next step: Operator decides how to run the review (Decisions 2026-12-18); then dispatch the prepared V001 (candidate b33bded).
 
 ### Acceptance
 - An ADR under `docs/adr/` records the decision, the alternatives and the consequences of the six operator decisions; `CONTEXT.md` defines Agent definition, MCP server, MCP adapter and Host config entry; the compatibility doc cites each verified fact with its URL and access date.
@@ -71,3 +71,4 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 ## Decisions
 - Operator 2026-12-18: start I0038 ("ataca el I0038"), every role through Claude ("todo con claude"); the researcher runs on opus low.
 - Coordinator question 2026-12-18, from research-r1.md (recommended option first): (1) first release scope: agent definitions first, MCP later; (2) scope: user-global only first; (3) a Host without an MCP CLI: unsupported rather than editing its config file; (4) MCP secrets: environment-variable references only, never stored; (5) Pi MCP via pi-mcp-adapter: unsupported until native; (6) converting agent definitions between Hosts: never. Answer (operator 2026-12-18, "ok a tus recomendaciones"): all six recommended options accepted. Also 2026-12-18: keep dispatch-selection.json as pushed in 0e8b9f4 ("dejalo asi").
+- Coordinator question 2026-12-18 (J002 review blocked): the bound review evidence refuses `core.hooksPath` in .git/config. Options: (A, recommended) unset `core.hooksPath` only while a Claude review runs and restore it right after (`pnpm prepare` also restores it); (B) change isSWF so a refused binding falls back to the unbound handoff review; (C) run reviews on Pi. Answer: pending.
