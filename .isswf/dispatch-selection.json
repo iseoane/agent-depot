@@ -53,12 +53,5 @@
         "effort": "medium"
       }
     }
-  },
-  "routes": {
-    "claude": {
-      "isswf-worker": "pi-launch",
-      "isswf-researcher": "pi-launch",
-      "isswf-reviewer": "pi-launch"
-    }
   }
 }
