@@ -12,7 +12,7 @@ On 2026-12-06 the operator decided to give agent definitions and MCP servers the
 Verified Host facts (first-party documentation, accessed 2026-12-18; the compatibility document cites each URL):
 
 - **Agent definitions** are Host-native files in different formats: Markdown with YAML frontmatter for Claude Code and OpenCode, TOML for Codex. Pi documents no standalone agent definition file.
-- **MCP configuration** is not shared. Claude Code documents `claude mcp add|add-json|list|get|remove` with `--scope local|project|user`. Codex documents `codex mcp add|list|login` and no `remove`; its configuration is TOML `[mcp_servers.<name>]`. OpenCode configures MCP in JSON/JSONC, and the reviewed documentation shows no add/remove CLI. Pi documents no native MCP configuration. J001 did not re-verify the OpenCode and Pi MCP cells; they come from the earlier compatibility survey.
+- **MCP configuration** is not shared. Claude Code documents `claude mcp add|add-json|list|get|remove` with `--scope local|project|user`. Codex documents `codex mcp add|list|login` and no `remove`; its configuration is TOML `[mcp_servers.<name>]`. OpenCode configures MCP in JSON/JSONC; whether it documents an add/remove CLI was not verified. Pi documents no native MCP configuration. J001 did not re-verify the OpenCode and Pi MCP cells; they come from the earlier compatibility survey.
 - The Host config files are shared with the Host: it rewrites them while running, and some hold comments that a parse and rewrite would drop.
 
 ## Decision
@@ -21,7 +21,7 @@ The operator accepted six options on 2026-12-18.
 
 1. **Two categories, agent definitions first.** **Agent definition** and **MCP server** become Managed resource categories. The first release delivers Agent definitions; MCP servers follow in a later job.
 2. **User-global scope only at first.** Project scope is out of the first release, which matches the removal scope in `CONTEXT.md`.
-3. **A Host without an add/remove CLI is unsupported.** For MCP servers Agent Depot delegates writes to the Host CLI. It never edits a Host config file itself, so a Host that lacks a documented add and remove command is reported as unsupported with the reason. By the verified facts this means OpenCode, Pi and, while `remove` is undocumented, Codex. Only the Claude Code adapter is planned.
+3. **A Host without an add/remove CLI is unsupported.** For MCP servers Agent Depot delegates writes to the Host CLI. It never edits a Host config file itself, so a Host that lacks a documented add and remove command is reported as unsupported with the reason. By the verified facts this means Codex while `remove` is undocumented, and Pi (decision 5). OpenCode stays unsupported until an add and remove CLI is verified in its documentation. Only the Claude Code adapter is planned.
 4. **MCP secrets are environment-variable references only.** Agent Depot stores, previews and logs variable names, never values.
 5. **Pi MCP is unsupported until Pi has native support.** The third-party `pi-mcp-adapter` package does not change this.
 6. **No conversion between Hosts.** An Agent definition has one target Host and is installed in that Host's native format. Agent Depot never translates a Claude definition into Codex TOML or the reverse.
