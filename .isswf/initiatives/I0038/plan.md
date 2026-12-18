@@ -36,13 +36,13 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - V001 fail (F1 blocking: unsourced OpenCode no-CLI claim), A002 coordinator correction, V002 pass at 0da9c7dd2fd4cdee79210528f1479bf481eb1779; job tier at 860ab9160a050109051056e6c576c699eae64a9c (docs-only, no checks required); merged by hand into initiative/I0038 as 936fca2 because isswf-integrate crashes (iseoane/isSWF#79).
 
 ## J003
-- Status: pending
+- Status: awaiting-human
 - Size: M (new resource model and Source discovery across three Host formats; several modules and tests)
 - Objective: Discover Agent definitions in Sources for Claude Code (Markdown), Codex (TOML) and OpenCode (Markdown) and model them as a managed category; Pi reports unsupported with a reason; a Package-carried agent stays `host-only`.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
-- Blocker: None.
-- Next step: Prepare the brief after J002.
+- Blocker: Source layout for Agent definitions is undecided (ADR 0001 does not fix it); operator question in Decisions 2026-12-18.
+- Next step: With the answer, prepare brief r1 and dispatch the worker.
 
 ### Acceptance
 - Tests cover discovery per Host format, rejection of a file that is not a recognized Host-native definition (for example a missing required field), no conversion between Hosts, and Pi reported as unsupported.
@@ -77,3 +77,4 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - Coordinator question 2026-12-18 (J002 review blocked): the bound review evidence refuses `core.hooksPath` in .git/config. Options: (A, recommended) unset `core.hooksPath` only while a Claude review runs and restore it right after (`pnpm prepare` also restores it); (B) change isSWF so a refused binding falls back to the unbound handoff review; (C) run reviews on Pi. Answer (operator 2026-12-18): C, reviews run on Pi.
 - Coordinator 2026-12-18: option C failed the same way on Pi; asking the operator for A or B. Answer (operator 2026-12-18): A, and open an isSWF issue (iseoane/isSWF#78).
 - Coordinator question 2026-12-18 (J002 integration): isswf-integrate crashes on the identity allowlist schema. Options: (A, recommended) merge J002 into `initiative/I0038` by hand with a merge commit (what the command would do) and close the job in the plan, plus a second isSWF issue; (B) add isSWF's key names to `.github/allowed-identities.json` (touches the I0042 identity guard); (C) fix isSWF first. Answer (operator 2026-12-18): A, with a separate isSWF issue (iseoane/isSWF#79).
+- Coordinator question 2026-12-18 (J003): where does a Source keep Agent definitions? (A, recommended) the Host-native directories, as a repository already commits them: `.claude/agents/**/*.md`, `.codex/agents/*.toml`, `.opencode/agents/**/*.md`; the path fixes the Host, and Package plugin `agents/` folders stay `host-only`. (B) a neutral layout `agents/<host>/...`. (C) both. Answer: pending.
