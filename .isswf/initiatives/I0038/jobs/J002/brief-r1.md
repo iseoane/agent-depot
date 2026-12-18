@@ -2,7 +2,9 @@
 
 Trusted factory root: /home/iseoane/Work/isSWF. Project: /home/iseoane/Work/agent-depot. Examined base: 7c78d2e1fb69f81a6c5f1f352c458de54ed7aff1 (`initiative/I0038`).
 
-- Target codebase base (full Git SHA): 7c78d2e1fb69f81a6c5f1f352c458de54ed7aff1 Read `AGENTS.md` and `CONTEXT.md` first.
+- Target codebase base (full Git SHA): 7c78d2e1fb69f81a6c5f1f352c458de54ed7aff1
+
+Read `AGENTS.md` and `CONTEXT.md` first.
 
 - Owner: coordinador. Role: `isswf-worker` (Claude, sonnet medium), in worktree `/home/iseoane/Work/isSWF_worktrees/agent-depot-i0038-j002` on branch `feat/i0038-j002`. Reviewer: `isswf-reviewer` (Claude, opus medium).
 - Operation ownership: worker writes and commits on the job branch; the coordinator reviews, merges into `initiative/I0038` and opens the initiative PR.
