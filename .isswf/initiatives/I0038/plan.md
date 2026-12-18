@@ -21,13 +21,13 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - research-r1.md (A001, dispatch 79bc2a60, opus low, partial: questions 2 and 3 unverified) plus host-verification.md (coordinator, first-party docs 2026-12-18); operator accepted the six recommended product options on 2026-12-18.
 
 ## J002
-- Status: pending
+- Status: in-progress
 - Size: S (documentation only; verified by reading and the docs check rule)
 - Objective: ADR for agent definitions and MCP servers as managed categories (two categories, Host-native formats with no conversion, explicit per-Host adapter, Host CLI preferred, user-global first, secrets only as environment-variable references); add the glossary terms to `CONTEXT.md` and update `docs/research/host-resource-compatibility.md` with the verified facts of J001 host-verification.md.
 - Depends on: J001
-- Brief: [brief-r1.md](jobs/J002/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief.
+- Next step: Worker on brief r1 in the J002 worktree.
 
 ### Acceptance
 - An ADR under `docs/adr/` records the decision, the alternatives and the consequences of the six operator decisions; `CONTEXT.md` defines Agent definition, MCP server, MCP adapter and Host config entry; the compatibility doc cites each verified fact with its URL and access date.
