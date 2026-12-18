@@ -6,16 +6,67 @@ Status: in-progress
 Decisión del operador (2026-12-06): dar categoría propia a las definiciones de agentes y a los servidores MCP; las aplicaciones CLI no son categoría propia porque ya son Apps. Origen: `docs/research/host-resource-compatibility.md` (aplazados de V1).
 
 ## J001
-- Status: in-progress
+- Status: completed
 - Size: S (read-only research; verification is reading the report, no code checks)
 - Objective: Research: formatos nativos de cada Host (Pi, Claude Code, Codex, OpenCode) para agentes y MCP, adaptadores explícitos y relación con los componentes `host-only` de los Packages; después, plan y ADR.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None.
-- Next step: Verify the Host formats (research-r1.md left questions 2 and 3 unverified), then write the ADR and plan J002+.
+- Next step: None.
 
 ### Acceptance
 - Research report with evidence (files and lines) and a recommended plan for the following jobs.
+
+### Evidence
+- research-r1.md (A001, dispatch 79bc2a60, opus low, partial: questions 2 and 3 unverified) plus host-verification.md (coordinator, first-party docs 2026-12-18); operator accepted the six recommended product options on 2026-12-18.
+
+## J002
+- Status: pending
+- Size: S (documentation only; verified by reading and the docs check rule)
+- Objective: ADR for agent definitions and MCP servers as managed categories (two categories, Host-native formats with no conversion, explicit per-Host adapter, Host CLI preferred, user-global first, secrets only as environment-variable references); add the glossary terms to `CONTEXT.md` and update `docs/research/host-resource-compatibility.md` with the verified facts of J001 host-verification.md.
+- Depends on: J001
+- Brief: [brief-r1.md](jobs/J002/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief.
+
+### Acceptance
+- An ADR under `docs/adr/` records the decision, the alternatives and the consequences of the six operator decisions; `CONTEXT.md` defines Agent definition, MCP server, MCP adapter and Host config entry; the compatibility doc cites each verified fact with its URL and access date.
+
+## J003
+- Status: pending
+- Size: M (new resource model and Source discovery across three Host formats; several modules and tests)
+- Objective: Discover Agent definitions in Sources for Claude Code (Markdown), Codex (TOML) and OpenCode (Markdown) and model them as a managed category; Pi reports unsupported with a reason; a Package-carried agent stays `host-only`.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief after J002.
+
+### Acceptance
+- Tests cover discovery per Host format, rejection of a file that is not a recognized Host-native definition (for example a missing required field), no conversion between Hosts, and Pi reported as unsupported.
+
+## J004
+- Status: pending
+- Size: M (new write flow with preview, confirmation and removal)
+- Objective: Install and remove an Agent definition user-global (`~/.claude/agents`, `~/.codex/agents`, `~/.config/opencode/agents`) through a core flow with preview then confirm, using `path-safety.ts` and `atomic-file.ts`, exposed in the CLI and TUI.
+- Depends on: J003
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief after J003.
+
+### Acceptance
+- Sandbox tests show install and removal stay in the Host directory; a same-name definition with different content is refused unless the user confirms overwrite; removal deletes only the managed file; the CLI needs `--yes` and the TUI shows the preview.
+
+## J005
+- Status: pending
+- Size: M (delegated Host CLI adapter plus a secret-handling boundary)
+- Objective: MCP servers as a managed category with the Claude Code adapter delegating to `claude mcp add/remove --scope user`; state read from the Host with `unknown` as first-class; secrets only as environment-variable references, never stored or logged; Hosts without an add/remove CLI (OpenCode, Pi, Codex while `remove` is undocumented) are unsupported with a reason.
+- Depends on: J004
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief after J004.
+
+### Acceptance
+- Tests show no secret value reaches state, preview or logs; a missing `claude` CLI fails with a reason; unsupported Hosts are reported with their reason.
 
 ## Decisions
 - Operator 2026-12-18: start I0038 ("ataca el I0038"), every role through Claude ("todo con claude"); the researcher runs on opus low.
