@@ -19,12 +19,12 @@
         "effort": "medium"
       },
       "isswf:isswf-researcher": {
-        "model": "haiku",
-        "effort": "high"
+        "model": "opus",
+        "effort": "low"
       },
       "isswf-researcher": {
-        "model": "haiku",
-        "effort": "high"
+        "model": "opus",
+        "effort": "low"
       },
       "isswf:isswf-reviewer": {
         "model": "opus",
@@ -52,13 +52,6 @@
         "model": "nan/glm5.3-flash",
         "effort": "medium"
       }
-    }
-  },
-  "routes": {
-    "claude": {
-      "isswf-worker": "pi-launch",
-      "isswf-researcher": "pi-launch",
-      "isswf-reviewer": "pi-launch"
     }
   }
 }
