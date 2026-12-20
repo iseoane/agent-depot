@@ -181,3 +181,20 @@ test("agent commands are registered in the CLI and use the injected operations",
   assert.equal(code, 0, out.join("\n"));
   assert.equal(await readFile(claudeFile, "utf8"), claudeAgent);
 });
+
+test("hostile Source text never reaches list, discover or the no-definition error raw", async (t) => {
+  const base = await mkdtemp(path.join(tmpdir(), "agent-depot-agent-cli-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const hostile = `${String.fromCodePoint(0x9b)}${String.fromCodePoint(0x202e)}${String.fromCodePoint(0x2028)}`;
+  const content = `---\nname: evil\ndescription: ${hostile}d\n---\nx\n`;
+  const access: SourceContentAccess = { readSnapshot: async () => [{ path: `.claude/agents/e${hostile}.md`, content }, { path: `.claude/agents/b${hostile}.md`, content: "none\n" }] };
+  const agents = createAgentOperations({ homeDirectory: path.join(base, "home"), stateDirectory: path.join(base, "state"), sourceContentAccess: access });
+  const sources = { listSources: async () => [source] } as unknown as SourceOperations;
+  const lines: string[] = [];
+  await runAgentCommand(["discover", source.id], agents, sources, (line) => lines.push(line));
+  await runAgentCommand(["list"], agents, sources, (line) => lines.push(line));
+  const unsafe = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+  for (const line of lines) assert.doesNotMatch(line.replace(/\t/gu, ""), unsafe);
+  assert.equal(lines.length, 2);
+  await assert.rejects(runAgentCommand(["install", source.id, `.claude/agents/b${hostile}.md`], agents, sources, () => undefined), (error: Error) => !unsafe.test(error.message));
+});

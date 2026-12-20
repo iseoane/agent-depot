@@ -93,3 +93,31 @@ test("mcp discover escapes a rejected name that carries control or bidi characte
   assert.equal(lines.length, 1);
   assert.doesNotMatch(lines[0]!, /[\p{Cc}\p{Cf}]/u);
 });
+
+const hostileKey = (): string => `k${String.fromCodePoint(0x9b)}${String.fromCodePoint(0x202e)}${String.fromCodePoint(0x2028)}z`;
+const RAW_UNSAFE = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+
+test("mcp discover prints no raw control, bidi or line-separator character from a hostile env key or unknown key", async () => {
+  const key = hostileKey();
+  const hostile = discoverMcpServers([{ path: ".mcp.json", content: JSON.stringify({ mcpServers: {
+    envKey: { command: "npx", env: { [key]: "literal" } },
+    headerKey: { type: "http", url: "https://mcp.example.com/mcp", headers: { [key]: "literal" } },
+    unknownKey: { command: "npx", [key]: 1 },
+  } }) }]);
+  const f = fixture();
+  const lines: string[] = [];
+  await runMcpCommand(["discover", "src"], { ...f.mcp, discover: async () => hostile }, (line) => lines.push(line));
+  assert.equal(lines.length, 3);
+  for (const line of lines) assert.doesNotMatch(line, RAW_UNSAFE);
+  assert.match(lines[0]!, /env "k\\x9b\\u202e\\u2028z" must be exactly/u);
+  assert.match(lines[2]!, /unsupported key "k\\x9b\\u202e\\u2028z"/u);
+});
+
+test("mcp discover prints no raw unsafe character from a server name, target or variable list", async () => {
+  const f = fixture();
+  const server = { name: `n${hostileKey()}`, transport: "stdio" as const, target: `t${hostileKey()}`, variables: [`v${hostileKey()}`], config: { command: "x" } };
+  const lines: string[] = [];
+  await runMcpCommand(["discover", "src"], { ...f.mcp, discover: async () => ({ servers: [server], rejected: [] }) }, (line) => lines.push(line));
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0]!, RAW_UNSAFE);
+});
