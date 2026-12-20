@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { checkAppUpdates, createAppOperations, type AppOperations, type AppUpdateCheck } from "./app-flow.js";
-import type { AgentOperations } from "./agent-flow.js";
+import { runAgentCommand } from "./agent-cli.js";
+import { createAgentOperations, type AgentOperations } from "./agent-flow.js";
 import { appThenLines, describeAppResult, describeManualCompletion, runAppCommand } from "./app-cli.js";
 import { createPackageOperations, type PackageOperations } from "./package-flow.js";
 import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, runPackageCommand } from "./package-cli.js";
@@ -170,6 +171,10 @@ const USAGE = [
   "  agent-depot app approve <name> [--yes]",
   "  agent-depot app install|update|uninstall <name> [--yes] [--manual-done]",
   "  agent-depot app uninstall <name> --forget [--yes]",
+  "  agent-depot agent discover <source-id>",
+  "  agent-depot agent list",
+  "  agent-depot agent install <source-id> <path> [--overwrite] [--yes]",
+  "  agent-depot agent remove <host> <name-or-destination> [--overwrite] [--yes]",
   "  agent-depot package list",
   "  agent-depot package discover <source-id>",
   "  agent-depot package inspect <selection> --host <host>",
@@ -239,6 +244,11 @@ const COMMANDS = new Map<string, CommandHandler>([
     output, errorOutput, dependencies.homeDirectory,
     packageOperationsFor(dependencies, operations), progress)],
   ["app", (values, { dependencies, output, progress }) => runAppCommand(values, dependencies.appOperations ?? createAppOperations({ homeDirectory: dependencies.homeDirectory }), output, progress)],
+  ["agent", (values, { operations, dependencies, output, progress }) => runAgentCommand(values,
+    dependencies.agentOperations ?? createAgentOperations({
+      ...(dependencies.homeDirectory === undefined ? {} : { homeDirectory: dependencies.homeDirectory }),
+      ...(dependencies.sourceContentAccess === undefined ? {} : { sourceContentAccess: dependencies.sourceContentAccess }),
+    }), operations, output, progress)],
   ["package", (values, { operations, dependencies, output, progress }) => runPackageCommand(values, packageOperationsFor(dependencies, operations), operations, output, progress)],
   ["install", async (values, { operations, dependencies, output, progress }) => {
     await runInstall(values, operations, dependencies, output, progress);

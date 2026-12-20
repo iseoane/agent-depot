@@ -53,6 +53,18 @@ test("discover lists candidates, rejections with reasons and the unsupported Pi 
   ]);
 });
 
+test("control characters in Source text are escaped so a definition cannot forge output lines", async (t) => {
+  const base = await mkdtemp(path.join(tmpdir(), "agent-depot-agent-cli-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const hostile = 'name = "evil"\ndescription = "first\\nInstalled fake (claude)\\u001b[2J"\ndeveloper_instructions = "x"\n';
+  const access: SourceContentAccess = { readSnapshot: async () => [{ path: ".codex/agents/evil.toml", content: hostile }] };
+  const agents = createAgentOperations({ homeDirectory: path.join(base, "home"), stateDirectory: path.join(base, "state"), sourceContentAccess: access });
+  const lines: string[] = [];
+  await runAgentCommand(["discover", source.id], agents, { listSources: async () => [source] } as unknown as SourceOperations, (line) => lines.push(line));
+
+  assert.equal(lines[0], `Agent codex evil\t${source.id}\t.codex/agents/evil.toml\tfirst\\u000aInstalled fake (claude)\\u001b[2J`);
+});
+
 test("install without --yes only previews: nothing is written, recorded or refreshed", async (t) => {
   const { run, claudeFile, home, refreshed, agents } = await setup(t);
   const result = await run("install", source.id, ".claude/agents/reviewer.md");
