@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { checkAppUpdates, createAppOperations, type AppOperations, type AppUpdateCheck } from "./app-flow.js";
+import type { AgentOperations } from "./agent-flow.js";
 import { appThenLines, describeAppResult, describeManualCompletion, runAppCommand } from "./app-cli.js";
 import { createPackageOperations, type PackageOperations } from "./package-flow.js";
 import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, runPackageCommand } from "./package-cli.js";
@@ -126,6 +127,8 @@ export interface CliDependencies {
   readonly homeDirectory?: string;
   /** Test/embedding seam for Package operations. */
   readonly packageOperations?: PackageOperations;
+  /** Test/embedding seam for Agent definition operations. */
+  readonly agentOperations?: AgentOperations;
   /** Test seam for the doctor checks: locations, environment and platform. */
   readonly doctorOptions?: DoctorOptions;
   /** Test seam for the self-update flow. */
