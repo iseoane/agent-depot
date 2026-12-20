@@ -6,16 +6,21 @@ Status: in-progress
 Origen: propuestas Q4 y Q6 de `.isswf/retrospectives/I0038.md`, aprobadas por el operador el 2026-12-20. Los hallazgos de escapado de texto no confiable se repitieron en J004 y J005 de I0038, un U+202E literal llegó al código sin que lint lo viera, y dos tests de la TUI fallaron de forma intermitente en las verificaciones.
 
 ## J001
-- Status: in-progress
+- Status: completed
 - Size: S (one guard test plus fixes of any existing hits)
 - Objective: A check that refuses raw bidi and zero-width code points (U+200B-U+200F, U+202A-U+202E, U+2066-U+2069, U+FEFF except a leading BOM where a format needs it) in tracked text under `src/` and `tests/`, run by `pnpm test` (or `pnpm lint`), with any existing hit fixed by its escape text.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None.
-- Next step: Worker A001 running; then review.
+- Next step: None.
 
 ### Acceptance
 - The check fails on a fixture containing a raw U+202E and passes on the escape text `‮`; `pnpm test` runs it; no raw code point remains under `src/` and `tests/`.
+
+### Evidence
+
+- V001 pass at the candidate; job tier stamp passed
+- merge risk: low (V001)
 
 ## J002
 - Status: in-progress
