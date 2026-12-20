@@ -9,18 +9,19 @@ Existing specs under `.scratch/` remain readable history.
 
 ## Claude Code model selection
 
-Applied per delegation through the Agent tool's `model`/`effort` parameters
-(the plugin role profiles ship `model: inherit`).
+Applied per delegation through `isswf dispatch --agent claude` from
+`.isswf/dispatch-selection.json` (no `routes`).
 
 | Role | Model | Effort |
 | --- | --- | --- |
-| isswf-worker | pi-launch → Pi entry (nan/deepseek-v4-flash) | high |
-| isswf-reviewer | pi-launch → Pi entry (openai-codex/gpt-6.2-sol) | medium |
-| isswf-researcher | pi-launch → Pi entry (nan/deepseek-v4-flash) | high |
-| isswf-planner | opus (Opus 5.5) | low |
+| isswf-worker | sonnet | medium |
+| isswf-reviewer | opus | medium |
+| isswf-researcher | opus | low |
+| isswf-planner | opus | low |
 
-Operator 2026-12-12: worker and researcher run through `tools/isswf-pi-launch.mjs`
-on their Pi entries; operator 2026-12-13: the reviewer too (`--agent isswf-reviewer`) (`routes.claude` = `pi-launch` in `dispatch-selection.json`).
+Operator 2026-12-18: everything runs on Claude ("todo con claude"); the Pi-launch
+routes are removed and the researcher moves to opus low. The `pi` entries stay
+in the selection file only for an explicit `--agent pi` dispatch.
 
 ## Delivery
 
