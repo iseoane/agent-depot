@@ -84,3 +84,12 @@ test("mcp requires --host and rejects unknown hosts, flags and missing arguments
   await assert.rejects(runMcpCommand(["discover"], f.mcp, () => undefined), usage);
   await assert.rejects(runMcpCommand([], f.mcp, () => undefined), usage);
 });
+
+test("mcp discover escapes a rejected name that carries control or bidi characters", async () => {
+  const hostile = discoverMcpServers([{ path: ".mcp.json", content: JSON.stringify({ mcpServers: { "bad\u001b[2K\u202ename": { command: "npx" } } }) }]);
+  const f = fixture();
+  const lines: string[] = [];
+  await runMcpCommand(["discover", "src"], { ...f.mcp, discover: async () => hostile }, (line) => lines.push(line));
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0]!, /[\u0000-\u001f\u007f-\u009f\u202e]/u);
+});

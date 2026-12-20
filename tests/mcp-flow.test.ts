@@ -89,6 +89,25 @@ test("discovery rejects a shell string command, a non-array args, unknown keys a
   }
 });
 
+test("an argument with a space stays distinguishable from two arguments in the shown target", () => {
+  const spaced = discoverMcpServers(mcpFile({ a: { command: "npx", args: ["-y", "a b"] } })).servers[0]!;
+  const split = discoverMcpServers(mcpFile({ a: { command: "npx", args: ["-y", "a", "b"] } })).servers[0]!;
+  assert.notEqual(spaced.target, split.target);
+});
+
+test("discovery refuses control and bidi characters in command, args and url with a reason", () => {
+  const found = discoverMcpServers(mcpFile({
+    esc: { command: "npx", args: ["\u001b[2Kfake"] },
+    bidi: { command: "npx", args: ["\u202eevil"] },
+    cmd: { command: "np\u001bx" },
+    url: { type: "http", url: "https://mcp.example.com/\u202epath" },
+    c1: { type: "sse", url: "https://mcp.example.com/\u009b" },
+  }));
+  assert.deepEqual(found.servers, []);
+  assert.deepEqual(found.rejected.map((entry) => entry.name), ["esc", "bidi", "cmd", "url", "c1"]);
+  for (const entry of found.rejected) assert.match(entry.reason, /control|format/u);
+});
+
 test("discovery reads only the root .mcp.json and rejects malformed JSON as one rejection", () => {
   assert.deepEqual(discoverMcpServers([{ path: "nested/.mcp.json", content: JSON.stringify({ mcpServers: { a: STDIO } }) }]), { servers: [], rejected: [] });
   const broken = discoverMcpServers([{ path: ".mcp.json", content: "{ not json" }]);

@@ -8,6 +8,7 @@ import "./isolated-env.js";
 
 import { GitSourceAccessAdapter, sourceIdForUrl } from "../src/git-source.js";
 import { discoverMcpServers } from "../src/mcp-discovery.js";
+import { createMcpOperations } from "../src/mcp-flow.js";
 import { discoverBundlesInSnapshot } from "../src/package-bundles.js";
 import { runProcess } from "../src/process-runner.js";
 import { discoverSkillsFromSources, NodeSourceContentAccess } from "../src/skill-discovery.js";
@@ -43,13 +44,50 @@ test("a Git Source's root .mcp.json reaches MCP discovery and is ignored by Skil
     await adapter.refresh(source);
     const access = new NodeSourceContentAccess({ gitCachePath: cachePath });
 
-    const found = discoverMcpServers(await access.readSnapshot(source));
+    const snapshot = await access.readSnapshot(source);
+    const paths = snapshot.map(file => file.path);
+    assert.ok(!paths.includes("sub/.mcp.json"), paths.join(","));
+    assert.ok(!paths.includes("nested.mcp.json"), paths.join(","));
+    const found = discoverMcpServers(snapshot);
     assert.deepEqual(found.rejected, []);
     assert.deepEqual(found.servers.map(server => [server.name, server.target]), [["files", "npx -y @example/server"]]);
 
     const skills = await discoverSkillsFromSources([source], access);
     assert.deepEqual(skills.map(skill => skill.path), ["skills/demo"]);
     assert.deepEqual(discoverBundlesInSnapshot(await access.readSnapshot(source)), []);
+  } finally {
+    state.restore();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("a directory-scoped Git Source reads <dir>/.mcp.json as its root .mcp.json and ignores the repository root one", async () => {
+  const home = await mkdtemp(path.join(tmpdir(), "ad-mcp-scope-"));
+  const state = isolateUserState(home);
+  try {
+    const root = path.join(home, "source");
+    await mkdir(path.join(root, "tools", "deep"), { recursive: true });
+    const declaration = (command: string) => JSON.stringify({ mcpServers: { [command]: { type: "stdio", command } } });
+    await writeFile(path.join(root, ".mcp.json"), declaration("outside"));
+    await writeFile(path.join(root, "tools", ".mcp.json"), declaration("inside"));
+    await writeFile(path.join(root, "tools", "deep", ".mcp.json"), declaration("deeper"));
+    await git(["init", "--initial-branch=main", root]);
+    await git(["-C", root, "add", "."]);
+    await git(["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "fixture"]);
+
+    const cachePath = path.join(home, "cache");
+    const url = "https://github.com/example/mcp-scoped/tree/main/tools";
+    const adapter = new GitSourceAccessAdapter({
+      cachePath,
+      runner: { async run(_command, args) { await git(args.map(argument => argument.startsWith("https://github.com/example/mcp-scoped") ? root : argument)); } },
+    });
+    const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
+    await adapter.refresh(source);
+    const access = new NodeSourceContentAccess({ gitCachePath: cachePath });
+    const mcp = createMcpOperations({ sourceContentAccess: access, sourceOperations: { selectSources: async () => [source] } as never });
+
+    const found = await mcp.discover(source.id);
+    assert.deepEqual(found.servers.map(server => server.name), ["inside"]);
   } finally {
     state.restore();
     await rm(home, { recursive: true, force: true });
