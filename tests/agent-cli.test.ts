@@ -62,7 +62,7 @@ test("control characters in Source text are escaped so a definition cannot forge
   const lines: string[] = [];
   await runAgentCommand(["discover", source.id], agents, { listSources: async () => [source] } as unknown as SourceOperations, (line) => lines.push(line));
 
-  assert.equal(lines[0], `Agent codex evil\t${source.id}\t.codex/agents/evil.toml\tfirst\\u000aInstalled fake (claude)\\u001b[2J`);
+  assert.equal(lines[0], `Agent codex evil\t${source.id}\t.codex/agents/evil.toml\tfirst\\x0aInstalled fake (claude)\\x1b[2J`);
 });
 
 test("bidi and format characters and a typed backslash escape in Source text print as the TUI prints them", async (t) => {

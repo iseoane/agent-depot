@@ -2,10 +2,11 @@ import { Box } from "ink";
 import { PreEscapedText, Text } from "./safe-text.js";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { escapeControlText } from "../control-text.js";
 import type { ProjectHost } from "../project-manifest.js";
 import { theme } from "./theme.js";
 import type { StyledLine } from "./preview-render.js";
-import { escapeControlText, sliceSpans, type PreviewFooterRole, type PreviewViewport } from "./preview-window.js";
+import { sliceSpans, type PreviewFooterRole, type PreviewViewport } from "./preview-window.js";
 import { animationEnabled, formatElapsed, SPINNER_FRAMES, SPINNER_TICK_MS, STATIC_GLYPH } from "./working-model.js";
 
 /** A titled, color-independent boundary for a focused interaction or result. */

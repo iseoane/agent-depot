@@ -5,7 +5,8 @@ import { render } from "ink-testing-library";
 import stringWidth from "string-width";
 
 import { NameField } from "../src/tui/profile-view.js";
-import { escapeControlText, previewViewport } from "../src/tui/preview-window.js";
+import { escapeControlText } from "../src/control-text.js";
+import { previewViewport } from "../src/tui/preview-window.js";
 import { clipText, wrapText } from "../src/tui/text-wrap.js";
 
 // What a user typing `\x1b` is shown: the backslash doubled, so it cannot pass for a real ESC (`\x1b`).

@@ -1,3 +1,4 @@
+import { escapeControlText } from "./control-text.js";
 import { describeAgentInstallPlan, describeAgentRemovalPlan, requireAgentHost, type AgentOperations } from "./agent-flow.js";
 import type { AgentCandidate, AgentDiscovery } from "./agent-discovery.js";
 import { NO_PROGRESS, type Progress } from "./progress.js";
@@ -22,8 +23,8 @@ export async function runAgentCommand(
   progress: Progress = NO_PROGRESS,
 ): Promise<number> {
   const [command, ...args] = values;
-  // Source text reaches the terminal here, so control characters are escaped, in rows cell by cell.
-  const show = (line: string): void => output(escapeControls(line));
+  // Source text reaches the terminal here, so every line is escaped, in rows cell by cell.
+  const show = (line: string): void => output(escapeControlText(line));
   const parsed = parseArguments(args);
 
   if (command === "list" && parsed.positionals.length === 0 && !parsed.yes && !parsed.overwrite) {
@@ -136,9 +137,5 @@ function parseArguments(args: readonly string[]): Parsed {
 
 /** A tab-separated line whose cells cannot add columns or control sequences. */
 function row(...cells: readonly string[]): string {
-  return cells.map(escapeControls).join("\t");
-}
-
-function escapeControls(text: string): string {
-  return text.replace(/\p{Cc}/gu, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return cells.map(escapeControlText).join("\t");
 }

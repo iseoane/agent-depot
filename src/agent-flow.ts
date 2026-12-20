@@ -22,9 +22,10 @@ export interface AgentEnvironment {
 /**
  * What an install would do. `create` writes a new file, `adopt` records an identical existing file
  * without a write, `unchanged` is already managed and current, and `conflict` replaces a file with
- * different content, which needs an explicit overwrite.
+ * different content, which needs an explicit overwrite. `update` replaces Agent Depot's own copy, still unmodified since its
+ * install, with a newer Source version and needs only the normal confirmation.
  */
-export type AgentInstallOutcome = "create" | "adopt" | "unchanged" | "conflict";
+export type AgentInstallOutcome = "create" | "adopt" | "unchanged" | "update" | "conflict";
 
 export interface AgentInstallPlan {
   readonly source: Source;
@@ -109,8 +110,9 @@ export function createAgentOperations(environment: AgentEnvironment = {}): Agent
       const existing = await readRegularFile(destination);
       if (existing !== undefined) {
         const record = (await store.list()).find((entry) => entry.host === host && entry.destination === destination);
-        outcome = sha256(existing) !== candidate.digest ? "conflict"
-          : record?.sourceId === source.id && record.sourcePath === candidate.path && record.digest === candidate.digest ? "unchanged" : "adopt";
+        const existingDigest = sha256(existing);
+        if (existingDigest !== candidate.digest) outcome = record?.digest === existingDigest ? "update" : "conflict";
+        else outcome = record?.sourceId === source.id && record.sourcePath === candidate.path && record.digest === candidate.digest ? "unchanged" : "adopt";
       }
     }
     return { source, candidate, hostRoot, destination, content: file.content, outcome, createdDirectories };
@@ -212,7 +214,8 @@ export function describeAgentInstallPlan(plan: AgentInstallPlan): readonly strin
     create: "Create the file, copied byte for byte from the Source with no conversion",
     adopt: "The file already exists with identical content; it becomes managed without a write",
     unchanged: "Already installed and unchanged; nothing to do",
-    conflict: "A file with different content exists; it is replaced only with the overwrite confirmation",
+    update: "Replaces the earlier managed version: Agent Depot installed the existing file and it is unmodified, so it is replaced with the Source's content",
+    conflict: "A file with different content exists, not an unmodified copy installed by Agent Depot; it is replaced only with the overwrite confirmation",
   };
   return [
     `Agent definition: ${plan.candidate.name} (${plan.candidate.host})`,

@@ -106,7 +106,8 @@
           "src/executable-resolution.ts",
           "src/version.ts",
           "src/usage-error.ts",
-          "src/atomic-file.ts"
+          "src/atomic-file.ts",
+          "src/control-text.ts"
         ]
       },
       {
