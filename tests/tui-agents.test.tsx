@@ -113,10 +113,10 @@ test("a conflicting file is shown as a conflict and y replaces it only through t
   assert.equal(await readFile(destination, "utf8"), claudeAgent);
 });
 
-test("the Agents tab opens with 6", async (t) => {
+test("key 6 opens the Agents view without adding a header tab", async (t) => {
   const app = render(<App operations={{ listSources: async () => [] } as unknown as SourceOperations} />);
   deferCleanup(t, async () => { await waitForSettled(app.lastFrame); app.unmount(); });
   app.stdin.write("6");
-  await waitForFrame(app.lastFrame, /\[6\] Agents/u);
-  await waitForFrame(app.lastFrame, /Agent definitions/u);
+  const frame = await waitForFrame(app.lastFrame, /Agent definitions/u);
+  assert.doesNotMatch(frame, /\[6\]/u);
 });

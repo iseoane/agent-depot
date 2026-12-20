@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AGENT_DEPOT_PACKAGE_VERSION } from "../project-manifest.js";
 import { withRefreshSession, type SourceRefreshSession } from "../source-refresh-session.js";
 import type { SourceOperations } from "../sources.js";
+import { AgentsView } from "./agents-view.js";
 import { CatalogView } from "./catalog-view.js";
 import type { TuiEnvironment } from "./environment.js";
 import { InstallationsView } from "./installations-view.js";
@@ -38,6 +39,8 @@ function hintsOf(view: Exclude<ViewName, "sources">, catalogFocusedOnSource: boo
       return "j/k move · Enter expand · space mark · a all · u uninstall · h add hosts · A adopt · q quit";
     case "profile":
       return "e export · i import · q quit";
+    case "agents":
+      return "j/k move · i install · u remove · r reload · q quit";
     case "updates":
       return "j/k move · space mark · a all · Enter expand · u update · r check again · q quit";
   }
@@ -133,6 +136,7 @@ export function App({ operations: plainOperations, environment: plainEnvironment
     else if (input === "3") showView("installations");
     else if (input === "4") showView("updates");
     else if (input === "5") showView("profile");
+    else if (input === "6") showView("agents");
   });
 
   return (
@@ -160,6 +164,8 @@ export function App({ operations: plainOperations, environment: plainEnvironment
           />
         ) : view === "profile" ? (
           <ProfileView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
+        ) : view === "agents" ? (
+          <AgentsView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
         ) : view === "updates" ? (
           <UpdatesView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
         ) : (
