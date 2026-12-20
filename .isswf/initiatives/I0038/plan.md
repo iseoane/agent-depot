@@ -36,13 +36,13 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - V001 fail (F1 blocking: unsourced OpenCode no-CLI claim), A002 coordinator correction, V002 pass at 0da9c7dd2fd4cdee79210528f1479bf481eb1779; job tier at 860ab9160a050109051056e6c576c699eae64a9c (docs-only, no checks required); merged by hand into initiative/I0038 as 936fca2 because isswf-integrate crashes (iseoane/isSWF#79).
 
 ## J003
-- Status: pending
+- Status: in-progress
 - Size: M (new resource model and Source discovery across three Host formats; several modules and tests)
 - Objective: Discover Agent definitions in Sources for Claude Code (Markdown), Codex (TOML) and OpenCode (Markdown) from the Host-native Source directories (`.claude/agents/**/*.md`, `.codex/agents/*.toml`, `.opencode/agents/**/*.md`) and model them as a managed category; Pi reports unsupported with a reason; a Package-carried agent stays `host-only`.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Dispatch the worker with brief r1.
+- Next step: Worker A001 running; then review.
 
 ### Acceptance
 - Tests cover discovery per Host format, rejection of a file that is not a recognized Host-native definition (for example a missing required field), no conversion between Hosts, and Pi reported as unsupported.
