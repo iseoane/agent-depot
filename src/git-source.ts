@@ -82,13 +82,13 @@ const EXCLUDED_LIFECYCLE_SEGMENTS = new Set([
 ]);
 
 /**
- * One file a Source snapshot carries: a Skill manifest, or a bundle manifest the
- * Package discovery pass reads. The Pi root `package.json` and the two Claude
+ * One file a Source snapshot carries: a Skill manifest, the root `.mcp.json` the
+ * MCP discovery reads, or a bundle manifest the Package discovery pass reads. The Pi root `package.json` and the two Claude
  * `.claude-plugin` manifests sit beside the Skill files in the same immutable
  * Source view, so one read feeds both passes.
  */
 export function isSourceSnapshotFile(relativePath: string, scopeDirectory?: string): boolean {
-  if (path.posix.basename(relativePath) === "SKILL.md") {
+  if (path.posix.basename(relativePath) === "SKILL.md" || relativePath === ".mcp.json") {
     return true;
   }
   const segments = relativePath.split("/");
