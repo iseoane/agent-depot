@@ -65,16 +65,21 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - Sandbox tests show install and removal stay in the Host directory; a same-name definition with different content is refused unless the user confirms overwrite; removal deletes only the managed file; the CLI needs `--yes` and the TUI shows the preview.
 
 ## J005
-- Status: in-progress
+- Status: completed
 - Size: M (delegated Host CLI adapter plus a secret-handling boundary)
 - Objective: MCP servers as a managed category, declared in a Source's root `.mcp.json` (Claude Code's own project format), with the Claude Code adapter delegating to `claude mcp add/remove --scope user`; state read from the Host with `unknown` as first-class; secrets only as environment-variable references, never stored or logged; Hosts without an add/remove CLI (OpenCode, Pi, Codex while `remove` is undocumented) are unsupported with a reason.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Worker A001 running in parallel with J003; then review.
+- Next step: None.
 
 ### Acceptance
 - Tests show no secret value reaches state, preview or logs; a missing `claude` CLI fails with a reason; unsupported Hosts are reported with their reason.
+
+### Evidence
+
+- V001 fail S1 fixed in A003; V002 pass; V003 pass on the J003 merge 1727864; coordinator replayed all TDD pairs; full suite 1772 pass 0 fail after merge
+- merge risk: medium (V003)
 
 ## Decisions
 - Operator 2026-12-18: start I0038 ("ataca el I0038"), every role through Claude ("todo con claude"); the researcher runs on opus low.
