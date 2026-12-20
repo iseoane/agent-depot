@@ -79,7 +79,7 @@ test("a file in a Host directory that breaks the Host's rules is a rejection wit
     { path: ".codex/agents/broken.toml", content: "name = \n" },
     { path: ".codex/agents/nested/deep.toml", content: codexAgent },
     { path: ".opencode/agents/no-description.md", content: "---\nmode: subagent\n---\n" },
-    { path: ".opencode/agents/broken.md", content: "---\ndescription: [unclosed\n---\n" },
+    { path: ".opencode/agents/broken.md", content: "---\ndescription: Audits\nnot a mapping line\n---\n" },
   ]));
 
   assert.deepEqual(result.candidates, []);
