@@ -61,3 +61,4 @@ Origen: propuestas Q4 y Q6 de `.isswf/retrospectives/I0038.md`, aprobadas por el
 - Operator 2026-12-20: approve Q4 and Q6 of the I0038 retrospective, open an initiative and start it now ("en cuanto a agent-depot apruebo todas abre iniciativa y atacalas ya"); factory proposals go to isSWF as issues for the project to evaluate (iseoane/isSWF#84, #85, #86, #87, #88).
 - Coordinator 2026-12-20: the three jobs are independent and run in parallel; agent-depot has no issue #90 in this repository (it was in the legacy one), so Q6 becomes J003 here instead of a comment.
 - Operator 2026-12-20: retrospective accepted ("retro"); record .isswf/retrospectives/I0045.md; R1-R3 accepted, R4 accepted as option 4 (login check in the required identities job, remove the pull_request_target workflow) ("Si y si").
+- Coordinator 2026-12-20: R1 and R2 delivered as comments on iseoane/isSWF#84, #85, #86, #87; R3 and R4 opened as I0046 J002 and J001.
