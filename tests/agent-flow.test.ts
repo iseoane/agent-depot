@@ -147,6 +147,21 @@ for (const host of HOSTS) {
     assert.equal(await readFile(destination, "utf8"), "edited by me\n");
   });
 
+  test(`${host}: an unmodified copy managed for another Source is a conflict that names that Source`, async (t) => {
+    const files = [{ path: definition.sourcePath, content: definition.content }];
+    const box = await sandbox(t, files);
+    const destination = path.join(box.hostRoot(host), ...definition.relative.split("/"));
+    await box.agents.install(await box.agents.planInstall(source, await box.candidate(host)), { overwrite: false });
+
+    const otherSource: Source = { id: "git:abcdef123456789012345678", kind: "git", url: "https://github.com/example/other.git" };
+    files[0] = { path: definition.sourcePath, content: `${definition.content}\n` };
+    const plan = await box.agents.planInstall(otherSource, await box.candidate(host));
+    assert.equal(plan.outcome, "conflict");
+    assert.match(describeAgentInstallPlan(plan).join("\n"), new RegExp(`installed from Source ${source.id}`, "u"));
+    assert.equal((await box.agents.install(plan, { overwrite: false })).status, "refused");
+    assert.equal(await readFile(destination, "utf8"), definition.content);
+  });
+
   test(`${host}: identical existing content is adopted as managed without a write`, async (t) => {
     const box = await sandbox(t);
     const destination = path.join(box.hostRoot(host), ...definition.relative.split("/"));
