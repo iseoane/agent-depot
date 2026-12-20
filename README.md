@@ -218,8 +218,7 @@ agent-depot --version
 
 ## Concepts
 
-Agent Depot uses these terms throughout. [CONTEXT.md](https://github.com/iseoane/agent-depot/blob/main/CONTEXT.md)
-is the full glossary.
+Agent Depot uses these terms throughout.
 
 | Term | Meaning |
 | --- | --- |
@@ -230,8 +229,10 @@ is the full glossary.
 | App | A user-global application. Its install, update, uninstall and optional per-Host setup and teardown are commands declared in an App recipe. Agent Depot tracks the App's installed version, not the files it creates. |
 | App recipe | A JSON file you write that declares an App's lifecycle commands and version check. It is never supplied by a Source. |
 | Package | A host-native bundle found in a registered Source: a Pi package or a Claude Code plugin. The Host's own CLI installs it, and the Host's own state files say whether it is installed. |
+| Agent definition | A Host's own subagent file (Claude Code, Codex or OpenCode) found in a registered Source. Agent Depot copies it byte for byte into that Host's user-global agents directory. |
+| MCP server | An entry of a Source's root `.mcp.json`. Agent Depot adds it to Claude Code at user scope through the `claude mcp` CLI and never edits a Host config file. |
 | Profile | A portable file of your user-global choices (Sources, Skill selections, App recipes, Package selections). It carries choices, never installed state or approvals. |
-| Managed resource | A Skill, App or Package that Agent Depot tracks. |
+| Managed resource | A Skill, App, Package, Agent definition or MCP server that Agent Depot tracks. |
 | Unmanaged Skill | A Skill directory in a user-global Skill location that Agent Depot has no installation record for. Agent Depot reports it and never updates it. You can adopt it or remove it by path. |
 | Adoption | Bringing an existing Skill installation under tracking in place, when its content exactly matches the selected Source. |
 

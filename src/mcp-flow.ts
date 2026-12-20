@@ -9,7 +9,7 @@ import { createSourceOperations, type SourceOperations } from "./sources.js";
 export const MCP_HOSTS = ["pi", "claude", "codex", "opencode"] as const;
 export type McpHost = (typeof MCP_HOSTS)[number];
 
-/** ADR 0001 decisions 3 and 5: a Host without a documented add and remove CLI is unsupported. */
+/** A Host without a documented add and remove CLI is unsupported: Agent Depot never edits its config file. */
 const UNSUPPORTED_REASONS: Readonly<Record<Exclude<McpHost, "claude">, string>> = {
   codex: "Codex is unsupported for MCP servers: it documents no `mcp remove` command, and Agent Depot never edits a Host config file itself",
   opencode: "OpenCode is unsupported for MCP servers until it documents an add and remove CLI; Agent Depot never edits a Host config file itself",

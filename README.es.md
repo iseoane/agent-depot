@@ -228,8 +228,7 @@ agent-depot --version
 
 ## Conceptos
 
-Agent Depot usa estos términos en todo el documento. [CONTEXT.md](https://github.com/iseoane/agent-depot/blob/main/CONTEXT.md)
-es el glosario completo.
+Agent Depot usa estos términos en todo el documento.
 
 | Término | Significado |
 | --- | --- |
@@ -240,8 +239,10 @@ es el glosario completo.
 | App | Una aplicación global de usuario. Su instalación, actualización, desinstalación y el setup y teardown opcionales por Host son comandos declarados en una App recipe. Agent Depot registra la versión instalada de la App, no los archivos que crea. |
 | App recipe | Un archivo JSON que escribes tú y que declara los comandos del ciclo de vida de una App y su comprobación de versión. Nunca lo proporciona una Source. |
 | Package | Un bundle nativo del Host que se encuentra en una Source registrada: un paquete de Pi o un plugin de Claude Code. La CLI del propio Host lo instala y los archivos de estado del propio Host indican si está instalado. |
+| Agent definition | El archivo de subagente propio de un Host (Claude Code, Codex u OpenCode) que se encuentra en una Source registrada. Agent Depot lo copia byte a byte al directorio global de usuario de agentes de ese Host. |
+| MCP server | Una entrada del `.mcp.json` raíz de una Source. Agent Depot la añade a Claude Code en ámbito de usuario mediante la CLI `claude mcp` y nunca edita un archivo de configuración del Host. |
 | Profile | Un archivo portable con tus elecciones globales de usuario (Sources, selecciones de Skills, App recipes, selecciones de Packages). Transporta elecciones, nunca estado instalado ni aprobaciones. |
-| Recurso gestionado | Un Skill, App o Package que Agent Depot registra. |
+| Recurso gestionado | Un Skill, App, Package, Agent definition o MCP server que Agent Depot registra. |
 | Skill no gestionado | Un directorio de Skill en una ubicación global de usuario de Skills para el que Agent Depot no tiene registro de instalación. Agent Depot lo notifica y nunca lo actualiza. Puedes adoptarlo o eliminarlo por ruta. |
 | Adopción | Poner bajo seguimiento, en su sitio, una instalación de Skill existente cuando su contenido coincide exactamente con la Source seleccionada. |
 

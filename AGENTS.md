@@ -1,6 +1,6 @@
 ## Product
 
-Agent Depot (`@iseoane/agent-depot`, bin `agent-depot`) is a Node >= 24 ESM CLI and Ink/React TUI that manages coding-agent resources across Hosts (Pi, Claude Code, Codex, OpenCode): Skills discovered from Git Sources, user-global Apps (via user-written App recipes) and host-native Packages (delegated to each Host's CLI). Use the vocabulary defined in `CONTEXT.md` (Source, Catalog, Host, Managed resource, App, Package, Profile, ...).
+Agent Depot (`@iseoane/agent-depot`, bin `agent-depot`) is a Node >= 24 ESM CLI and Ink/React TUI that manages coding-agent resources across Hosts (Pi, Claude Code, Codex, OpenCode): Skills discovered from Git Sources, user-global Apps (via user-written App recipes) and host-native Packages (delegated to each Host's CLI). Use the product terms defined in the README's Concepts section (Source, Catalog, Host, Skill, App, Package, Agent definition, MCP server, Profile, ...). The code and its tests are the source of truth for behavior; isSWF records carry the working method.
 
 ## Commands
 

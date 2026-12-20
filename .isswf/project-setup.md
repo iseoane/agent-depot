@@ -4,8 +4,7 @@ Host: Claude Code (Linux), host-native delegation; plugin isswf 1.12.1, user sco
 
 ## Tracking
 
-GitHub Issues in `iseoane/agent-depot`, using the labels in `docs/agents/triage-labels.md`.
-Existing specs under `.scratch/` remain readable history.
+GitHub Issues in `iseoane/agent-depot`, with the triage labels the isSWF issue and triage skills use (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`).
 
 ## Claude Code model selection
 
