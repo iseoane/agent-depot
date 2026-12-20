@@ -125,6 +125,11 @@ test("an App install confirmation lists every then command and runs them in orde
   assert.ok(!commands.includes("install"), "showing the preview runs no step command");
   view.stdin.write("y");
   await waitForFrame(view.lastFrame, /demo: installed/u);
+  // The reload after the action checks the highlighted App's version again.
+  const deadline = Date.now() + 5000;
+  while (commands.filter(command => command === "version").length < 4 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
   assert.deepEqual(commands.slice(commands.indexOf("install")), ["install", "configure", "wire", "version"]);
   assert.equal((await apps.trackedApps())[0]?.installedVersion, "1.2.3");
 });
