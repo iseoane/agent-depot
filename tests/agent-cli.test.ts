@@ -65,6 +65,18 @@ test("control characters in Source text are escaped so a definition cannot forge
   assert.equal(lines[0], `Agent codex evil\t${source.id}\t.codex/agents/evil.toml\tfirst\\u000aInstalled fake (claude)\\u001b[2J`);
 });
 
+test("bidi and format characters and a typed backslash escape in Source text print as the TUI prints them", async (t) => {
+  const base = await mkdtemp(path.join(tmpdir(), "agent-depot-agent-cli-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const hostile = "name = \"evil\"\ndescription = 'gnp\u202egnp \\u001b'\ndeveloper_instructions = \"x\"\n";
+  const access: SourceContentAccess = { readSnapshot: async () => [{ path: ".codex/agents/evil.toml", content: hostile }] };
+  const agents = createAgentOperations({ homeDirectory: path.join(base, "home"), stateDirectory: path.join(base, "state"), sourceContentAccess: access });
+  const lines: string[] = [];
+  await runAgentCommand(["discover", source.id], agents, { listSources: async () => [source] } as unknown as SourceOperations, (line) => lines.push(line));
+
+  assert.equal(lines[0], `Agent codex evil\t${source.id}\t.codex/agents/evil.toml\tgnp\\u202egnp \\\\u001b`);
+});
+
 test("install without --yes only previews: nothing is written, recorded or refreshed", async (t) => {
   const { run, claudeFile, home, refreshed, agents } = await setup(t);
   const result = await run("install", source.id, ".claude/agents/reviewer.md");
@@ -101,6 +113,22 @@ test("a conflicting file is refused with --yes alone and replaced only with --ov
   const replaced = await run("install", source.id, ".claude/agents/reviewer.md", "--yes", "--overwrite");
   assert.equal(replaced.code, 0);
   assert.equal(await readFile(claudeFile, "utf8"), claudeAgent);
+});
+
+test("an unmodified earlier managed copy is replaced by a newer Source version with --yes alone", async (t) => {
+  const { run, claudeFile } = await setup(t);
+  const original = files[0]!;
+  t.after(() => { files[0] = original; });
+  await run("install", source.id, ".claude/agents/reviewer.md", "--yes");
+  files[0] = { path: original.path, content: `${claudeAgent}Newer.\n` };
+
+  const preview = await run("install", source.id, ".claude/agents/reviewer.md");
+  assert.match(preview.lines.join("\n"), /replaces the earlier managed version/iu);
+  assert.doesNotMatch(preview.lines.join("\n"), /--overwrite/u);
+
+  const replaced = await run("install", source.id, ".claude/agents/reviewer.md", "--yes");
+  assert.equal(replaced.code, 0);
+  assert.equal(await readFile(claudeFile, "utf8"), `${claudeAgent}Newer.\n`);
 });
 
 test("remove previews without --yes and deletes the managed file with it", async (t) => {

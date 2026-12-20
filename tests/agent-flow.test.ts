@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import "./isolated-env.js";
 
 import { discoverAgentsFromSources, type AgentCandidate, type AgentHost } from "../src/agent-discovery.js";
-import { createAgentOperations, type AgentOperations } from "../src/agent-flow.js";
+import { createAgentOperations, describeAgentInstallPlan, type AgentOperations } from "../src/agent-flow.js";
 import type { SourceContentAccess } from "../src/skill-discovery.js";
 import type { Source } from "../src/sources.js";
 import { skipWithoutFileSymlinks } from "./link-helpers.js";
@@ -123,6 +123,28 @@ for (const host of HOSTS) {
     assert.deepEqual(await box.agents.install(plan, { overwrite: true }), { status: "installed" });
     assert.equal(await readFile(destination, "utf8"), definition.content);
     assert.equal((await box.agents.list()).length, 1);
+  });
+
+  test(`${host}: an unmodified earlier managed copy is replaced by a newer Source version without overwrite, a modified one is not`, async (t) => {
+    const files = [{ path: definition.sourcePath, content: definition.content }];
+    const box = await sandbox(t, files);
+    const destination = path.join(box.hostRoot(host), ...definition.relative.split("/"));
+    await box.agents.install(await box.agents.planInstall(source, await box.candidate(host)), { overwrite: false });
+
+    files[0] = { path: definition.sourcePath, content: `${definition.content}\n` };
+    const plan = await box.agents.planInstall(source, await box.candidate(host));
+    assert.equal(plan.outcome, "update");
+    assert.match(describeAgentInstallPlan(plan).join("\n"), /replaces the earlier managed version/iu);
+    assert.deepEqual(await box.agents.install(plan, { overwrite: false }), { status: "installed" });
+    assert.equal(await readFile(destination, "utf8"), `${definition.content}\n`);
+    assert.equal((await box.agents.list())[0]!.status, "ok");
+
+    await writeFile(destination, "edited by me\n");
+    files[0] = { path: definition.sourcePath, content: `${definition.content}\n\n` };
+    const conflict = await box.agents.planInstall(source, await box.candidate(host));
+    assert.equal(conflict.outcome, "conflict");
+    assert.equal((await box.agents.install(conflict, { overwrite: false })).status, "refused");
+    assert.equal(await readFile(destination, "utf8"), "edited by me\n");
   });
 
   test(`${host}: identical existing content is adopted as managed without a write`, async (t) => {
