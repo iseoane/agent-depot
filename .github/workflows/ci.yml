@@ -46,14 +46,24 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Check the identities of the pushed commits
+      - name: Check the pull request author and the commit identities
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          if [ -n "$PR_AUTHOR" ]; then
+            # The pull request can edit the checker and the allowlist, so both come from the base
+            # commit; the author and the commits are judged by rules the pull request cannot change.
+            trusted="$RUNNER_TEMP/trusted-identities"
+            mkdir -p "$trusted"
+            git show "$BASE:scripts/check-identities.mjs" > "$trusted/check-identities.mjs"
+            git show "$BASE:.github/allowed-identities.json" > "$trusted/allowed-identities.json"
+            node "$trusted/check-identities.mjs" account "$PR_AUTHOR" --allowlist "$trusted/allowed-identities.json"
+            node "$trusted/check-identities.mjs" commits "$BASE..$HEAD" --allowlist "$trusted/allowed-identities.json"
           # A new branch or a manual run has no earlier commit to compare against, so only the
           # head commit is checked instead of the whole history.
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+          elif [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
             node scripts/check-identities.mjs commits "$HEAD^!"
           else
             node scripts/check-identities.mjs commits "$BASE..$HEAD"
