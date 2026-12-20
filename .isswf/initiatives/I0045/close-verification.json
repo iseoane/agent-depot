@@ -1,0 +1,38 @@
+{
+  "schema": "isswf.close-verification",
+  "schemaVersion": 1,
+  "source": "local",
+  "initiative": "I0045",
+  "head": "ee44dafeafcf5469f4ce20391b5d3477917ce0ec",
+  "verificationSha256": "f1408757b4f78793f965cba281e53099c5f2b5b037d4e1654e63ac168386f330",
+  "checks": [
+    {
+      "id": "typecheck",
+      "status": "passed"
+    },
+    {
+      "id": "lint",
+      "status": "passed"
+    },
+    {
+      "id": "test",
+      "status": "passed"
+    },
+    {
+      "id": "script-tests",
+      "status": "passed"
+    },
+    {
+      "id": "skills",
+      "status": "passed"
+    },
+    {
+      "id": "e2e",
+      "status": "passed"
+    },
+    {
+      "id": "pack",
+      "status": "passed"
+    }
+  ]
+}

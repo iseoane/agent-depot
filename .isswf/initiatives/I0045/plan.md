@@ -1,7 +1,7 @@
 # I0045: Guardas de texto no confiable y tests inestables (retrospectiva de I0038)
 
 Type: enhancement
-Status: in-progress
+Status: completed
 
 Origen: propuestas Q4 y Q6 de `.isswf/retrospectives/I0038.md`, aprobadas por el operador el 2026-12-20. Los hallazgos de escapado de texto no confiable se repitieron en J004 y J005 de I0038, un U+202E literal llegó al código sin que lint lo viera, y dos tests de la TUI fallaron de forma intermitente en las verificaciones.
 
@@ -40,16 +40,22 @@ Origen: propuestas Q4 y Q6 de `.isswf/retrospectives/I0038.md`, aprobadas por el
 - merge risk: low (V002)
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: S (two flaky tests, deterministic teardown)
 - Objective: Make `tests/tui-retention.test.tsx` teardown deterministic (intermittent `ENOTEMPTY` on `rmdir` of its temp state directory) and fix the intermittent duplicated `version` command in the App flow test (`tests/tui-apps.test.tsx`, actions list held `version` twice), finding the cause rather than retrying.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Worker A001 running; then review.
+- Next step: None.
 
 ### Acceptance
 - A cause is identified for each flake with evidence; each test passes 20 consecutive runs locally (`pnpm test:single` loop) and the full `pnpm test` passes twice in a row.
+
+### Evidence
+
+- J003 A002 441bc43; V002 pass (V001 F1/F2 fixed); full pnpm test twice 1823/0
+- merge risk: low (V002)
+- PR #17 merged at 20e88d0 (merge ee44daf); CI runs 50645356765 (workflow_dispatch) and 50645358635 (pull_request) green
 
 ## Decisions
 - Operator 2026-12-20: approve Q4 and Q6 of the I0038 retrospective, open an initiative and start it now ("en cuanto a agent-depot apruebo todas abre iniciativa y atacalas ya"); factory proposals go to isSWF as issues for the project to evaluate (iseoane/isSWF#84, #85, #86, #87, #88).
