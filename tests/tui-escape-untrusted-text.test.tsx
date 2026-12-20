@@ -85,7 +85,7 @@ test("a decision prompt, a working label, a field, a result and a panel title wi
 });
 
 test("text without control characters is shown unchanged, including Windows paths and emoji", () => {
-  const text = "C:\\Users\\me\\x-files café 日本語 👩‍💻";
+  const text = "C:\\Users\\me\\x-files café 日本語 👩\u200d💻";
   const view = render(<FieldLine label="Path:" value={text} />);
   const frame = view.lastFrame() ?? "";
   view.unmount();
