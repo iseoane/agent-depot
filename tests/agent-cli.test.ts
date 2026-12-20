@@ -195,6 +195,6 @@ test("hostile Source text never reaches list, discover or the no-definition erro
   await runAgentCommand(["list"], agents, sources, (line) => lines.push(line));
   const unsafe = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
   for (const line of lines) assert.doesNotMatch(line.replace(/\t/gu, ""), unsafe);
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   await assert.rejects(runAgentCommand(["install", source.id, `.claude/agents/b${hostile}.md`], agents, sources, () => undefined), (error: Error) => !unsafe.test(error.message));
 });
