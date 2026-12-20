@@ -152,6 +152,22 @@ test("Pi is reported unsupported with a reason", async () => {
   ]);
 });
 
+test("a directory-scoped Git Source discovers Agent definitions below its directory and ignores the rest", async () => {
+  const scoped: Source = { id: "git:fedcba098765432100aabbcc", kind: "git", url: "https://github.com/example/agents/tree/main/dir" };
+  const result = await discoverAgentsFromSources([scoped], accessFor([
+    { path: "dir/.claude/agents/a.md", content: claudeAgent },
+    { path: "dir/.codex/agents/b.toml", content: codexAgent },
+    { path: ".claude/agents/outside.md", content: claudeAgent },
+    { path: "dir/sub/.claude/agents/nested.md", content: claudeAgent },
+  ]));
+
+  assert.deepEqual(result.rejections, []);
+  assert.deepEqual(result.candidates.map(({ path: found, host }) => ({ path: found, host })), [
+    { path: "dir/.claude/agents/a.md", host: "claude" },
+    { path: "dir/.codex/agents/b.toml", host: "codex" },
+  ]);
+});
+
 test("every Source is discovered separately and read-only from its own snapshot", async () => {
   const other: Source = { id: "git:abcdef1234567890abcdef12", kind: "git", url: "https://github.com/example/other.git" };
   const snapshots = new Map([[source.id, [{ path: ".claude/agents/a.md", content: claudeAgent }]], [other.id, [{ path: ".codex/agents/b.toml", content: codexAgent }]]]);
