@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
 ### Added
 
 - `agent-depot mcp discover|install|remove|status` manages MCP servers a Source declares in its root `.mcp.json` for Claude Code, at user scope and only through `claude mcp add-json|remove|get`; Agent Depot never edits a Host config file. Entries accept secrets only as `${NAME}` references in `env` or `headers`, and previews show variable names, never values. Install and remove preview first and need `--yes`; Codex, OpenCode and Pi answer unsupported with the reason.
