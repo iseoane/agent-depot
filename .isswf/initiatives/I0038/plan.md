@@ -53,13 +53,13 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - merge risk: medium (V002)
 
 ## J004
-- Status: pending
+- Status: in-progress
 - Size: M (new write flow with preview, confirmation and removal)
 - Objective: Install and remove an Agent definition user-global (`~/.claude/agents`, `~/.codex/agents`, `~/.config/opencode/agents`) through a core flow with preview then confirm, using `path-safety.ts` and `atomic-file.ts`, exposed in the CLI and TUI.
 - Depends on: J003
-- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J003.
+- Next step: Worker A001 running; then review.
 
 ### Acceptance
 - Sandbox tests show install and removal stay in the Host directory; a same-name definition with different content is refused unless the user confirms overwrite; removal deletes only the managed file; the CLI needs `--yes` and the TUI shows the preview.
