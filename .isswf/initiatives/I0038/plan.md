@@ -95,3 +95,4 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - Operator 2026-12-20: resume I0038; isSWF fixed #78 (aee8040d) and #79 (90de2ce7) in iseoane/isSWF PR #80; leave closing those issues to isSWF.
 - Operator 2026-12-20: run in parallel where possible ("tenemos capacidad"); J005 now depends on J002 instead of J004 ("dale"), so it runs alongside J003; conflicts in shared CLI files are resolved at integration.
 - Coordinator 2026-12-20, following layout A: a Source declares MCP servers in its root `.mcp.json` (`mcpServers`), the Host-native project file of Claude Code; `${VAR}` references carry secrets.
+- Operator 2026-12-20: retrospective accepted ("3 ok").
