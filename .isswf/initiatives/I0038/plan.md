@@ -36,25 +36,30 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - V001 fail (F1 blocking: unsourced OpenCode no-CLI claim), A002 coordinator correction, V002 pass at 0da9c7dd2fd4cdee79210528f1479bf481eb1779; job tier at 860ab9160a050109051056e6c576c699eae64a9c (docs-only, no checks required); merged by hand into initiative/I0038 as 936fca2 because isswf-integrate crashes (iseoane/isSWF#79).
 
 ## J003
-- Status: in-progress
+- Status: completed
 - Size: M (new resource model and Source discovery across three Host formats; several modules and tests)
 - Objective: Discover Agent definitions in Sources for Claude Code (Markdown), Codex (TOML) and OpenCode (Markdown) from the Host-native Source directories (`.claude/agents/**/*.md`, `.codex/agents/*.toml`, `.opencode/agents/**/*.md`) and model them as a managed category; Pi reports unsupported with a reason; a Package-carried agent stays `host-only`.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Worker A001 running; then review.
+- Next step: None.
 
 ### Acceptance
 - Tests cover discovery per Host format, rejection of a file that is not a recognized Host-native definition (for example a missing required field), no conversion between Hosts, and Pi reported as unsupported.
 
+### Evidence
+
+- V001 fail F1 fixed in A003; V002 delta pass with coordinator override (flaky unrelated TUI test, full suite rerun 0 failures at 7a7d4b48626640e5ef21346cc0b4e0dfd8de6b25); job tier stamp passed
+- merge risk: medium (V002)
+
 ## J004
-- Status: pending
+- Status: in-progress
 - Size: M (new write flow with preview, confirmation and removal)
 - Objective: Install and remove an Agent definition user-global (`~/.claude/agents`, `~/.codex/agents`, `~/.config/opencode/agents`) through a core flow with preview then confirm, using `path-safety.ts` and `atomic-file.ts`, exposed in the CLI and TUI.
 - Depends on: J003
-- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J003.
+- Next step: Worker A001 running; then review.
 
 ### Acceptance
 - Sandbox tests show install and removal stay in the Host directory; a same-name definition with different content is refused unless the user confirms overwrite; removal deletes only the managed file; the CLI needs `--yes` and the TUI shows the preview.
