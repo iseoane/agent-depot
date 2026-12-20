@@ -141,6 +141,7 @@ test("a Source refresh that left the commit as it was keeps the retained catalog
   await waitForFrame(view.lastFrame, /Scope: all sources {2}1 of 1 Skills/);
   view.stdin.write("3");
   await waitForFrame(view.lastFrame, /▶ \[3\] Installations/);
+  await waitForSettled(view.lastFrame);
   await session.refresh(source, { force: true });
 
   view.stdin.write("2");
