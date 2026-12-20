@@ -44,12 +44,12 @@ export interface AgentDiscovery {
   readonly unsupportedHosts: readonly UnsupportedAgentHost[];
 }
 
-const UNSUPPORTED_HOSTS: readonly UnsupportedAgentHost[] = Object.freeze([
+export const UNSUPPORTED_HOSTS: readonly UnsupportedAgentHost[] = Object.freeze([
   Object.freeze({ host: "pi", reason: "Pi documents no native agent definition file" } as const),
 ]);
 
-/** The Host fixes the directory and format; no file is offered to another Host. */
-const HOST_DIRECTORIES: readonly { readonly host: AgentHost; readonly directory: string; readonly extension: string }[] = [
+/** The Host fixes the directory and format; no file is offered to another Host. The install flow reads the same table. */
+export const HOST_DIRECTORIES: readonly { readonly host: AgentHost; readonly directory: string; readonly extension: string }[] = [
   { host: "claude", directory: ".claude/agents/", extension: ".md" },
   { host: "codex", directory: ".codex/agents/", extension: ".toml" },
   { host: "opencode", directory: ".opencode/agents/", extension: ".md" },

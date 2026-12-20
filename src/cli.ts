@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { checkAppUpdates, createAppOperations, type AppOperations, type AppUpdateCheck } from "./app-flow.js";
+import { runAgentCommand } from "./agent-cli.js";
+import { createAgentOperations, type AgentOperations } from "./agent-flow.js";
 import { appThenLines, describeAppResult, describeManualCompletion, runAppCommand } from "./app-cli.js";
 import { runMcpCommand } from "./mcp-cli.js";
 import { createMcpOperations, type McpOperations } from "./mcp-flow.js";
@@ -128,6 +130,8 @@ export interface CliDependencies {
   readonly homeDirectory?: string;
   /** Test/embedding seam for Package operations. */
   readonly packageOperations?: PackageOperations;
+  /** Test/embedding seam for Agent definition operations. */
+  readonly agentOperations?: AgentOperations;
   /** Test/embedding seam for MCP server operations. */
   readonly mcpOperations?: McpOperations;
   /** Test seam for the doctor checks: locations, environment and platform. */
@@ -171,6 +175,10 @@ const USAGE = [
   "  agent-depot app approve <name> [--yes]",
   "  agent-depot app install|update|uninstall <name> [--yes] [--manual-done]",
   "  agent-depot app uninstall <name> --forget [--yes]",
+  "  agent-depot agent discover <source-id>",
+  "  agent-depot agent list",
+  "  agent-depot agent install <source-id> <path> [--overwrite] [--yes]",
+  "  agent-depot agent remove <host> <name-or-destination> [--overwrite] [--yes]",
   "  agent-depot package list",
   "  agent-depot package discover <source-id>",
   "  agent-depot package inspect <selection> --host <host>",
@@ -244,6 +252,11 @@ const COMMANDS = new Map<string, CommandHandler>([
     output, errorOutput, dependencies.homeDirectory,
     packageOperationsFor(dependencies, operations), progress)],
   ["app", (values, { dependencies, output, progress }) => runAppCommand(values, dependencies.appOperations ?? createAppOperations({ homeDirectory: dependencies.homeDirectory }), output, progress)],
+  ["agent", (values, { operations, dependencies, output, progress }) => runAgentCommand(values,
+    dependencies.agentOperations ?? createAgentOperations({
+      ...(dependencies.homeDirectory === undefined ? {} : { homeDirectory: dependencies.homeDirectory }),
+      ...(dependencies.sourceContentAccess === undefined ? {} : { sourceContentAccess: dependencies.sourceContentAccess }),
+    }), operations, output, progress)],
   ["package", (values, { operations, dependencies, output, progress }) => runPackageCommand(values, packageOperationsFor(dependencies, operations), operations, output, progress)],
   ["mcp", (values, { operations, dependencies, output }) => runMcpCommand(values, dependencies.mcpOperations ?? createMcpOperations({
     sourceOperations: operations,
