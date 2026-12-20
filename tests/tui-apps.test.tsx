@@ -125,6 +125,11 @@ test("an App install confirmation lists every then command and runs them in orde
   assert.ok(!commands.includes("install"), "showing the preview runs no step command");
   view.stdin.write("y");
   await waitForFrame(view.lastFrame, /demo: installed/u);
-  assert.deepEqual(commands.slice(commands.indexOf("install")), ["install", "configure", "wire", "version"]);
+  await waitForSettled(view.lastFrame);
+  // The action's own version check ends the steps; the reload that follows may add its own version check of the highlighted App, so only `version` may follow.
+  const start = commands.indexOf("install");
+  const tail = commands.slice(start);
+  assert.deepEqual(tail.slice(0, 4), ["install", "configure", "wire", "version"]);
+  assert.ok(tail.slice(4).every(command => command === "version"), `unexpected commands after the steps: ${tail.slice(4).join(", ")}`);
   assert.equal((await apps.trackedApps())[0]?.installedVersion, "1.2.3");
 });
