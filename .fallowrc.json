@@ -75,6 +75,7 @@
           "src/source-refresh-session.ts",
           "src/source-state.ts",
           "src/skill-discovery.ts",
+          "src/agent-discovery.ts",
           "src/project-manifest.ts",
           "src/app-version.ts",
           "src/package-model.ts",
