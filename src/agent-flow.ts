@@ -34,6 +34,8 @@ export interface AgentInstallPlan {
   readonly destination: string;
   readonly content: string;
   readonly outcome: AgentInstallOutcome;
+  /** The Source that installed the existing file, when a conflict is an unmodified copy installed for another Source. */
+  readonly managedBySource?: string;
   /** Directories below the Host agents directory that the install would create, outermost first. */
   readonly createdDirectories: readonly string[];
 }
@@ -105,17 +107,22 @@ export function createAgentOperations(environment: AgentEnvironment = {}): Agent
     }
     const { createdDirectories, parentExists } = await missingDirectories(hostRoot, segments.slice(0, -1));
     let outcome: AgentInstallOutcome = "create";
+    let managedBySource: string | undefined;
     if (parentExists) {
       await assertInside(hostRoot, destination);
       const existing = await readRegularFile(destination);
       if (existing !== undefined) {
         const record = (await store.list()).find((entry) => entry.host === host && entry.destination === destination);
         const existingDigest = sha256(existing);
-        if (existingDigest !== candidate.digest) outcome = record?.digest === existingDigest ? "update" : "conflict";
+        if (existingDigest !== candidate.digest) {
+          const sameOrigin = record?.sourceId === source.id && record.sourcePath === candidate.path;
+          outcome = record?.digest === existingDigest && sameOrigin ? "update" : "conflict";
+          if (record?.digest === existingDigest && !sameOrigin) managedBySource = record.sourceId;
+        }
         else outcome = record?.sourceId === source.id && record.sourcePath === candidate.path && record.digest === candidate.digest ? "unchanged" : "adopt";
       }
     }
-    return { source, candidate, hostRoot, destination, content: file.content, outcome, createdDirectories };
+    return { source, candidate, hostRoot, destination, content: file.content, outcome, createdDirectories, ...(managedBySource === undefined ? {} : { managedBySource }) };
   }
 
   async function install(plan: AgentInstallPlan, options: { readonly overwrite: boolean }): Promise<AgentInstallResult> {
@@ -222,6 +229,7 @@ export function describeAgentInstallPlan(plan: AgentInstallPlan): readonly strin
     `Source: ${plan.source.id} ${plan.candidate.path}`,
     `Destination: ${plan.destination}`,
     effect[plan.outcome],
+    ...(plan.managedBySource === undefined ? [] : [`The existing file was installed from Source ${plan.managedBySource}; replacing it needs the overwrite confirmation`]),
     ...plan.createdDirectories.map((directory) => `Create directory: ${directory}`),
   ];
 }
