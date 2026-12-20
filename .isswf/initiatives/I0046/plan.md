@@ -6,25 +6,25 @@ Status: in-progress
 Origen: propuestas R3 y R4 de `.isswf/retrospectives/I0045.md`, aprobadas por el operador el 2026-12-20 ("Si y si"). El workflow "Pull request authors" falla con startup_failure en cada PR desde 2026-12-08 porque GitHub restringe `pull_request_target` en repositorios públicos; y el test del flujo de Apps ya no fija si la recarga vuelve a comprobar la versión.
 
 ## J001
-- Status: pending
+- Status: in-progress
 - Size: S (one CI job step, remove one workflow)
 - Objective: The required `identities` CI job also refuses a pull request opened by a login not in the allowlist, using the base revision's checker and allowlist (as isSWF does, `docs/en/development.md:316` in the factory), and checks the PR's commits with the base revision's checker and allowlist too; `.github/workflows/pull-request-authors.yml` is removed.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None.
-- Next step: Dispatch worker.
+- Next step: Worker A001 running; then review.
 
 ### Acceptance
 - On a pull request the `identities` job runs `check-identities.mjs account <opener login>` and `commits` from the base revision's `scripts/check-identities.mjs` with `--allowlist` pointing at the base revision's `.github/allowed-identities.json`; a PR changing the checker or the allowlist cannot allow itself; push runs keep their current behaviour; the pull_request_target workflow is gone; CI on the initiative PR is green and has no startup_failure run.
 
 ## J002
-- Status: pending
+- Status: in-progress
 - Size: S (cause of a nondeterministic reload check, then pin it)
 - Objective: Find why the App install flow's post-action reload sometimes runs a second `version` check and sometimes not (`src/app-flow.ts`, `src/tui/`), make the order deterministic in product or test code, and assert the exact command tail in `tests/tui-apps.test.tsx`.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Dispatch worker.
+- Next step: Worker A001 running; then review.
 
 ### Acceptance
 - A stated cause with discriminating evidence; `tests/tui-apps.test.tsx` asserts the exact command list after `install`; 20 consecutive `pnpm test:single tests/tui-apps.test.tsx` runs pass; full `pnpm test` passes twice in a row.
