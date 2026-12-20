@@ -54,12 +54,12 @@ Out: TUI exposure; project or local scope; Codex, OpenCode and Pi adapters; edit
 - No direct write to any Host config file (`~/.claude.json` and others).
 
 ## Checks
-Code path class: typecheck, lint, test, script-tests, skills (job); e2e and pack run in CI. Report each with the commit SHA:
-- `pnpm typecheck`
-- `pnpm lint`
-- `pnpm test:single tests/mcp-flow.test.ts` (new), `pnpm test:single tests/package-cli.test.ts` and `pnpm test:single tests/package-boundaries.test.ts` (neighbours of the shared CLI and boundaries)
-- `node /home/iseoane/Work/isSWF/tools/isswf-verify.mjs --project /home/iseoane/Work/isSWF_worktrees/agent-depot-i0038-j005 --tier job`
-New tests must name these behaviors and risks: secret never leaks, no shell, unsupported Hosts, `unknown` state, preview-only without `--yes`. TDD evidence: test-only RED commit before the modules, then GREEN.
+- Checks and expected evidence: Code path class: typecheck, lint, test, script-tests, skills (job); e2e and pack run in CI. Report each with the commit SHA:
+  - `pnpm typecheck`
+  - `pnpm lint`
+  - `pnpm test:single tests/mcp-flow.test.ts` (new), `pnpm test:single tests/package-cli.test.ts` and `pnpm test:single tests/package-boundaries.test.ts` (neighbours of the shared CLI and boundaries)
+  - `node /home/iseoane/Work/isSWF/tools/isswf-verify.mjs --project /home/iseoane/Work/isSWF_worktrees/agent-depot-i0038-j005 --tier job`
+  New tests must name these behaviors and risks: secret never leaks, no shell, unsupported Hosts, `unknown` state, preview-only without `--yes`. TDD evidence: test-only RED commit before the modules, then GREEN.
 
 ## Dependencies, risks, pending decisions
 Depends on J002 (completed). Runs in parallel with J003. Risks: leaking a secret through preview or error text; a Source entry abusing `command`; merge conflicts in `src/cli.ts` with J004 later. No pending decisions.
