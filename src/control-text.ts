@@ -7,7 +7,7 @@ const UNSAFE_PATTERN = "(?!\\u200D)[\\p{Cc}\\p{Cf}\\u2028\\u2029]";
 const UNSAFE_CHARACTER = new RegExp(UNSAFE_PATTERN, "u");
 /** Text shaped like an escape we print (`x1b`, `u202e`, `u{1f600}`), ignoring case. */
 export const ESCAPE_TEXT = "x[0-9a-f]{2}|u[0-9a-f]{4}|u\\{[0-9a-f]{1,6}\\}";
-// A backslash run before text shaped like an escape we print (`\x1b`, `‮`, `\u{1f600}`), or before a character we escape.
+// A backslash run before text shaped like an escape we print (`\x1b`, `\u202e`, `\u{1f600}`), or before a character we escape.
 const ESCAPABLE = new RegExp(`(\\\\+)(?:(${ESCAPE_TEXT})|(?=${UNSAFE_PATTERN}))|${UNSAFE_PATTERN}`, "giu");
 
 /** Whether `escape` (`x1b`, `u202e`, `u{1f600}`) names a character that is printed as an escape. */
@@ -17,7 +17,7 @@ export function namesEscapedCharacter(escape: string): boolean {
 }
 
 /**
- * `text` with control, format and line-separator characters replaced by visible escapes (`\x1b`, `‮`). A backslash run right
+ * `text` with control, format and line-separator characters replaced by visible escapes (`\x1b`, `\u202e`). A backslash run right
  * before text that looks like one of those escapes is doubled, so a typed `\x1b` cannot pass for a real ESC; other backslashes,
  * such as those of a Windows path, are left alone. Not idempotent: escape text once, where it enters a view.
  */
