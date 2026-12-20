@@ -52,12 +52,12 @@ Out: any install, removal, state or manifest change (J004); CLI and TUI exposure
 - `pnpm typecheck`, `pnpm lint`, `pnpm test` and `isswf-verify --tier job` pass; new module registered in a fallow zone.
 
 ## Checks
-Code path class: typecheck, lint, test, script-tests, skills (job); e2e and pack run in CI. Report each with the commit SHA:
-- `pnpm typecheck`
-- `pnpm lint`
-- `pnpm test:single tests/agent-discovery.test.ts` (new) and `pnpm test:single tests/skill-discovery.test.ts` (consumer of the shared exclusions and parser)
-- `node /home/iseoane/Work/isSWF/tools/isswf-verify.mjs --project /home/iseoane/Work/isSWF_worktrees/agent-depot-i0038-j003 --tier job`
-New tests must name these behaviors: per-Host format acceptance, rejection with a reason, no cross-Host offer, Pi unsupported, Package `agents/` not a loose candidate. TDD evidence: a test-only RED commit before the module, then GREEN.
+- Checks and expected evidence: Code path class: typecheck, lint, test, script-tests, skills (job); e2e and pack run in CI. Report each with the commit SHA:
+  - `pnpm typecheck`
+  - `pnpm lint`
+  - `pnpm test:single tests/agent-discovery.test.ts` (new) and `pnpm test:single tests/skill-discovery.test.ts` (consumer of the shared exclusions and parser)
+  - `node /home/iseoane/Work/isSWF/tools/isswf-verify.mjs --project /home/iseoane/Work/isSWF_worktrees/agent-depot-i0038-j003 --tier job`
+  New tests must name these behaviors: per-Host format acceptance, rejection with a reason, no cross-Host offer, Pi unsupported, Package `agents/` not a loose candidate. TDD evidence: a test-only RED commit before the module, then GREEN.
 
 ## Dependencies, risks, pending decisions
 Depends on J002 (completed). Risks: claiming Package-carried agents as loose ones; accepting files the Host would not load. No pending decisions.
