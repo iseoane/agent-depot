@@ -21,6 +21,140 @@ export interface McpDiscovery {
   readonly rejected: readonly McpRejection[];
 }
 
-export function discoverMcpServers(_files: readonly SourceContentFile[]): McpDiscovery {
-  throw new Error("not implemented");
+/** A server name becomes a Host CLI argument, so it cannot start with `-`. */
+export const MCP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
+
+const MCP_FILE = ".mcp.json";
+const REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u;
+const SHELL_SYNTAX = /[\s;&|<>$`"'*?(){}[\]!#]/u;
+const STDIO_KEYS: ReadonlySet<string> = new Set(["type", "command", "args", "env"]);
+const REMOTE_KEYS: ReadonlySet<string> = new Set(["type", "url", "headers"]);
+
+class Rejection extends Error {}
+
+/** Reads the root `.mcp.json` of a Source snapshot; the file is untrusted input. */
+export function discoverMcpServers(files: readonly SourceContentFile[]): McpDiscovery {
+  const file = files.find((candidate) => candidate.path === MCP_FILE);
+  if (file === undefined) {
+    return { servers: [], rejected: [] };
+  }
+  let entries: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(file.content);
+    const servers = isRecord(parsed) ? parsed.mcpServers : undefined;
+    if (!isRecord(servers)) {
+      return { servers: [], rejected: [{ name: MCP_FILE, reason: "no mcpServers object" }] };
+    }
+    entries = servers;
+  } catch {
+    return { servers: [], rejected: [{ name: MCP_FILE, reason: "not valid JSON" }] };
+  }
+  const servers: McpServerDeclaration[] = [];
+  const rejected: McpRejection[] = [];
+  for (const [name, entry] of Object.entries(entries)) {
+    try {
+      servers.push(parseEntry(name, entry));
+    } catch (error) {
+      if (!(error instanceof Rejection)) throw error;
+      rejected.push({ name, reason: error.message });
+    }
+  }
+  return { servers, rejected };
+}
+
+function parseEntry(name: string, entry: unknown): McpServerDeclaration {
+  if (!MCP_NAME_PATTERN.test(name)) {
+    throw new Rejection("the name must start with a letter or digit and use letters, digits, `_`, `.` or `-` (at most 64)");
+  }
+  if (!isRecord(entry)) {
+    throw new Rejection("the entry is not an object");
+  }
+  const type = entry.type ?? "stdio";
+  if (type === "stdio") {
+    return parseStdio(name, entry);
+  }
+  if (type === "http" || type === "sse") {
+    return parseRemote(name, type, entry);
+  }
+  throw new Rejection("unknown shape: type must be stdio, http or sse");
+}
+
+function parseStdio(name: string, entry: Record<string, unknown>): McpServerDeclaration {
+  rejectUnknownKeys(entry, STDIO_KEYS);
+  const { command, args } = entry;
+  if (typeof command !== "string" || command === "") {
+    throw new Rejection("stdio command must be a non-empty string");
+  }
+  if (SHELL_SYNTAX.test(command)) {
+    throw new Rejection("command must be the executable only, with arguments in args; shell strings are refused");
+  }
+  if (args !== undefined && !(Array.isArray(args) && args.every((arg) => typeof arg === "string"))) {
+    throw new Rejection("args must be an array of strings");
+  }
+  const variables = referencedVariables(entry.env, "env");
+  return {
+    name,
+    transport: "stdio",
+    target: [command, ...(args ?? [])].join(" "),
+    variables,
+    config: { type: "stdio", command, ...(args === undefined ? {} : { args }), ...(entry.env === undefined ? {} : { env: entry.env }) },
+  };
+}
+
+function parseRemote(name: string, type: "http" | "sse", entry: Record<string, unknown>): McpServerDeclaration {
+  rejectUnknownKeys(entry, REMOTE_KEYS);
+  const { url } = entry;
+  if (typeof url !== "string") {
+    throw new Rejection(`${type} url must be a string`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Rejection(`${type} url is not a valid URL`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Rejection(`${type} url must use http or https`);
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "") {
+    throw new Rejection("url cannot carry credentials or a query string; pass secrets as headers with ${NAME} references");
+  }
+  const variables = referencedVariables(entry.headers, "headers");
+  return {
+    name,
+    transport: type,
+    target: url,
+    variables,
+    config: { type, url, ...(entry.headers === undefined ? {} : { headers: entry.headers }) },
+  };
+}
+
+/** Accepts only `${NAME}` values and returns the variable names; the rejection never echoes a value. */
+function referencedVariables(table: unknown, field: "env" | "headers"): readonly string[] {
+  if (table === undefined) {
+    return [];
+  }
+  if (!isRecord(table)) {
+    throw new Rejection(`${field} must be an object`);
+  }
+  const names: string[] = [];
+  for (const [key, value] of Object.entries(table)) {
+    const match = typeof value === "string" ? REFERENCE.exec(value) : null;
+    if (match === null) {
+      throw new Rejection(`${field} ${JSON.stringify(key)} must be exactly a \${NAME} environment-variable reference`);
+    }
+    if (!names.includes(match[1]!)) names.push(match[1]!);
+  }
+  return names;
+}
+
+function rejectUnknownKeys(entry: Record<string, unknown>, allowed: ReadonlySet<string>): void {
+  const unknown = Object.keys(entry).find((key) => !allowed.has(key));
+  if (unknown !== undefined) {
+    throw new Rejection(`unknown shape: unsupported key ${JSON.stringify(unknown)}`);
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
