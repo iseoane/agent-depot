@@ -184,6 +184,8 @@ agent-depot install --scope user-global --source builtin:agent-depot --skill age
 # Only for an explicitly reviewed, untracked real-directory conflict:
 agent-depot install --scope project --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
 agent-depot install --scope project --manifest --portable-v1 --yes
+# Under another name, when it collides with an existing Skill:
+agent-depot install --scope user-global --source git:<source-id> --skill <path> --as <new-name> --host claude --version latest --portable-v1 --yes
 # A manifest selection whose destination already holds different content:
 agent-depot install --scope project --manifest --portable-v1 --overwrite --yes
 
@@ -493,6 +495,29 @@ recovery: a process crash after the original was moved can leave the retained
 
 External installation methods run only after the filesystem and selected-scope state
 transaction succeeds.
+
+#### Install under another name
+
+When a Skill collides with one you already have, install it under an alias instead of
+replacing it:
+
+```sh
+agent-depot install --scope user-global --source git:<source-id> --skill skills/review \
+  --as review-strict --host claude --version latest --portable-v1 --yes
+```
+
+The alias is a lowercase kebab-case name of 1 to 64 characters. The Skill is installed
+at `.agents/skills/<alias>` with only the `name:` value of its `SKILL.md` rewritten to
+the alias, and the Claude link uses the alias too. The preview shows the alias, the
+folder, the link and the name rewrite. Agent Depot refuses an invalid alias, an alias
+that is an existing folder or another managed installation, an App-owned Skill under
+either name, and `--as` together with `--manifest`.
+
+The alias stays with the installation. An update writes the alias folder with only the
+new `name:` rewritten, and `update check` reports it as current right after; a local
+edit still needs the overwrite confirmation. Removal and Host add or remove act on the
+alias folder and its link, never on a Skill directory named after the original. The
+project manifest and Profiles keep the alias.
 
 #### The project manifest
 
@@ -1112,7 +1137,8 @@ evidence. If Agent Depot verifies the checkout identity but finds local changes,
 can display the manifest version from `HEAD` but cannot use that checkout for update
 comparison. If it cannot verify the checkout root, origin, or `HEAD`, the installed
 version is unavailable. In either case, the update status is `cannot assess`, not
-`current`.
+`current`. When the installed commit is no longer in the Source, for example after its
+history was rewritten, the update check compares the manifest versions instead.
 
 An update records a new version only when the Host state changed in a way Agent
 Depot can verify, meaning the two observations agree on a version or a
@@ -1391,7 +1417,7 @@ Keys per view (prompts also accept `Esc` to cancel and `y`/`n` to confirm):
 | View | Keys |
 | --- | --- |
 | Sources | `j`/`k` move through Git Sources and App recipes. `Enter` opens the Catalog for a Git Source or previews/approves an App recipe. Approval does not install the App. `n` adds a Git Source or guides recipe authoring; `r` refreshes Sources or reloads recipe status; `d` removes. `space`/`a` mark Git Sources only. Refresh previews show every selected Source; review every physical row before `y`. `n` cancels. |
-| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip or `o` overwrite before writing anything. `/` filters and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
+| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip, `o` overwrite or `r` install under a new name before writing anything; `r` checks the name and previews the alias install, and applies only to that Skill. `/` filters and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
 | Installations | `Enter`/arrows expand and collapse. On user-global rows, `u` starts an App or managed Skill uninstall, or removes an unmanaged Skill; project Skills cannot be removed. `h` or `i` adds Hosts to a user-global Skill installation, and `A` or `Enter` adopts an unmanaged Skill. `space` marks a leaf and `a` marks all visible leaves; bulk actions skip project installations with a reason. On an App row, `u` previews uninstall and `h` selects setup/teardown; changed recipes must be approved again before commands run. On a Package row, `i` previews the frozen install plan and runs it, approving the receipt first when it is missing; `Enter` approves the install declaration only, `U` updates, `u` uninstalls, and `f` forgets the selection record. Each of these opens its own panel, which pages when it is taller than the terminal: arrows or PageUp/PageDown move by a visible page, `j`/`k` by one row, and `Review N of M` with the row window shows where you are. `y` and `n` answer from any page. Package rows are not markable for bulk actions. |
 | Updates | Updates are grouped by Source, with Packages and Skills below each Source and Apps last; every group starts collapsed. `→`/`←` and `Enter` expand and collapse a group, and `←` on a row selects its group. `space` marks an update, or every available update in the highlighted group, even when it is collapsed. `a` marks all available updates, and `t`/`p`/`g` selects all, project, or user-global scope. `u` previews the marked rows from anywhere, and `Enter` on an update row does too; neither applies updates. `r` checks again, and `Enter` or `→`/`←` on the "cannot be checked" line fold or unfold it. In a preview, arrows or PageUp/PageDown move by a visible page and `j`/`k` move one row. Review every row before `y`; `n` cancels. Unknown rows are informational. Packages and Apps are user-global only; Packages need action approval before update execution. |
 | Profile | Press `e` to export or `i` to import. See [Profile workflow](#profile-workflow) for navigation, selection, previews, and cancellation. |

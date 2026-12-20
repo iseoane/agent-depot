@@ -196,6 +196,8 @@ agent-depot install --scope user-global --source builtin:agent-depot --skill age
 # Solo para un conflicto de directorio real sin seguimiento que hayas revisado explícitamente:
 agent-depot install --scope project --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
 agent-depot install --scope project --manifest --portable-v1 --yes
+# Con otro nombre, cuando choca con un Skill existente:
+agent-depot install --scope user-global --source git:<source-id> --skill <path> --as <nuevo-nombre> --host claude --version latest --portable-v1 --yes
 # Una selección del manifiesto cuyo destino ya tiene contenido distinto:
 agent-depot install --scope project --manifest --portable-v1 --overwrite --yes
 
@@ -523,6 +525,31 @@ retenido sin un estado de reemplazo garantizado. Para recuperar:
 
 Los métodos de instalación externos se ejecutan solo después de que la transacción del
 sistema de archivos y del estado del ámbito seleccionado haya tenido éxito.
+
+#### Instalar con otro nombre
+
+Cuando un Skill choca con uno que ya tienes, puedes instalarlo con un alias en lugar de
+reemplazarlo:
+
+```sh
+agent-depot install --scope user-global --source git:<source-id> --skill skills/review \
+  --as review-strict --host claude --version latest --portable-v1 --yes
+```
+
+El alias es un nombre en kebab-case en minúsculas de 1 a 64 caracteres. El Skill se
+instala en `.agents/skills/<alias>` con solo el valor `name:` de su `SKILL.md`
+reescrito al alias, y el enlace de Claude también usa el alias. La previsualización
+muestra el alias, la carpeta, el enlace y la reescritura del nombre. Agent Depot rechaza
+un alias no válido, un alias que ya es una carpeta existente u otra instalación
+gestionada, un Skill propiedad de una App con cualquiera de los dos nombres, y `--as`
+junto con `--manifest`.
+
+El alias se mantiene con la instalación. Una actualización escribe la carpeta del alias
+reescribiendo solo el nuevo `name:`, y `update check` la da por actualizada justo
+después; una edición local sigue necesitando la confirmación de sobrescritura. La
+eliminación y añadir o quitar Hosts actúan sobre la carpeta del alias y su enlace, nunca
+sobre un directorio de Skill con el nombre original. El manifiesto de proyecto y los
+Profiles conservan el alias.
 
 #### El manifiesto de proyecto
 
@@ -1180,7 +1207,9 @@ de commit verificada. Si Agent Depot verifica la identidad del checkout, pero de
 cambios locales, puede mostrar la versión del manifiesto de `HEAD`, pero no comparar
 el checkout para buscar actualizaciones. Si no puede verificar la raíz, el origen o
 `HEAD`, la versión instalada no está disponible. En ambos casos, el estado de
-actualización es `cannot assess`, no `current`.
+actualización es `cannot assess`, no `current`. Cuando el commit instalado ya no está
+en la Source, por ejemplo porque se reescribió su historial, la comprobación de
+actualizaciones compara en su lugar las versiones del manifiesto.
 
 Una actualización registra una versión nueva solo cuando el estado del Host cambió de
 una forma que Agent Depot puede verificar, es decir, cuando las dos observaciones
@@ -1485,7 +1514,7 @@ confirmar):
 | Vista | Teclas |
 | --- | --- |
 | Sources | `j`/`k` recorren Sources de Git y App recipes. `Enter` abre el Catalog para una Source de Git o previsualiza/aprueba una App recipe. Aprobarla no instala la App. `n` añade una Source de Git o guía la creación de recipes; `r` refresca Sources o recarga el estado de las recipes; `d` elimina. `space`/`a` solo marcan Sources de Git. Las previsualizaciones de refresco muestran todas las Sources seleccionadas; revisa cada fila física antes de `y`. `n` cancela. |
-| Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. Una instalación en colisión pide `s` omitir u `o` sobrescribir antes de escribir nada. `/` filtra y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
+| Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. Una instalación en colisión pide `s` omitir, `o` sobrescribir o `r` instalar con otro nombre antes de escribir nada; `r` comprueba el nombre y previsualiza la instalación con alias, y solo se aplica a ese Skill. `/` filtra y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
 | Installations | `Enter`/flechas expanden y contraen. En filas globales de usuario, `u` inicia la desinstalación de una App o de un Skill gestionado, o elimina un Skill no gestionado; los Skills de proyecto no se pueden eliminar. `h` o `i` añade Hosts a una instalación de Skill global de usuario, y `A` o `Enter` adopta un Skill no gestionado. `space` marca una hoja y `a` marca todas las hojas visibles; las acciones por lotes omiten las instalaciones de proyecto con un motivo. En una fila de App, `u` previsualiza la desinstalación y `h` selecciona setup/teardown; las recipes modificadas deben aprobarse de nuevo antes de ejecutar comandos. En una fila de Package, `i` previsualiza el plan de instalación congelado y lo ejecuta, aprobando antes el recibo si falta; `Enter` solo aprueba la declaración de instalación, `U` actualiza, `u` desinstala y `f` olvida el registro de selección. Cada una abre su propio panel, que se pagina cuando es más alto que el terminal: las flechas o PageUp/PageDown avanzan una página visible, `j`/`k` una fila, y `Review N of M` con la ventana de filas indica dónde estás. `y` y `n` responden desde cualquier página. Las filas de Package no se pueden marcar para acciones por lotes. |
 | Updates | Las actualizaciones se agrupan por Source, con Packages y Skills bajo cada Source y las Apps al final; cada grupo empieza contraído. `→`/`←` y `Enter` expanden y contraen un grupo, y `←` sobre una fila selecciona su grupo. `space` marca una actualización, o todas las actualizaciones disponibles del grupo resaltado, aunque esté contraído. `a` marca todas las actualizaciones disponibles, y `t`/`p`/`g` selecciona todo, el ámbito de proyecto o el global de usuario. `u` previsualiza las filas marcadas desde cualquier lugar, y `Enter` sobre una fila de actualización también; ninguna aplica actualizaciones. `r` vuelve a comprobar, y `Enter` o `→`/`←` sobre la línea "cannot be checked" la pliegan o despliegan. En una previsualización, las flechas o PageUp/PageDown avanzan una página visible y `j`/`k` una fila. Revisa todas las filas antes de `y`; `n` cancela. Las filas desconocidas son informativas. Packages y Apps son solo globales de usuario; los Packages necesitan aprobación de acción antes de ejecutar una actualización. |
 | Profile | Pulsa `e` para exportar o `i` para importar. Consulta el [flujo de Profile](#flujo-de-profile) para ver la navegación, la selección, las previsualizaciones y las cancelaciones. |
