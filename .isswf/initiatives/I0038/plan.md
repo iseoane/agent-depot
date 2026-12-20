@@ -1,7 +1,7 @@
 # I0038: Agentes y servidores MCP como categorías gestionadas
 
 Type: enhancement
-Status: in-progress
+Status: completed
 
 Decisión del operador (2026-12-06): dar categoría propia a las definiciones de agentes y a los servidores MCP; las aplicaciones CLI no son categoría propia porque ya son Apps. Origen: `docs/research/host-resource-compatibility.md` (aplazados de V1).
 
@@ -53,16 +53,19 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - merge risk: medium (V002)
 
 ## J004
-- Status: in-progress
+- Status: completed
 - Size: M (new write flow with preview, confirmation and removal)
 - Objective: Install and remove an Agent definition user-global (`~/.claude/agents`, `~/.codex/agents`, `~/.config/opencode/agents`) through a core flow with preview then confirm, using `path-safety.ts` and `atomic-file.ts`, exposed in the CLI and TUI.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Worker A001 running; then review.
+- Next step: None.
 
 ### Acceptance
 - Sandbox tests show install and removal stay in the Host directory; a same-name definition with different content is refused unless the user confirms overwrite; removal deletes only the managed file; the CLI needs `--yes` and the TUI shows the preview.
+
+### Evidence
+- V001 inconclusive (S1 CLI escaping, S2 managed-copy update) fixed in A003; V002 pass with S1 literal U+202E in comments and S2 other-Source replace fixed in A004; V003 pass at the J004 head; coordinator merged initiative/I0038 into the job before review (A002) and replayed the A001 TDD pairs; merged into initiative/I0038 as f8401e7; initiative PR #16 merged after manual CI run 50630531519 (check with e2e, windows, audit, pack, identities all green); close verification at 2d323f3523ff42372d76fa12e3a0563c6ffc7a6c: all seven checks passed.
 
 ## J005
 - Status: completed
