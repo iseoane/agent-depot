@@ -4,6 +4,7 @@ import type { AgentCandidate, AgentDiscovery } from "./agent-discovery.js";
 import { NO_PROGRESS, type Progress } from "./progress.js";
 import { SourceNotFoundError, type Source, type SourceOperations } from "./sources.js";
 import { CliUsageError } from "./usage-error.js";
+import { quoteText } from "./preview-model.js";
 
 export const AGENT_USAGE = "Usage: agent-depot agent discover <source-id>; agent list; agent install <source-id> <path> [--overwrite] [--yes]; agent remove <host> <name-or-destination> [--overwrite] [--yes] (without --yes they only preview)";
 
@@ -113,7 +114,7 @@ function requireCandidate(discovery: AgentDiscovery, sourcePath: string, sourceI
   const candidate = discovery.candidates.find((entry) => entry.path === sourcePath);
   if (candidate) return candidate;
   const rejection = discovery.rejections.find((entry) => entry.path === sourcePath);
-  throw new Error(`No Agent definition at ${JSON.stringify(sourcePath)} in Source ${sourceId}${rejection ? `: ${rejection.reason}` : "; run `agent-depot agent discover` to list them"}`);
+  throw new Error(escapeControlText(`No Agent definition at ${quoteText(sourcePath)} in Source ${sourceId}${rejection ? `: ${rejection.reason}` : "; run `agent-depot agent discover` to list them"}`));
 }
 
 async function findSource(sources: SourceOperations, sourceId: string): Promise<Source> {

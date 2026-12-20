@@ -104,7 +104,7 @@ test("preview viewport wraps complete long terms and responds to the latest term
 });
 
 test("preview viewport offsets preserve grapheme text through CJK, combining marks and emoji wraps", () => {
-  const line = `Source git:界e\u0301👩‍💻-${"repeat/".repeat(20)}`;
+  const line = `Source git:界e\u0301👩\u200d💻-${"repeat/".repeat(20)}`;
   const first = previewViewport([line], 0, 17, 40, CONFIRM);
   const continuation = previewViewport([line], first.total - 1, 17, 40, CONFIRM);
   const rows = new Map<number, string>();

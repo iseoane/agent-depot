@@ -1035,7 +1035,7 @@ for (const size of PREVIEW_SIZES) {
 
 test("an export row with invisible characters is measured as shown, so it stays within the reserved rows", async t => {
   const f = await fixture(t);
-  const name = `demo${"‮".repeat(30)}end`;
+  const name = `demo${"\u202e".repeat(30)}end`;
   await writeFile(path.join(f.directory, "demo.json"), JSON.stringify({ ...recipe, name }));
   const view = f.view;
   const rows = 17;
