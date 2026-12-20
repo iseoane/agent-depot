@@ -52,8 +52,7 @@ const NO_STEPS: readonly (readonly string[])[] = Object.freeze([]);
 
 /**
  * The one place that knows each host CLI's grammar, verified against the
- * installed CLIs in `.scratch/packages/arena/host-cli-verbs.md`. V1 uses the
- * scoped verb for every action. Select and forget run nothing.
+ * installed host CLIs. V1 uses the scoped verb for every action. Select and forget run nothing.
  */
 export const HOST_STEP_TEMPLATES: HostStepTemplates = Object.freeze({
   pi: Object.freeze({
@@ -180,8 +179,8 @@ function stepTemplateInput(
 
 /**
  * Every recorded coordinate an action may change. V1 uses the scoped verb for
- * every action, verified in `.scratch/packages/arena/host-cli-verbs.md`, so that
- * is the selection's own coordinates. Flip `HOST_WIDE_UPDATE` for a host when a
+ * every action, verified against the installed host CLIs, so that is the
+ * selection's own coordinates. Flip `HOST_WIDE_UPDATE` for a host when a
  * host-wide verb like `pi update --extensions` is chosen; this function then
  * returns every recorded coordinate of that host.
  */

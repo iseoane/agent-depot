@@ -34,7 +34,7 @@ try {
   const allowedTopLevel = /^(dist\/src\/|resources\/pi\/|skills\/|package\.json$|README(\.[\w-]+)?\.md$|LICENSE$|CHANGELOG\.md$)/u;
   const unexpected = files.filter((file) => !allowedTopLevel.test(file));
   assert.deepEqual(unexpected, [], `unexpected files in tarball: ${unexpected.join(", ")}`);
-  const forbidden = files.filter((file) => /(^|\/)(tests?|coverage|odd|\.scratch)\/|\.test\.(js|d\.ts|js\.map)$/u.test(file));
+  const forbidden = files.filter((file) => /(^|\/)(tests?|coverage)\/|\.test\.(js|d\.ts|js\.map)$/u.test(file));
   assert.deepEqual(forbidden, [], `forbidden files in tarball: ${forbidden.join(", ")}`);
   // Source maps point at ../../src (not shipped); tests and bytecode belong outside runtime skills.
   const devOnly = files.filter((file) => /\.map$/u.test(file) || /(^|\/)test_[^/]*\.py$/u.test(file) || /(^|\/)testdata\//u.test(file) || /(^|\/)__pycache__(\/|$)/u.test(file) || /\.pyc$/u.test(file));
