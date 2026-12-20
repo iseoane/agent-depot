@@ -18,16 +18,21 @@ Origen: propuestas R3 y R4 de `.isswf/retrospectives/I0045.md`, aprobadas por el
 - On a pull request the `identities` job runs `check-identities.mjs account <opener login>` and `commits` from the base revision's `scripts/check-identities.mjs` with `--allowlist` pointing at the base revision's `.github/allowed-identities.json`; a PR changing the checker or the allowlist cannot allow itself; push runs keep their current behaviour; the pull_request_target workflow is gone; CI on the initiative PR is green and has no startup_failure run.
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: S (cause of a nondeterministic reload check, then pin it)
 - Objective: Find why the App install flow's post-action reload sometimes runs a second `version` check and sometimes not (`src/app-flow.ts`, `src/tui/`), make the order deterministic in product or test code, and assert the exact command tail in `tests/tui-apps.test.tsx`.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Worker A001 running; then review.
+- Next step: None.
 
 ### Acceptance
 - A stated cause with discriminating evidence; `tests/tui-apps.test.tsx` asserts the exact command list after `install`; 20 consecutive `pnpm test:single tests/tui-apps.test.tsx` runs pass; full `pnpm test` passes twice in a row.
+
+### Evidence
+
+- J002 A001 0a784e1; V001 pass; full pnpm test twice 1830/0
+- merge risk: low (V001)
 
 ## Decisions
 - Operator 2026-12-20: accept R1-R4 of the I0045 retrospective; R4 as option 4, move the PR author check into the required identities job and drop the pull_request_target workflow ("Si y si").
