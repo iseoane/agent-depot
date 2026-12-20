@@ -186,15 +186,40 @@ test("hostile Source text never reaches list, discover or the no-definition erro
   const base = await mkdtemp(path.join(tmpdir(), "agent-depot-agent-cli-"));
   t.after(() => rm(base, { recursive: true, force: true }));
   const hostile = `${String.fromCodePoint(0x9b)}${String.fromCodePoint(0x202e)}${String.fromCodePoint(0x2028)}`;
-  const content = `---\nname: evil\ndescription: ${hostile}d\n---\nx\n`;
-  const access: SourceContentAccess = { readSnapshot: async () => [{ path: `.claude/agents/e${hostile}.md`, content }, { path: `.claude/agents/b${hostile}.md`, content: "none\n" }] };
+  const bodyHostile = `${String.fromCodePoint(0x202e)}${String.fromCodePoint(0x9b)}`;
+  const badPath = `.claude/agents/b"${String.fromCodePoint(0x1b)}${hostile}.md`;
+  const content = `---\nname: evil\ndescription: ${bodyHostile}d\n---\nx\n`;
+  const namedContent = `---\nname: n${bodyHostile}\ndescription: d\n---\nx\n`;
+  const files = [
+    { path: `.claude/agents/e${hostile}.md`, content },
+    { path: ".claude/agents/named.md", content: namedContent },
+    { path: badPath, content: "none\n" },
+  ];
+  const access: SourceContentAccess = { readSnapshot: async () => files };
   const agents = createAgentOperations({ homeDirectory: path.join(base, "home"), stateDirectory: path.join(base, "state"), sourceContentAccess: access });
-  const sources = { listSources: async () => [source] } as unknown as SourceOperations;
-  const lines: string[] = [];
-  await runAgentCommand(["discover", source.id], agents, sources, (line) => lines.push(line));
-  await runAgentCommand(["list"], agents, sources, (line) => lines.push(line));
+  const sources = { listSources: async () => [source], refreshSource: async () => source } as unknown as SourceOperations;
   const unsafe = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
-  for (const line of lines) assert.doesNotMatch(line.replace(/\t/gu, ""), unsafe);
-  assert.equal(lines.length, 3);
-  await assert.rejects(runAgentCommand(["install", source.id, `.claude/agents/b${hostile}.md`], agents, sources, () => undefined), (error: Error) => !unsafe.test(error.message));
+  const collect = async (...args: string[]) => {
+    const lines: string[] = [];
+    const code = await runAgentCommand(args, agents, sources, (line) => lines.push(line));
+    for (const line of lines) assert.doesNotMatch(line.replace(/\t/gu, ""), unsafe);
+    return { code, lines };
+  };
+  const discovered = await collect("discover", source.id);
+  assert.equal(discovered.lines.filter((line) => line.startsWith("Agent claude ")).length, 2, discovered.lines.join("\n"));
+  assert.equal(discovered.lines.filter((line) => line.startsWith("Rejected ")).length, 1);
+  assert.equal((await collect("list")).lines.length, 0);
+  const installed = await collect("install", source.id, `.claude/agents/e${hostile}.md`, "--yes");
+  assert.equal(installed.code, 0, installed.lines.join("\n"));
+  const named = await collect("install", source.id, ".claude/agents/named.md", "--yes");
+  assert.equal(named.code, 0, named.lines.join("\n"));
+  const listed = await collect("list");
+  assert.equal(listed.lines.length, 2, listed.lines.join("\n"));
+  assert.ok(listed.lines.some((line) => line.includes("\\x9b\\u202e\\u2028")), listed.lines.join("\n"));
+  assert.ok(listed.lines.some((line) => line.includes("n\\u202e\\x9b")), listed.lines.join("\n"));
+  await assert.rejects(runAgentCommand(["install", source.id, badPath], agents, sources, () => undefined), (error: Error) => {
+    assert.doesNotMatch(error.message, unsafe);
+    assert.ok(error.message.includes(String.raw`b\"\x1b\x9b\u202e\u2028.md`), error.message);
+    return true;
+  });
 });

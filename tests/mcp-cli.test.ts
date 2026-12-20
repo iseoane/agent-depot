@@ -114,6 +114,20 @@ test("mcp discover prints no raw control, bidi or line-separator character from 
   assert.match(lines[2]!, /unsupported key "k\\x9b\\u202e\\u2028z"/u);
 });
 
+test("mcp discover prints a key with a quote or ESC once-escaped, not with doubled backslashes", async () => {
+  const key = `a"b${String.fromCodePoint(0x1b)}c`;
+  const hostile = discoverMcpServers([{ path: ".mcp.json", content: JSON.stringify({ mcpServers: {
+    envKey: { command: "npx", env: { [key]: "literal" } },
+    unknownKey: { command: "npx", [key]: 1 },
+  } }) }]);
+  const f = fixture();
+  const lines: string[] = [];
+  await runMcpCommand(["discover", "src"], { ...f.mcp, discover: async () => hostile }, (line) => lines.push(line));
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0]!.includes(String.raw`env "a\"b\x1bc" must be`), lines[0]);
+  assert.ok(lines[1]!.includes(String.raw`unsupported key "a\"b\x1bc"`), lines[1]);
+});
+
 test("mcp discover prints no raw unsafe character from a server name, target or variable list", async () => {
   const f = fixture();
   const server = { name: `n${hostileKey()}`, transport: "stdio" as const, target: commandLine([`t${hostileKey()}`]), variables: [`v${hostileKey()}`], config: { command: "x" } };
