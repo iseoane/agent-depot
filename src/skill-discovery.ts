@@ -49,6 +49,16 @@ const TEST_TREE_SEGMENTS = Object.freeze(["tests", "test", "__tests__", "fixture
 const unmanagedMirrorSegments = new Set(UNMANAGED_HOST_MIRROR_SEGMENTS);
 const testTreeSegments = new Set(TEST_TREE_SEGMENTS);
 
+/**
+ * Whether a directory path falls in a tree discovery never offers from: a
+ * lifecycle or unmanaged-mirror segment anywhere, or a test tree among the
+ * `testTreeAncestors` (the Skill's own directory may be named `test`).
+ */
+export function isExcludedDiscoveryTree(segments: readonly string[], testTreeAncestors: readonly string[]): boolean {
+  return segments.some((segment) => excludedLifecycleSegments.has(segment) || unmanagedMirrorSegments.has(segment))
+    || testTreeAncestors.some((segment) => testTreeSegments.has(segment));
+}
+
 export interface SkillCandidate {
   readonly sourceId: string;
   /** POSIX path to the directory containing SKILL.md, relative to the Source root. */
@@ -230,8 +240,7 @@ export async function discoverSkillsFromSources(
 
       const directoryPath = path.posix.dirname(normalizedPath);
       const segments = directoryPath === "." ? [] : directoryPath.split("/");
-      if (segments.some((segment) => excludedLifecycleSegments.has(segment) || unmanagedMirrorSegments.has(segment))
-        || segments.slice(0, -1).some((segment) => testTreeSegments.has(segment))) {
+      if (isExcludedDiscoveryTree(segments, segments.slice(0, -1))) {
         continue;
       }
 
@@ -392,14 +401,18 @@ function readFrontmatterEntry(lines: readonly string[], index: number, values: M
   return index + 1;
 }
 
-/** Parses the required YAML frontmatter fields without evaluating arbitrary YAML. */
-export function parseSkillFrontmatter(content: string): { name: string; description: string } | undefined {
+/** Reads the top-level scalar frontmatter entries without evaluating arbitrary YAML; undefined when absent or malformed. */
+export function parseFrontmatterValues(content: string): ReadonlyMap<string, string | boolean> | undefined {
   const lines = content.replace(/^\uFEFF/u, "").replace(/\r\n?/gu, "\n").split("\n");
   if (!/^---\s*$/u.test(lines[0] ?? "")) {
     return undefined;
   }
+  return readFrontmatterValues(lines);
+}
 
-  const values = readFrontmatterValues(lines);
+/** Parses the required YAML frontmatter fields without evaluating arbitrary YAML. */
+export function parseSkillFrontmatter(content: string): { name: string; description: string } | undefined {
+  const values = parseFrontmatterValues(content);
   if (!values) {
     return undefined;
   }
@@ -709,7 +722,7 @@ async function safePathKind(candidate: string): Promise<"directory" | "file" | "
   }
 }
 
-function normalizeSourcePath(candidate: string): string | undefined {
+export function normalizeSourcePath(candidate: string): string | undefined {
   if (typeof candidate !== "string" || candidate.length === 0 || candidate.includes("\\")) {
     return undefined;
   }

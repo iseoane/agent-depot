@@ -81,14 +81,35 @@ const EXCLUDED_LIFECYCLE_SEGMENTS = new Set([
   "retired",
 ]);
 
+const AGENT_DEFINITION_FILES: readonly { readonly directory: string; readonly extension: string }[] = [
+  { directory: ".claude/agents/", extension: ".md" },
+  { directory: ".codex/agents/", extension: ".toml" },
+  { directory: ".opencode/agents/", extension: ".md" },
+];
+
+/** An Agent definition file below a Host-native agents directory at the Source root. */
+function isAgentDefinitionFile(relativePath: string, scopeDirectory: string | undefined): boolean {
+  const rootRelative = scopeDirectory === undefined || scopeDirectory === ""
+    ? relativePath
+    : relativePath.startsWith(`${scopeDirectory}/`) ? relativePath.slice(scopeDirectory.length + 1) : undefined;
+  return rootRelative !== undefined
+    && rootRelative.split("/").length <= SKILL_TREE_LIMITS.maxDepth
+    && AGENT_DEFINITION_FILES.some(({ directory, extension }) => rootRelative.startsWith(directory) && rootRelative.endsWith(extension));
+}
+
 /**
- * One file a Source snapshot carries: a Skill manifest, or a bundle manifest the
- * Package discovery pass reads. The Pi root `package.json` and the two Claude
- * `.claude-plugin` manifests sit beside the Skill files in the same immutable
- * Source view, so one read feeds both passes.
+ * One file a Source snapshot carries: a Skill manifest, the root `.mcp.json` (or the
+ * scope directory's) the MCP discovery reads, a bundle manifest the Package
+ * discovery pass reads, or an Agent definition. The Pi root `package.json` and the
+ * two Claude `.claude-plugin` manifests sit beside the Skill files in the same
+ * immutable Source view, so one read feeds every pass.
  */
 export function isSourceSnapshotFile(relativePath: string, scopeDirectory?: string): boolean {
-  if (path.posix.basename(relativePath) === "SKILL.md") {
+  const mcpFile = scopeDirectory === undefined || scopeDirectory === "" ? ".mcp.json" : `${scopeDirectory}/.mcp.json`;
+  if (path.posix.basename(relativePath) === "SKILL.md" || relativePath === mcpFile) {
+    return true;
+  }
+  if (isAgentDefinitionFile(relativePath, scopeDirectory)) {
     return true;
   }
   const segments = relativePath.split("/");
@@ -982,6 +1003,11 @@ function gitSourceLocation(url: string): {
   readonly directory?: string;
 } {
   return githubTreeLocation(url) ?? { repositoryUrl: url };
+}
+
+/** The repository directory a Git Source is scoped to, or undefined for a Source covering the whole repository. */
+export function gitSourceScopeDirectory(url: string): string | undefined {
+  return gitSourceLocation(url).directory;
 }
 
 export function sourceIdForUrl(url: string): string {

@@ -51,6 +51,9 @@
           "src/project-target.ts",
           "src/app-cli.ts",
           "src/package-cli.ts",
+          "src/agent-cli.ts",
+          "src/agent-flow.ts",
+          "src/mcp-cli.ts",
           "src/app-flow.ts",
           "src/app-recipe-removal.ts",
           "src/app-latest.ts",
@@ -74,6 +77,8 @@
           "src/source-refresh-session.ts",
           "src/source-state.ts",
           "src/skill-discovery.ts",
+          "src/agent-discovery.ts",
+          "src/agent-state.ts",
           "src/project-manifest.ts",
           "src/app-version.ts",
           "src/package-model.ts",
@@ -84,6 +89,9 @@
           "src/package-owned-skills.ts",
           "src/package-state.ts",
           "src/package-flow.ts",
+          "src/mcp-flow.ts",
+          "src/mcp-discovery.ts",
+          "src/mcp-claude-adapter.ts",
           "src/flow-progress.ts",
           "src/preview-model.ts"
         ]
@@ -98,7 +106,8 @@
           "src/executable-resolution.ts",
           "src/version.ts",
           "src/usage-error.ts",
-          "src/atomic-file.ts"
+          "src/atomic-file.ts",
+          "src/control-text.ts"
         ]
       },
       {

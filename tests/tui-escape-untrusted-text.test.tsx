@@ -21,7 +21,7 @@ import type { PreviewDocument } from "../src/preview-model.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
 import type { TuiEnvironment } from "../src/tui/environment.js";
 import { BorderPanel, DecisionPrompt, FieldLine, ListFooter, Working } from "../src/tui/panel-parts.js";
-import { escapeControlText } from "../src/tui/preview-window.js";
+import { escapeControlText } from "../src/control-text.js";
 import { deferCleanup } from "./test-cleanup.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
 import { renderExpanded } from "./render-expanded.js";

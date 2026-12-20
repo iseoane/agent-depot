@@ -1,19 +1,10 @@
 import stringWidth from "string-width";
 
+import { ESCAPE_TEXT, namesEscapedCharacter } from "../control-text.js";
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-// Control, format and line-separator characters the TUI prints as escapes; the zero-width joiner stays for emoji sequences.
-export const UNSAFE_PATTERN = "(?!\\u200D)[\\p{Cc}\\p{Cf}\\u2028\\u2029]";
-const UNSAFE_CHARACTER = new RegExp(UNSAFE_PATTERN, "u");
-/** Text shaped like an escape the TUI prints (`x1b`, `u202e`, `u{1f600}`), ignoring case. */
-export const ESCAPE_TEXT = "x[0-9a-f]{2}|u[0-9a-f]{4}|u\\{[0-9a-f]{1,6}\\}";
 const ESCAPE_UNIT = new RegExp(`(\\\\+)(${ESCAPE_TEXT})`, "giu");
-
-/** Whether `escape` (`x1b`, `u202e`, `u{1f600}`) names a character the TUI would print as an escape. */
-export function namesEscapedCharacter(escape: string): boolean {
-  const code = Number.parseInt(escape.replace(/^[xu]\{?|\}$/giu, ""), 16);
-  return code <= 0x10ffff && UNSAFE_CHARACTER.test(String.fromCodePoint(code));
-}
 
 interface TextUnit {
   readonly segment: string;

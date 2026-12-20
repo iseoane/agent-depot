@@ -1,3 +1,4 @@
+import type { AgentOperations } from "../agent-flow.js";
 import type { AppEnvironment } from "../app-flow.js";
 import { createPackageOperations, type PackageEnvironment, type PackageOperations } from "../package-flow.js";
 import type { ProjectInstallationOptions, ProjectSkillTreeAccess } from "../project-installation.js";
@@ -17,6 +18,8 @@ export interface TuiPackagesEnvironment {
  */
 export interface TuiEnvironment extends TuiPackagesEnvironment {
   readonly appEnvironment?: AppEnvironment;
+  /** Agent definition operations; defaults to the real flow over `homeDirectory`. */
+  readonly agents?: AgentOperations;
   readonly homeDirectory?: string;
   readonly projectRoot?: string;
   /** Directory the Profile import/export browser opens in; defaults to `projectRoot`, then cwd. */

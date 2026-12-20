@@ -21,10 +21,10 @@ The user's collection of available sources and selected or installed managed ski
 _Avoid_: Registry (unless referring to an external registry)
 
 **Managed resource**:
-An item selected for installation and ongoing tracking. V1 manages portable directory-based skills, user-global Apps, and host-native Packages; agent definitions and MCP servers remain deferred as independently managed categories.
+An item selected for installation and ongoing tracking. V1 manages portable directory-based skills, user-global Apps, and host-native Packages. Agent definitions and MCP servers are planned as managed categories in I0038 (ADR 0001) but are not managed by the code yet.
 
 **Resource category**:
-A classification of a managed resource. Skill, App, and Package are confirmed V1 categories; agent definition and MCP server remain deferred categories for future scope decisions.
+A classification of a managed resource. Skill, App, and Package are confirmed V1 categories. Agent definition and MCP server are planned categories (ADR 0001, I0038) that the code does not manage yet.
 
 **App**:
 A user-global application whose install, update, uninstall, and optional per-Host setup and teardown are delegated to a user-declared App recipe. An App owns any artifacts it creates, including skills or Host configuration; Agent Depot tracks its installed version, not those artifacts.
@@ -46,10 +46,26 @@ _Avoid_: Structural ownership (a discovered descriptor alone does not reserve a 
 The unit a Package manages: a manifest plus its declared components and version, discovered as one descriptor per host format. A dual-format repository such as pstack-claude yields one Pi descriptor and one Claude descriptor over the same skills directory.
 
 **Component inventory**:
-The typed list of what a bundle provides, read from its manifest at the boundary: each component carries a kind, an ownership (`skill-category` or `host-only`), an effect, and its declared paths. Agent definitions and MCP servers surface here as `host-only` components and stay deferred.
+The typed list of what a bundle provides, read from its manifest at the boundary: each component carries a kind, an ownership (`skill-category` or `host-only`), an effect, and its declared paths. Agent definitions and MCP servers carried by a Package surface here as `host-only` components and stay with the Host, even once they are managed categories of their own.
 
 **Marketplace binding**:
 The in-repo `.claude-plugin/marketplace.json` entry that names a Claude plugin and its source. A Claude Package is installable only through such a binding; a plugin with no in-repo marketplace binding is reported but not installable.
+
+**Agent definition**:
+A Host-native file that defines a subagent for one target Host: Markdown with YAML frontmatter for Claude Code and OpenCode, TOML for Codex. Pi documents no such file. It is installed in the Host's own format and is never converted between Hosts. Planned as a managed category, user-global first (ADR 0001).
+_Avoid_: Agent (alone: ambiguous with the coding agent that is the Host), portable agent (no format is shared across Hosts)
+
+**MCP server**:
+A Model Context Protocol server that a Host can start or reach, declared in the Host's configuration. Agent Depot manages it only through an MCP adapter and never stores its secret values, only environment-variable references. Planned as a managed category after Agent definitions (ADR 0001).
+_Avoid_: Plugin, App (an MCP server is Host configuration, not a user-declared recipe)
+
+**MCP adapter**:
+The explicit per-Host module that turns an MCP server declaration into the arguments of that Host's own add and remove commands. A Host with no documented add and remove CLI has no adapter and is reported unsupported with a reason; Agent Depot does not edit its config file.
+_Avoid_: Converter, config writer (the Host CLI writes; the adapter only delegates)
+
+**Host config entry**:
+The record of an MCP server inside a Host's own configuration file, such as `~/.claude.json` or Codex's `config.toml`. The Host owns the file and Agent Depot reads the entry to report state, with `unknown` as a first-class status, and never writes it directly.
+_Avoid_: Installation (that is a managed Skill made available to a Host)
 
 **Skill**:
 A reusable, primarily instruction-based capability distributed as a portable directory containing `SKILL.md` with required `name` and `description` metadata, and optionally supporting files such as references, scripts, and assets.

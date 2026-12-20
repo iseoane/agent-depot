@@ -17,6 +17,7 @@ import { PROFILE_FORMAT, PROFILE_FORMAT_V2, parseProfile } from "../profile.js";
 import type { Profile } from "../profile.js";
 import { selectionKey } from "../package-model.js";
 import type { SourceOperations } from "../sources.js";
+import { escapeControlText } from "../control-text.js";
 import type { TuiEnvironment } from "./environment.js";
 import { packageOperationsOf } from "./environment.js";
 import {
@@ -25,7 +26,7 @@ import {
 } from "./file-picker-model.js";
 import { FilePicker } from "./file-picker.js";
 import { isYes, useKeys } from "./keys.js";
-import { escapeControlText, usePreviewGeometry, type PreviewChrome } from "./preview-window.js";
+import { usePreviewGeometry, type PreviewChrome } from "./preview-window.js";
 import { answerYesNo, moveCursor, movePreviewCursor, toggleChoice } from "./mode-keys.js";
 import { BorderPanel, PagedPreview, PreviewLines, Working } from "./panel-parts.js";
 import { clipText, elideMiddle, fitLines, textUnits, wrapText } from "./text-wrap.js";

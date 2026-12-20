@@ -1,7 +1,7 @@
 import { Text as InkText } from "ink";
 import { cloneElement, Fragment, isValidElement, type ComponentProps, type ReactNode } from "react";
 
-import { escapeControlText } from "./preview-window.js";
+import { escapeControlText } from "../control-text.js";
 
 /** Ink's `Text` for text that was already passed through `escapeControlText`; escaping it again would double its backslashes. */
 export const PreEscapedText = InkText;

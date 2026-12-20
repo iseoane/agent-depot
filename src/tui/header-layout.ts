@@ -1,4 +1,5 @@
-export type ViewName = "sources" | "catalog" | "installations" | "updates" | "profile";
+/** `agents` has no tab: a sixth tab would break the single-row header at 80 columns, so key 6 opens it. */
+export type ViewName = "sources" | "catalog" | "installations" | "updates" | "profile" | "agents";
 
 export const TABS: readonly (readonly [ViewName, string])[] = [
   ["sources", "[1] Sources"],
