@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
+import "./isolated-env.js";
+
 import { discoverAgentsFromSources } from "../src/agent-discovery.js";
-import type { SourceContentAccess } from "../src/skill-discovery.js";
-import type { Source } from "../src/sources.js";
+import { GitSourceAccessAdapter, sourceIdForUrl } from "../src/git-source.js";
+import { runProcess } from "../src/process-runner.js";
+import { discoverSkillsFromSources, NodeSourceContentAccess, type SourceContentAccess } from "../src/skill-discovery.js";
+import { BUILT_IN_SOURCE, type Source } from "../src/sources.js";
 
 const source: Source = {
   id: "git:1234567890abcdef12345678",
@@ -156,4 +163,78 @@ test("every Source is discovered separately and read-only from its own snapshot"
     { sourceId: source.id, path: ".claude/agents/a.md" },
     { sourceId: other.id, path: ".codex/agents/b.toml" },
   ]);
+});
+
+async function git(args: readonly string[]): Promise<void> {
+  const result = await runProcess("git", args);
+  assert.equal(result.code, 0, result.stderr);
+}
+
+async function writeFixtureFile(root: string, relativePath: string, content: string): Promise<void> {
+  await mkdir(path.dirname(path.join(root, relativePath)), { recursive: true });
+  await writeFile(path.join(root, relativePath), content);
+}
+
+const agentFixtureFiles: readonly (readonly [string, string])[] = [
+  [".claude/agents/review/reviewer.md", claudeAgent],
+  [".codex/agents/planner.toml", codexAgent],
+  [".opencode/agents/security.md", openCodeAgent],
+  [".claude/agents/notes.txt", "not an agent"],
+  ["docs/.claude/agents/nested.md", claudeAgent],
+  ["skills/demo/SKILL.md", "---\nname: demo\ndescription: A demo Skill\n---\n"],
+];
+
+test("a real Git Source snapshot carries Agent definitions, and Skill discovery ignores them", async () => {
+  const base = await mkdtemp(path.join(tmpdir(), "ad-agent-discovery-"));
+  try {
+    const root = path.join(base, "repo");
+    for (const [relativePath, content] of agentFixtureFiles) {
+      await writeFixtureFile(root, relativePath, content);
+    }
+    await git(["init", "--initial-branch=main", root]);
+    await git(["-C", root, "add", "."]);
+    await git(["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "fixture"]);
+    const url = "https://github.com/example/agents.git";
+    const cachePath = path.join(base, "cache");
+    const adapter = new GitSourceAccessAdapter({
+      cachePath,
+      runner: { async run(_command, args) { await git(args.map(argument => argument === url ? root : argument)); } },
+    });
+    const gitSource: Source = { id: sourceIdForUrl(url), kind: "git", url };
+    await adapter.refresh(gitSource);
+    const access = new NodeSourceContentAccess({ gitCachePath: cachePath });
+
+    const agents = await discoverAgentsFromSources([gitSource], access);
+    assert.deepEqual(agents.rejections, []);
+    assert.deepEqual(agents.candidates.map(({ path: found, host, name }) => ({ path: found, host, name })), [
+      { path: ".claude/agents/review/reviewer.md", host: "claude", name: "reviewer" },
+      { path: ".codex/agents/planner.toml", host: "codex", name: "planner" },
+      { path: ".opencode/agents/security.md", host: "opencode", name: "security" },
+    ]);
+
+    const skills = await discoverSkillsFromSources([gitSource], access);
+    assert.deepEqual(skills.map(candidate => candidate.path), ["skills/demo"]);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("a path Source snapshot carries Agent definitions from its root", async () => {
+  const builtInRoot = await mkdtemp(path.join(tmpdir(), "ad-agent-builtin-"));
+  try {
+    for (const [relativePath, content] of agentFixtureFiles) {
+      await writeFixtureFile(builtInRoot, relativePath, content);
+    }
+    const access = new NodeSourceContentAccess({ builtInRoot });
+    const builtIn = BUILT_IN_SOURCE;
+
+    const agents = await discoverAgentsFromSources([builtIn], access);
+    assert.deepEqual(agents.candidates.map(({ path: found }) => found), [
+      ".claude/agents/review/reviewer.md",
+      ".codex/agents/planner.toml",
+      ".opencode/agents/security.md",
+    ]);
+  } finally {
+    await rm(builtInRoot, { recursive: true, force: true });
+  }
 });
