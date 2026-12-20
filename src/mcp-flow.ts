@@ -1,5 +1,6 @@
 import { claudeGetArgs, claudeInstallArgs, claudeRemoveArgs, parseClaudeServerState, type McpInstalledState } from "./mcp-claude-adapter.js";
 import { discoverMcpServers, MCP_NAME_PATTERN, type McpDiscovery, type McpServerDeclaration } from "./mcp-discovery.js";
+import { gitSourceScopeDirectory } from "./git-source.js";
 import { createPortableExecutableResolver } from "./executable-resolution.js";
 import { runProcess } from "./process-runner.js";
 import { createSourceContentAccess, type SourceContentAccess } from "./skill-discovery.js";
@@ -63,7 +64,7 @@ export function createMcpOperations(environment: McpEnvironment = {}): McpOperat
 
   async function discover(sourceId: string): Promise<McpDiscovery> {
     const [source] = await sourceOperations.selectSources([sourceId]);
-    return source === undefined ? { servers: [], rejected: [] } : discoverMcpServers(await contentAccess.readSnapshot(source));
+    return source === undefined ? { servers: [], rejected: [] } : discoverMcpServers(await contentAccess.readSnapshot(source), source.kind === "git" ? gitSourceScopeDirectory(source.url) : undefined);
   }
 
   /** Resolves `claude`, or says why it cannot run; never starts a process. */

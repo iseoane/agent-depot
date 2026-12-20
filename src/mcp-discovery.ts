@@ -1,3 +1,4 @@
+import { commandLine } from "./preview-model.js";
 import type { SourceContentFile } from "./skill-discovery.js";
 
 export interface McpServerDeclaration {
@@ -25,16 +26,24 @@ export interface McpDiscovery {
 export const MCP_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u;
 
 const MCP_FILE = ".mcp.json";
+// Control, format and line/paragraph separator characters can reorder or overwrite what the preview shows.
+const UNSAFE_TEXT = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 const REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u;
 const SHELL_SYNTAX = /[\s;&|<>$`"'*?(){}[\]!#]/u;
 const STDIO_KEYS: ReadonlySet<string> = new Set(["type", "command", "args", "env"]);
 const REMOTE_KEYS: ReadonlySet<string> = new Set(["type", "url", "headers"]);
 
+const UNSAFE_REASON = "command, args and url cannot contain control or format characters";
+
 class Rejection extends Error {}
 
-/** Reads the root `.mcp.json` of a Source snapshot; the file is untrusted input. */
-export function discoverMcpServers(files: readonly SourceContentFile[]): McpDiscovery {
-  const file = files.find((candidate) => candidate.path === MCP_FILE);
+/**
+ * Reads the root `.mcp.json` of a Source snapshot; the file is untrusted input. A directory-scoped Source
+ * (`scopeDirectory`) treats `<scopeDirectory>/.mcp.json` as its root file.
+ */
+export function discoverMcpServers(files: readonly SourceContentFile[], scopeDirectory?: string): McpDiscovery {
+  const location = scopeDirectory === undefined || scopeDirectory === "" ? MCP_FILE : `${scopeDirectory}/${MCP_FILE}`;
+  const file = files.find((candidate) => candidate.path === location);
   if (file === undefined) {
     return { servers: [], rejected: [] };
   }
@@ -85,17 +94,23 @@ function parseStdio(name: string, entry: Record<string, unknown>): McpServerDecl
   if (typeof command !== "string" || command === "") {
     throw new Rejection("stdio command must be a non-empty string");
   }
+  if (UNSAFE_TEXT.test(command)) {
+    throw new Rejection(UNSAFE_REASON);
+  }
   if (SHELL_SYNTAX.test(command)) {
     throw new Rejection("command must be the executable only, with arguments in args; shell strings are refused");
   }
   if (args !== undefined && !(Array.isArray(args) && args.every((arg) => typeof arg === "string"))) {
     throw new Rejection("args must be an array of strings");
   }
+  if (args?.some((arg) => UNSAFE_TEXT.test(arg))) {
+    throw new Rejection(UNSAFE_REASON);
+  }
   const variables = referencedVariables(entry.env, "env");
   return {
     name,
     transport: "stdio",
-    target: [command, ...(args ?? [])].join(" "),
+    target: commandLine([command, ...(args ?? [])]),
     variables,
     config: { type: "stdio", command, ...(args === undefined ? {} : { args }), ...(entry.env === undefined ? {} : { env: entry.env }) },
   };
@@ -106,6 +121,9 @@ function parseRemote(name: string, type: "http" | "sse", entry: Record<string, u
   const { url } = entry;
   if (typeof url !== "string") {
     throw new Rejection(`${type} url must be a string`);
+  }
+  if (UNSAFE_TEXT.test(url)) {
+    throw new Rejection(UNSAFE_REASON);
   }
   let parsed: URL;
   try {
@@ -123,7 +141,7 @@ function parseRemote(name: string, type: "http" | "sse", entry: Record<string, u
   return {
     name,
     transport: type,
-    target: url,
+    target: commandLine([url]),
     variables,
     config: { type, url, ...(entry.headers === undefined ? {} : { headers: entry.headers }) },
   };

@@ -91,5 +91,5 @@ test("mcp discover escapes a rejected name that carries control or bidi characte
   const lines: string[] = [];
   await runMcpCommand(["discover", "src"], { ...f.mcp, discover: async () => hostile }, (line) => lines.push(line));
   assert.equal(lines.length, 1);
-  assert.doesNotMatch(lines[0]!, /[\u0000-\u001f\u007f-\u009f\u202e]/u);
+  assert.doesNotMatch(lines[0]!, /[\p{Cc}\p{Cf}]/u);
 });

@@ -1,4 +1,5 @@
 import { MCP_HOSTS, type McpHost, type McpOperations, type McpPlan } from "./mcp-flow.js";
+import { commandLine } from "./preview-model.js";
 import { CliUsageError } from "./usage-error.js";
 
 export const MCP_USAGE = "Usage: agent-depot mcp discover <source-id>; mcp install <source-id> <name> --host claude [--yes]; mcp remove <name> --host claude [--yes]; mcp status <name> --host claude";
@@ -26,7 +27,7 @@ export async function runMcpCommand(
       output(`MCP server ${server.name}: ${server.transport} ${server.target}; variables=${variables}`);
     }
     for (const entry of found.rejected) {
-      output(`Rejected MCP server ${entry.name}: ${entry.reason}`);
+      output(`Rejected MCP server ${commandLine([entry.name])}: ${entry.reason}`);
     }
     return 0;
   }

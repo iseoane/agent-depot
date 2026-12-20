@@ -82,13 +82,14 @@ const EXCLUDED_LIFECYCLE_SEGMENTS = new Set([
 ]);
 
 /**
- * One file a Source snapshot carries: a Skill manifest, the root `.mcp.json` the
+ * One file a Source snapshot carries: a Skill manifest, the root `.mcp.json` (or the scope directory's) the
  * MCP discovery reads, or a bundle manifest the Package discovery pass reads. The Pi root `package.json` and the two Claude
  * `.claude-plugin` manifests sit beside the Skill files in the same immutable
  * Source view, so one read feeds both passes.
  */
 export function isSourceSnapshotFile(relativePath: string, scopeDirectory?: string): boolean {
-  if (path.posix.basename(relativePath) === "SKILL.md" || relativePath === ".mcp.json") {
+  const mcpFile = scopeDirectory === undefined || scopeDirectory === "" ? ".mcp.json" : `${scopeDirectory}/.mcp.json`;
+  if (path.posix.basename(relativePath) === "SKILL.md" || relativePath === mcpFile) {
     return true;
   }
   const segments = relativePath.split("/");
@@ -982,6 +983,11 @@ function gitSourceLocation(url: string): {
   readonly directory?: string;
 } {
   return githubTreeLocation(url) ?? { repositoryUrl: url };
+}
+
+/** The `tree/<ref>/<dir>` directory of a Git Source URL, the same scope the snapshot filter uses. */
+export function gitSourceScopeDirectory(url: string): string | undefined {
+  return gitSourceLocation(url).directory;
 }
 
 export function sourceIdForUrl(url: string): string {
