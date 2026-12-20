@@ -1003,6 +1003,11 @@ function gitSourceLocation(url: string): {
   return githubTreeLocation(url) ?? { repositoryUrl: url };
 }
 
+/** The repository directory a Git Source is scoped to, or undefined for a Source covering the whole repository. */
+export function gitSourceScopeDirectory(url: string): string | undefined {
+  return gitSourceLocation(url).directory;
+}
+
 export function sourceIdForUrl(url: string): string {
   const canonicalUrl = canonicalizeGitSourceUrl(url);
   const digest = createHash("sha256").update(canonicalUrl, "utf8").digest("hex").slice(0, 24);

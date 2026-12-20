@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 
+import { gitSourceScopeDirectory } from "./git-source.js";
 import {
   isExcludedDiscoveryTree,
   normalizeSourcePath,
@@ -71,8 +72,9 @@ export async function discoverAgentsFromSources(
   const rejections: AgentRejection[] = [];
   for (const source of sources) {
     const files = [...await contentAccess.readSnapshot(source)].sort((left, right) => compareCodeUnits(left.path, right.path));
+    const scopeDirectory = source.kind === "git" ? gitSourceScopeDirectory(source.url) : undefined;
     for (const file of files) {
-      const found = classify(file);
+      const found = classify(file, scopeDirectory);
       if (!found) {
         continue;
       }
@@ -98,17 +100,30 @@ export async function discoverAgentsFromSources(
   });
 }
 
-/** The Host owning a file and its path below the agents directory, or undefined when the file is not a candidate location. */
-function classify(file: SourceContentFile): { host: AgentHost; path: string; relativePath: string } | undefined {
+/**
+ * The Host owning a file and its path below the agents directory, or undefined
+ * when the file is not a candidate location. A scoped Git Source snapshot keeps
+ * repository-relative paths, so the Host directories are matched below the
+ * scope directory while `path` stays as the snapshot reports it.
+ */
+function classify(
+  file: SourceContentFile,
+  scopeDirectory: string | undefined,
+): { host: AgentHost; path: string; relativePath: string } | undefined {
   const normalized = normalizeSourcePath(file.path);
   if (!normalized) {
     return undefined;
   }
+  const scopePrefix = scopeDirectory === undefined ? "" : `${scopeDirectory}/`;
+  if (!normalized.startsWith(scopePrefix)) {
+    return undefined;
+  }
+  const rootRelative = normalized.slice(scopePrefix.length);
   for (const { host, directory, extension } of HOST_DIRECTORIES) {
-    if (!normalized.startsWith(directory) || !normalized.endsWith(extension)) {
+    if (!rootRelative.startsWith(directory) || !rootRelative.endsWith(extension)) {
       continue;
     }
-    const relativePath = normalized.slice(directory.length);
+    const relativePath = rootRelative.slice(directory.length);
     const segments = relativePath.split("/").slice(0, -1);
     if (isExcludedDiscoveryTree(segments, segments)) {
       return undefined;
