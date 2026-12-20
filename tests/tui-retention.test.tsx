@@ -106,12 +106,23 @@ test("revisiting Catalog with nothing changed shows the retained catalog without
 test("a Source refresh that left the commit as it was keeps the retained catalog", async t => {
   const { home, state, environment } = await directories(t);
   let discoveries = 0;
+  // A slow read keeps the Installations load running past the moment the test leaves that view.
+  let listingsRunning = 0;
   const { source, operations: refreshing } = refreshableSource(createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home }), () => "a".repeat(40));
   const operations: SourceOperations = {
     ...refreshing,
     discoverSkills: async () => {
       discoveries += 1;
       return [demo];
+    },
+    listUserGlobalInstallations: async () => {
+      listingsRunning += 1;
+      try {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        return await refreshing.listUserGlobalInstallations!();
+      } finally {
+        listingsRunning -= 1;
+      }
     },
   };
   const session = createSourceRefreshSession(operations);
@@ -137,6 +148,7 @@ test("a Source refresh that left the commit as it was keeps the retained catalog
   assert.doesNotMatch(revisit, /Loading catalog|Refreshing catalog/);
   await waitForSettled(view.lastFrame);
   assert.equal(discoveries, 1);
+  assert.equal(listingsRunning, 0, "no view still reads the state directory when the test ends");
 });
 
 test("revisiting Catalog after a Source refresh moved a commit shows the last catalog at once, marked as refreshing, then the fresh one", async t => {
