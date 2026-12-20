@@ -229,3 +229,10 @@ test("status reads the Host and maps a failing or unparseable get to unknown", a
   const thrown = environment({ runner: async () => { throw new Error("spawn failed"); } });
   assert.equal((await createMcpOperations(thrown.env).status("stdio", "claude")).status, "unknown");
 });
+
+test("the install refusal for a rejected server escapes a hostile key echoed in its reason", async () => {
+  const key = `k${String.fromCodePoint(0x9b)}${String.fromCodePoint(0x202e)}${String.fromCodePoint(0x2028)}z`;
+  const env: McpEnvironment = { ...environment().env, sourceContentAccess: { readSnapshot: async () => mcpFile({ bad: { command: "npx", [key]: 1 } }) } };
+  await assert.rejects(createMcpOperations(env).planInstall(SOURCE.id, "bad", "claude"), (error: Error) =>
+    !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(error.message) && error.message.includes("unsupported key \"k\\x9b\\u202e\\u2028z\""));
+});

@@ -1,3 +1,4 @@
+import { escapeControlText } from "./control-text.js";
 import { MCP_HOSTS, type McpHost, type McpOperations, type McpPlan } from "./mcp-flow.js";
 import { commandLine } from "./preview-model.js";
 import { CliUsageError } from "./usage-error.js";
@@ -23,8 +24,9 @@ export async function runMcpCommand(
     }
     const found = await mcp.discover(sourceId);
     for (const server of found.servers) {
-      const variables = server.variables.length === 0 ? "none" : server.variables.join(", ");
-      output(`MCP server ${server.name}: ${server.transport} ${server.target}; variables=${variables}`);
+      const variables = server.variables.length === 0 ? "none" : server.variables.map(escapeControlText).join(", ");
+      // The target is already a `commandLine`, which escapes control and format characters itself.
+      output(`MCP server ${escapeControlText(server.name)}: ${server.transport} ${server.target}; variables=${variables}`);
     }
     for (const entry of found.rejected) {
       output(`Rejected MCP server ${commandLine([entry.name])}: ${entry.reason}`);
