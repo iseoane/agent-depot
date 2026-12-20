@@ -23,16 +23,21 @@ Origen: propuestas Q4 y Q6 de `.isswf/retrospectives/I0038.md`, aprobadas por el
 - merge risk: low (V001)
 
 ## J002
-- Status: in-progress
+- Status: completed
 - Size: S (escape residual paths plus hostile-text CLI tests)
 - Objective: Every CLI output line built from Source text in the `agent` and `mcp` commands goes through the shared escaper (`src/control-text.ts`) or `commandLine`; the J005 V002 residual (env/headers keys and unknown keys echoed in rejection reasons, `src/mcp-discovery.ts:162` and `:172`) is escaped; tests feed hostile names, descriptions, keys and paths (C1 controls, U+202E, U+2028) through `agent discover`, `agent list`, `mcp discover` and the install refusals and assert no raw Cc/Cf/Zl/Zp reaches output.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Worker A001 running; then review.
+- Next step: None.
 
 ### Acceptance
 - The new tests fail before the change for the residual keys and pass after it; existing agent and mcp tests stay green.
+
+### Evidence
+
+- J002 A002 7b3ed3f; V002 pass (F1/F2 of V001 fixed); job verify passed
+- merge risk: low (V002)
 
 ## J003
 - Status: in-progress
