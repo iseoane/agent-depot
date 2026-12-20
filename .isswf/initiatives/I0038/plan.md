@@ -36,13 +36,13 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - V001 fail (F1 blocking: unsourced OpenCode no-CLI claim), A002 coordinator correction, V002 pass at 0da9c7dd2fd4cdee79210528f1479bf481eb1779; job tier at 860ab9160a050109051056e6c576c699eae64a9c (docs-only, no checks required); merged by hand into initiative/I0038 as 936fca2 because isswf-integrate crashes (iseoane/isSWF#79).
 
 ## J003
-- Status: pending
+- Status: in-progress
 - Size: M (new resource model and Source discovery across three Host formats; several modules and tests)
 - Objective: Discover Agent definitions in Sources for Claude Code (Markdown), Codex (TOML) and OpenCode (Markdown) from the Host-native Source directories (`.claude/agents/**/*.md`, `.codex/agents/*.toml`, `.opencode/agents/**/*.md`) and model them as a managed category; Pi reports unsupported with a reason; a Package-carried agent stays `host-only`.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Dispatch the worker with brief r1.
+- Next step: Worker A001 running; then review.
 
 ### Acceptance
 - Tests cover discovery per Host format, rejection of a file that is not a recognized Host-native definition (for example a missing required field), no conversion between Hosts, and Pi reported as unsupported.
@@ -60,13 +60,13 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - Sandbox tests show install and removal stay in the Host directory; a same-name definition with different content is refused unless the user confirms overwrite; removal deletes only the managed file; the CLI needs `--yes` and the TUI shows the preview.
 
 ## J005
-- Status: pending
+- Status: in-progress
 - Size: M (delegated Host CLI adapter plus a secret-handling boundary)
-- Objective: MCP servers as a managed category with the Claude Code adapter delegating to `claude mcp add/remove --scope user`; state read from the Host with `unknown` as first-class; secrets only as environment-variable references, never stored or logged; Hosts without an add/remove CLI (OpenCode, Pi, Codex while `remove` is undocumented) are unsupported with a reason.
-- Depends on: J004
-- Brief: [brief-r1.md](jobs/J005/brief-r1.md) (pending until prepared)
+- Objective: MCP servers as a managed category, declared in a Source's root `.mcp.json` (Claude Code's own project format), with the Claude Code adapter delegating to `claude mcp add/remove --scope user`; state read from the Host with `unknown` as first-class; secrets only as environment-variable references, never stored or logged; Hosts without an add/remove CLI (OpenCode, Pi, Codex while `remove` is undocumented) are unsupported with a reason.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J004.
+- Next step: Worker A001 running in parallel with J003; then review.
 
 ### Acceptance
 - Tests show no secret value reaches state, preview or logs; a missing `claude` CLI fails with a reason; unsupported Hosts are reported with their reason.
@@ -80,3 +80,5 @@ Decisión del operador (2026-12-06): dar categoría propia a las definiciones de
 - Coordinator question 2026-12-18 (J003): where does a Source keep Agent definitions? (A, recommended) the Host-native directories, as a repository already commits them: `.claude/agents/**/*.md`, `.codex/agents/*.toml`, `.opencode/agents/**/*.md`; the path fixes the Host, and Package plugin `agents/` folders stay `host-only`. (B) a neutral layout `agents/<host>/...`. (C) both. Answer (operator 2026-12-20): A.
 - Operator 2026-12-18: pause I0038 until isSWF fixes #78 and #79 ("paramos hasta que isswf no tenga eso arreglado").
 - Operator 2026-12-20: resume I0038; isSWF fixed #78 (aee8040d) and #79 (90de2ce7) in iseoane/isSWF PR #80; leave closing those issues to isSWF.
+- Operator 2026-12-20: run in parallel where possible ("tenemos capacidad"); J005 now depends on J002 instead of J004 ("dale"), so it runs alongside J003; conflicts in shared CLI files are resolved at integration.
+- Coordinator 2026-12-20, following layout A: a Source declares MCP servers in its root `.mcp.json` (`mcpServers`), the Host-native project file of Claude Code; `${VAR}` references carry secrets.
