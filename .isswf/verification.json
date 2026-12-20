@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "derivedFrom": [
-    { "path": "package.json", "sha256": "e6807d1aa0fd9919c73cafa364457999950bdd9b4928e97b0397fe48dfb8de25" },
+    { "path": "package.json", "sha256": "ee4b21e454c19a302ebc86c185ef73dd7d2c87377018e9462fa72732a2e6ba03" },
     { "path": ".github/workflows/ci.yml", "sha256": "c4c0a07f1aa50dbdf5309ce30dc4db8202cba74e9478f036280ad3be99efa9cc" }
   ],
   "checks": [

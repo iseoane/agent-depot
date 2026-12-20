@@ -6,8 +6,8 @@ Agent Depot is a cross-platform CLI and interactive TUI that installs and tracks
 reusable resources coding agents use. It finds Skills in Git repositories (Sources),
 installs them for one or more Hosts (Pi, Claude Code, Codex and OpenCode) and updates
 them safely. It also manages user-global Apps through recipes you write, and
-host-native Packages through each Host's own CLI. [Concepts](#concepts) defines these
-terms.
+host-native Packages through each Host's own CLI, Agent definitions (subagents) and
+MCP servers. [Concepts](#concepts) defines these terms.
 
 What it does:
 
@@ -28,6 +28,11 @@ What it does:
   and reads the Host's installation and version evidence. A bundle reserves its
   Skills only while you have selected it or a Host proves it installed, so the
   Skills of an unselected bundle stay installable on their own.
+- **Agent definitions**: copy a Source's subagent files into the user-global agents
+  directory of their own Host (Claude Code, Codex or OpenCode), and remove them again
+  only while they are unchanged.
+- **MCP servers**: add the servers a Source declares in its root `.mcp.json` to Claude
+  Code at user scope through `claude mcp`, with secrets only as `${NAME}` references.
 - **Profiles**: export your user-global Sources, Skill selections, App recipes and
   Package selections to a portable file, and import them on another machine. Import
   only adds; it never replaces.
@@ -42,7 +47,8 @@ confirmation (`--yes` on the command line). It rejects unsafe paths and links in
 managed filesystem operations.
 
 The guarantee has one limit: delegated commands. User-provided Skill methods,
-approved App recipes and approved Package Host commands run as child processes.
+approved App recipes, approved Package Host commands and the `claude mcp` commands
+for MCP servers run as child processes.
 Agent Depot cannot fully preview or roll back what they change outside its managed
 changes.
 
@@ -178,6 +184,8 @@ agent-depot install --scope user-global --source builtin:agent-depot --skill age
 # Only for an explicitly reviewed, untracked real-directory conflict:
 agent-depot install --scope project --source builtin:agent-depot --skill agent-depot-apprecipe --host pi --version latest --portable-v1 --overwrite --yes
 agent-depot install --scope project --manifest --portable-v1 --yes
+# Under another name, when it collides with an existing Skill:
+agent-depot install --scope user-global --source git:<source-id> --skill <path> --as <new-name> --host claude --version latest --portable-v1 --yes
 # A manifest selection whose destination already holds different content:
 agent-depot install --scope project --manifest --portable-v1 --overwrite --yes
 
@@ -208,6 +216,18 @@ agent-depot package inspect <source-id>::<bundle-path> --host <host>
 agent-depot package approve <source-id>::<bundle-path> --host <host> --action install
 agent-depot package install <source-id>::<bundle-path> --host <host> --yes
 agent-depot package forget <source-id>::<bundle-path> --host <host> --yes
+
+# Agent definitions
+agent-depot agent discover <source-id>
+agent-depot agent install <source-id> .claude/agents/reviewer.md --yes
+agent-depot agent list
+agent-depot agent remove claude reviewer --yes
+
+# MCP servers
+agent-depot mcp discover <source-id>
+agent-depot mcp install <source-id> <name> --host claude --yes
+agent-depot mcp status <name> --host claude
+agent-depot mcp remove <name> --host claude --yes
 
 # Profiles, TUI, version
 agent-depot export --out profile.json
@@ -475,6 +495,29 @@ recovery: a process crash after the original was moved can leave the retained
 
 External installation methods run only after the filesystem and selected-scope state
 transaction succeeds.
+
+#### Install under another name
+
+When a Skill collides with one you already have, install it under an alias instead of
+replacing it:
+
+```sh
+agent-depot install --scope user-global --source git:<source-id> --skill skills/review \
+  --as review-strict --host claude --version latest --portable-v1 --yes
+```
+
+The alias is a lowercase kebab-case name of 1 to 64 characters. The Skill is installed
+at `.agents/skills/<alias>` with only the `name:` value of its `SKILL.md` rewritten to
+the alias, and the Claude link uses the alias too. The preview shows the alias, the
+folder, the link and the name rewrite. Agent Depot refuses an invalid alias, an alias
+that is an existing folder or another managed installation, an App-owned Skill under
+either name, and `--as` together with `--manifest`.
+
+The alias stays with the installation. An update writes the alias folder with only the
+new `name:` rewritten, and `update check` reports it as current right after; a local
+edit still needs the overwrite confirmation. Removal and Host add or remove act on the
+alias folder and its link, never on a Skill directory named after the original. The
+project manifest and Profiles keep the alias.
 
 #### The project manifest
 
@@ -1094,7 +1137,8 @@ evidence. If Agent Depot verifies the checkout identity but finds local changes,
 can display the manifest version from `HEAD` but cannot use that checkout for update
 comparison. If it cannot verify the checkout root, origin, or `HEAD`, the installed
 version is unavailable. In either case, the update status is `cannot assess`, not
-`current`.
+`current`. When the installed commit is no longer in the Source, for example after its
+history was rewritten, the update check compares the manifest versions instead.
 
 An update records a new version only when the Host state changed in a way Agent
 Depot can verify, meaning the two observations agree on a version or a
@@ -1124,6 +1168,85 @@ and leaves the Host install as it is.
   a Package is installed. For Pi, it combines the read-only settings entry with
   verified checkout evidence. For Claude, it reads the Host's state files. Agent Depot
   never writes those Host files.
+
+## Agent definitions
+
+An Agent definition is a Host's own subagent file. Agent Depot discovers it in a
+registered Source and installs it user-global, for its own Host only. It never converts
+a definition from one Host's format to another.
+
+| Host | Found in the Source at | Installed to | Required fields |
+| --- | --- | --- | --- |
+| Claude Code | `.claude/agents/**/*.md` | `~/.claude/agents/` | YAML frontmatter `name` (without `:`) and `description` |
+| Codex | `.codex/agents/*.toml` (no subfolders) | `~/.codex/agents/` | `name`, `description` and `developer_instructions` |
+| OpenCode | `.opencode/agents/**/*.md` | `~/.config/opencode/agents/` | `description`; the name defaults to the path without `.md` |
+
+Pi documents no native agent definition file, so it is unsupported. In a Source scoped
+to a subdirectory, these folders are matched below that subdirectory. A Package's own
+plugin `agents/` folder is not offered here; it stays with its Package.
+
+```sh
+agent-depot agent discover <source-id>
+agent-depot agent install <source-id> <path-in-source>          # preview only
+agent-depot agent install <source-id> <path-in-source> --yes
+agent-depot agent list
+agent-depot agent remove <host> <name-or-destination> --yes
+```
+
+`agent discover` lists every definition with its Host, Source, path and description,
+followed by each rejected file and its reason. `agent install` without `--yes` only
+previews: the destination, any folder it creates and what happens to an existing file.
+With `--yes` it refreshes a Git Source first, plans again on the fresh content and copies
+the file byte for byte.
+
+- **New file**: written and recorded.
+- **Identical file already there**: adopted as managed without writing.
+- **Unmodified copy Agent Depot installed earlier from the same Source**: replaced by the
+  newer Source version with the normal `--yes`; the preview says so.
+- **Different file Agent Depot did not install, one edited since, or a copy installed from
+  another Source**: refused unless you add `--overwrite` together with `--yes`.
+
+`agent list` shows each managed file with its Host, name, destination, status (`ok`,
+`modified` or `missing`) and Source. `agent remove` takes the Host and the name, the
+destination or the path below the Host's agents directory. It deletes only a file whose
+content still matches what was installed; a modified file needs `--overwrite` with
+`--yes`, and a missing one only has its record forgotten. Symlinked or escaping paths are
+refused on install and removal. Records live in `agents.json` next to `sources.json`.
+
+## MCP servers
+
+Agent Depot reads the MCP servers a Source declares in its root `.mcp.json` (the
+`mcpServers` object) and adds them to Claude Code at user scope. It never edits a Host
+configuration file: install, removal and status run `claude mcp add-json --scope user`,
+`claude mcp remove --scope user` and `claude mcp get`. Codex, OpenCode and Pi are
+unsupported and the command says why.
+
+```sh
+agent-depot mcp discover <source-id>
+agent-depot mcp install <source-id> <name> --host claude --yes
+agent-depot mcp status <name> --host claude
+agent-depot mcp remove <name> --host claude --yes
+```
+
+Each `.mcp.json` entry is untrusted input and is checked before anything runs:
+
+- The name starts with a letter or digit and uses letters, digits, `_`, `.` or `-`, at
+  most 64 characters.
+- A `stdio` entry (the default `type`) accepts only `command`, `args` and `env`. The
+  command is the executable alone, with its arguments in `args`; shell strings are
+  refused.
+- An `http` or `sse` entry accepts only `url` and `headers`. The URL uses `http` or
+  `https` and carries no credentials or query string.
+- Every `env` and `headers` value must be exactly a `${NAME}` environment-variable
+  reference. Literal secrets are refused, and previews show variable names, never values.
+
+`mcp discover` lists each accepted server with its transport, command or URL and the
+variables it references, and each rejected entry with its reason. `mcp install` and
+`mcp remove` always print the preview; without `--yes` they stop with an error and run
+nothing. The preview flags the risk: Claude Code starts the server and sends it what the
+agent passes. `mcp status` reports `installed` only when `claude mcp get` shows the
+server at user scope, and `unknown` with the reason otherwise. Agent Depot keeps no MCP
+record of its own.
 
 ## Profiles
 
@@ -1287,16 +1410,18 @@ directory.
 | 3 Installations | Confirmed installed Apps, managed Skill installations (user-global and project), Package selections with Host membership and version evidence shown separately, and unmanaged user-global Skills. App installation records remain visible if recipe approval later expires, but recipe actions still require current approval. |
 | 4 Updates | Managed Skills in project and user-global scope, plus user-global installed Apps and Packages with a newer version available. Unknown or unverified Apps are not treated as installed. |
 | 5 Profile | Export or import portable user-global choices. See [Profile workflow](#profile-workflow) for the complete checklist and file-picker steps. |
+| 6 Agents | Agent definitions offered by every registered Source and the managed ones. It has no header tab, so the 80-column header stays on one row; press `6` to open it. |
 
 Keys per view (prompts also accept `Esc` to cancel and `y`/`n` to confirm):
 
 | View | Keys |
 | --- | --- |
 | Sources | `j`/`k` move through Git Sources and App recipes. `Enter` opens the Catalog for a Git Source or previews/approves an App recipe. Approval does not install the App. `n` adds a Git Source or guides recipe authoring; `r` refreshes Sources or reloads recipe status; `d` removes. `space`/`a` mark Git Sources only. Refresh previews show every selected Source; review every physical row before `y`. `n` cancels. |
-| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip or `o` overwrite before writing anything. `/` filters and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
+| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip, `o` overwrite or `r` install under a new name before writing anything; `r` checks the name and previews the alias install, and applies only to that Skill. `/` filters and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
 | Installations | `Enter`/arrows expand and collapse. On user-global rows, `u` starts an App or managed Skill uninstall, or removes an unmanaged Skill; project Skills cannot be removed. `h` or `i` adds Hosts to a user-global Skill installation, and `A` or `Enter` adopts an unmanaged Skill. `space` marks a leaf and `a` marks all visible leaves; bulk actions skip project installations with a reason. On an App row, `u` previews uninstall and `h` selects setup/teardown; changed recipes must be approved again before commands run. On a Package row, `i` previews the frozen install plan and runs it, approving the receipt first when it is missing; `Enter` approves the install declaration only, `U` updates, `u` uninstalls, and `f` forgets the selection record. Each of these opens its own panel, which pages when it is taller than the terminal: arrows or PageUp/PageDown move by a visible page, `j`/`k` by one row, and `Review N of M` with the row window shows where you are. `y` and `n` answer from any page. Package rows are not markable for bulk actions. |
 | Updates | Updates are grouped by Source, with Packages and Skills below each Source and Apps last; every group starts collapsed. `→`/`←` and `Enter` expand and collapse a group, and `←` on a row selects its group. `space` marks an update, or every available update in the highlighted group, even when it is collapsed. `a` marks all available updates, and `t`/`p`/`g` selects all, project, or user-global scope. `u` previews the marked rows from anywhere, and `Enter` on an update row does too; neither applies updates. `r` checks again, and `Enter` or `→`/`←` on the "cannot be checked" line fold or unfold it. In a preview, arrows or PageUp/PageDown move by a visible page and `j`/`k` move one row. Review every row before `y`; `n` cancels. Unknown rows are informational. Packages and Apps are user-global only; Packages need action approval before update execution. |
 | Profile | Press `e` to export or `i` to import. See [Profile workflow](#profile-workflow) for navigation, selection, previews, and cancellation. |
+| Agents | `j`/`k` move. `i` or `Enter` on an offered definition refreshes its Source and previews the install; `u` on an installed one previews its removal. `y` confirms what the preview shows, including an overwrite or the removal of a modified file it names; `n` cancels. `r` reloads. |
 
 ### Profile workflow
 
@@ -1419,7 +1544,8 @@ Git mirrors are cached separately from the catalog:
 | Windows | `%LOCALAPPDATA%/Agent Depot/git-sources`. |
 
 App recipes live in an `apps/` directory next to `sources.json`, with their approvals and
-records in sibling directories; see [Apps](#apps).
+records in sibling directories; see [Apps](#apps). Package selections (`packages.json`)
+and managed Agent definitions (`agents.json`) are recorded in the same directory.
 
 ## Recovery and doctor
 
@@ -1491,6 +1617,9 @@ For an interrupted Skill replacement, see the recovery steps in
   npm-sourced Pi packages, project-scoped Packages and external Claude marketplace
   sources are deferred. Agent Depot refuses a fixed-version Claude selection. See
   [Packages](#packages).
+- Agent definitions and MCP servers are user-global only. MCP servers support only Claude
+  Code, and Agent definitions are not supported for Pi. Profiles do not carry either.
+  See [Agent definitions](#agent-definitions) and [MCP servers](#mcp-servers).
 - Skill removal and uninstall support user-global installations only. Agent Depot can
   list and update project installations but not remove them.
 - Sources must be Git repository URLs that use `git:`, `http:`, `https:` or `ssh:`, and
