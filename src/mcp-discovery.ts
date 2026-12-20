@@ -1,3 +1,4 @@
+import { escapeControlText } from "./control-text.js";
 import { commandLine } from "./preview-model.js";
 import type { SourceContentFile } from "./skill-discovery.js";
 
@@ -159,7 +160,7 @@ function referencedVariables(table: unknown, field: "env" | "headers"): readonly
   for (const [key, value] of Object.entries(table)) {
     const match = typeof value === "string" ? REFERENCE.exec(value) : null;
     if (match === null) {
-      throw new Rejection(`${field} ${JSON.stringify(key)} must be exactly a \${NAME} environment-variable reference`);
+      throw new Rejection(`${field} ${escapeControlText(JSON.stringify(key))} must be exactly a \${NAME} environment-variable reference`);
     }
     if (!names.includes(match[1]!)) names.push(match[1]!);
   }
@@ -169,7 +170,7 @@ function referencedVariables(table: unknown, field: "env" | "headers"): readonly
 function rejectUnknownKeys(entry: Record<string, unknown>, allowed: ReadonlySet<string>): void {
   const unknown = Object.keys(entry).find((key) => !allowed.has(key));
   if (unknown !== undefined) {
-    throw new Rejection(`unknown shape: unsupported key ${JSON.stringify(unknown)}`);
+    throw new Rejection(`unknown shape: unsupported key ${escapeControlText(JSON.stringify(unknown))}`);
   }
 }
 

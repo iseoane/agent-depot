@@ -113,7 +113,7 @@ function requireCandidate(discovery: AgentDiscovery, sourcePath: string, sourceI
   const candidate = discovery.candidates.find((entry) => entry.path === sourcePath);
   if (candidate) return candidate;
   const rejection = discovery.rejections.find((entry) => entry.path === sourcePath);
-  throw new Error(`No Agent definition at ${JSON.stringify(sourcePath)} in Source ${sourceId}${rejection ? `: ${rejection.reason}` : "; run `agent-depot agent discover` to list them"}`);
+  throw new Error(escapeControlText(`No Agent definition at ${JSON.stringify(sourcePath)} in Source ${sourceId}${rejection ? `: ${rejection.reason}` : "; run `agent-depot agent discover` to list them"}`));
 }
 
 async function findSource(sources: SourceOperations, sourceId: string): Promise<Source> {

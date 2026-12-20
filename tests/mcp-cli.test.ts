@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { MCP_USAGE, runMcpCommand } from "../src/mcp-cli.js";
 import { discoverMcpServers } from "../src/mcp-discovery.js";
+import { commandLine } from "../src/preview-model.js";
 import type { McpOperations, McpPlan } from "../src/mcp-flow.js";
 
 const SECRET = "ghp_resolved_secret_value";
@@ -115,7 +116,7 @@ test("mcp discover prints no raw control, bidi or line-separator character from 
 
 test("mcp discover prints no raw unsafe character from a server name, target or variable list", async () => {
   const f = fixture();
-  const server = { name: `n${hostileKey()}`, transport: "stdio" as const, target: `t${hostileKey()}`, variables: [`v${hostileKey()}`], config: { command: "x" } };
+  const server = { name: `n${hostileKey()}`, transport: "stdio" as const, target: commandLine([`t${hostileKey()}`]), variables: [`v${hostileKey()}`], config: { command: "x" } };
   const lines: string[] = [];
   await runMcpCommand(["discover", "src"], { ...f.mcp, discover: async () => ({ servers: [server], rejected: [] }) }, (line) => lines.push(line));
   assert.equal(lines.length, 1);
