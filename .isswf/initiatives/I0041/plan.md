@@ -2,7 +2,7 @@
 
 Type: enhancement
 Integration: per-job-pr
-Status: in-progress
+Status: completed
 
 Decisión del operador (2026-12-06). Pendiente en `docs/research/host-resource-compatibility.md`: definir la comparación exacta y la resolución del conflicto cuando ya existe una Skill con el mismo nombre y distinto contenido (hoy no se sobrescribe sin confirmación explícita).
 
