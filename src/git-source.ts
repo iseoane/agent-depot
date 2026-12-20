@@ -98,13 +98,15 @@ function isAgentDefinitionFile(relativePath: string, scopeDirectory: string | un
 }
 
 /**
- * One file a Source snapshot carries: a Skill manifest, a bundle manifest the
- * Package discovery pass reads, or an Agent definition. The Pi root
- * `package.json` and the two Claude `.claude-plugin` manifests sit beside the
- * Skill files in the same immutable Source view, so one read feeds every pass.
+ * One file a Source snapshot carries: a Skill manifest, the root `.mcp.json` (or the
+ * scope directory's) the MCP discovery reads, a bundle manifest the Package
+ * discovery pass reads, or an Agent definition. The Pi root `package.json` and the
+ * two Claude `.claude-plugin` manifests sit beside the Skill files in the same
+ * immutable Source view, so one read feeds every pass.
  */
 export function isSourceSnapshotFile(relativePath: string, scopeDirectory?: string): boolean {
-  if (path.posix.basename(relativePath) === "SKILL.md") {
+  const mcpFile = scopeDirectory === undefined || scopeDirectory === "" ? ".mcp.json" : `${scopeDirectory}/.mcp.json`;
+  if (path.posix.basename(relativePath) === "SKILL.md" || relativePath === mcpFile) {
     return true;
   }
   if (isAgentDefinitionFile(relativePath, scopeDirectory)) {
