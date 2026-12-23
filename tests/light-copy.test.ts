@@ -346,7 +346,7 @@ const lazyGit: GitSnapshotCommandRunner = {
   },
   async runBinary(command, args, options = {}) {
     const result = await runProcess(command, args, { ...options, captureStdout: true, env: { ...options.env, GIT_NO_LAZY_FETCH: "0" } });
-    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim() || `exited with code ${result.code}`}`);
     return result.stdout;
   },
 };

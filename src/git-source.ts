@@ -829,14 +829,24 @@ export class GitSourceSnapshotAccess {
 
   /** The answer the cache can give on its own, or undefined when it holds too little history to tell. */
   private async localAncestry(destination: string, olderCommit: string, newerCommit: string): Promise<boolean | undefined> {
-    const precedes = (repository: string) => this.read(["--git-dir", repository, "merge-base", "--is-ancestor", olderCommit, newerCommit])
-      .then(() => true, () => false);
+    // Without a transport, a Git that ignores GIT_NO_LAZY_FETCH cannot download a missing commit either.
+    const ask = (repository: string, args: readonly string[]) =>
+      this.read(["-c", "protocol.allow=never", "--git-dir", repository, ...args], { env: { LC_ALL: "C" } });
+    const precedes = async (repository: string): Promise<boolean> => {
+      try {
+        await ask(repository, ["merge-base", "--is-ancestor", olderCommit, newerCommit]);
+        return true;
+      } catch (error) {
+        if (error instanceof Error && (/exited with code 1$/u.test(error.message) || error.message.includes(`Not a valid commit name ${olderCommit}`))) return false;
+        throw error;
+      }
+    };
     if (await precedes(destination)) return true;
     // A copy without shallow commits holds whole histories, so its refusal is final.
     if ((await pathType(path.join(destination, "shallow"))) !== "file") return false;
     const history = path.join(destination, HISTORY_DIRECTORY);
     if ((await pathType(history)) !== "directory") return undefined;
-    const holdsNewer = await this.read(["--git-dir", history, "cat-file", "-e", `${newerCommit}^{commit}`]).then(() => true, () => false);
+    const holdsNewer = await ask(history, ["cat-file", "-e", `${newerCommit}^{commit}`]).then(() => true, () => false);
     return holdsNewer ? precedes(history) : undefined;
   }
 

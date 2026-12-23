@@ -88,7 +88,7 @@ class FakeSelectedSnapshotRunner implements GitSnapshotCommandRunner {
     }
     if (args.includes("merge-base")) {
       if (this.ancestorAvailable) return "";
-      throw new Error("the commits are not proven related");
+      throw new Error("git command failed: exited with code 1");
     }
     if (args.includes("ls-tree")) {
       return this.tree;
@@ -293,7 +293,7 @@ test("proves commit ancestry from the cached mirror without fetching", async () 
     const access = new GitSourceSnapshotAccess({ cachePath, runner });
 
     assert.equal(await access.isAncestor(source, older, newer), true);
-    assert.deepEqual(runner.calls[0]?.args, ["--git-dir", path.join(cachePath, source.id.slice(4)), "merge-base", "--is-ancestor", older, newer]);
+    assert.deepEqual(runner.calls[0]?.args, ["-c", "protocol.allow=never", "--git-dir", path.join(cachePath, source.id.slice(4)), "merge-base", "--is-ancestor", older, newer]);
     assert.equal(await new GitSourceSnapshotAccess({
       cachePath,
       runner: new FakeSelectedSnapshotRunner("", new Map(), "e".repeat(40), false),
