@@ -20,7 +20,7 @@ export function oversizedTotalMessage(subject: string, total: number, limit: num
 }
 
 /**
- * Refuses blobs from their listed sizes, before `git cat-file --batch` runs: a batch output above the
+ * Refuses blobs from their sizes, before `git cat-file --batch` runs: a batch output above the
  * runner's cap is cut with a generic error that cannot name the file.
  */
 export function assertListedBlobSizes(
@@ -70,6 +70,24 @@ export function decodeBatchBlobs<Entry extends { path: string; objectId: string 
   });
   if (offset !== bytes.length) throw new Error("Unexpected trailing Git batch output");
   return blobs;
+}
+
+/** Sizes from `git cat-file --batch-check`, one reply line per requested id; a missing object gets no entry. */
+export function decodeBatchCheck(output: Uint8Array, objectIds: readonly string[]): ReadonlyMap<string, number> {
+  const lines = Buffer.from(output).toString("utf8").split("\n");
+  if (lines.length !== objectIds.length + 1 || lines.at(-1) !== "") throw new Error("Malformed Git batch check");
+  const sizes = new Map<string, number>();
+  objectIds.forEach((objectId, index) => {
+    const line = lines[index]!;
+    if (line === `${objectId} missing`) return;
+    const [id, type, size, ...rest] = line.split(" ");
+    if (id !== objectId || type !== "blob" || rest.length > 0
+      || !/^\d+$/u.test(size ?? "") || !Number.isSafeInteger(Number(size))) {
+      throw new Error("Invalid Git batch check object");
+    }
+    sizes.set(objectId, Number(size));
+  });
+  return sizes;
 }
 
 export function decodeSnapshotBatch(output: Uint8Array, entries: readonly { path: string; objectId: string }[]): readonly GitSourceSnapshotFile[] {

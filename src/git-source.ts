@@ -5,7 +5,7 @@ import path from "node:path";
 import { isLockContention } from "./atomic-file.js";
 import { assertNoSymlinkPath } from "./path-safety.js";
 import { runProcess, type ProcessRunResult } from "./process-runner.js";
-import { decodeBatchBlobs, decodeSnapshotBatch, MAX_SOURCE_FILE_BYTES, assertListedBlobSizes, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
+import { decodeBatchBlobs, decodeBatchCheck, decodeSnapshotBatch, MAX_SOURCE_FILE_BYTES, assertListedBlobSizes, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
 
 export interface GitSource {
   readonly id: string;
@@ -39,6 +39,9 @@ export interface GitCommandRunner {
 export interface GitSnapshotCommandRunnerOptions {
   readonly maxOutputBytes?: number;
   readonly stdin?: Uint8Array;
+  /** Variables added to the inherited environment. */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly timeoutMs?: number;
 }
 
 export interface GitSnapshotCommandRunner {
@@ -128,6 +131,14 @@ export class GitSourceAccessError extends Error {
   }
 }
 
+/** A read needed file contents that the cache does not hold and that could not be downloaded. */
+export class GitSourceDownloadError extends Error {
+  constructor(source: GitSource, reason: string) {
+    super(`Unable to download files of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`);
+    this.name = "GitSourceDownloadError";
+  }
+}
+
 function gitFailureDetail(result: ProcessRunResult): string {
   return result.stderr.trim()
     || (result.signal ? `terminated by ${result.signal}` : `exited with code ${result.code ?? "unknown"}`);
@@ -159,6 +170,8 @@ class NodeGitSnapshotCommandRunner implements GitSnapshotCommandRunner {
       captureStdout: true,
       ...(options.stdin === undefined ? {} : { stdin: options.stdin, timeoutMs: 30_000, maxStderrBytes: 64 * 1024 }),
       ...(options.maxOutputBytes === undefined ? {} : { maxOutputBytes: options.maxOutputBytes }),
+      ...(options.env === undefined ? {} : { env: options.env }),
+      ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     if (result.outputTooLarge) {
       throw new Error("git command output exceeds the safe size limit");
@@ -198,6 +211,13 @@ const BACKGROUND_REFRESH_OPTIONS: GitCommandRunnerOptions = Object.freeze({
   timeoutMs: 60_000,
 });
 const SOURCE_LOCK_RETRY_MS = 10;
+/** Git would otherwise download a missing object inside any command that touches it, one request each. */
+const READ_ENV = Object.freeze({ GIT_NO_LAZY_FETCH: "1" });
+const SILENT_DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
+/** Leaves a person time to type credentials, and still ends an attempt nobody answers. */
+const PROMPTING_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+/** A reader waits for another reader's download, which takes longer than a lock is otherwise held. */
+const DOWNLOAD_LOCK_TIMEOUT_MS = 5 * 60_000;
 const SOURCE_LOCK_OWNER_FILE = "owner.json";
 const SOURCE_LOCK_OWNER_MAX_BYTES = 4096;
 const SOURCE_RECOVERY_MUTEX_ID_FILE = "id";
@@ -295,20 +315,6 @@ interface SkillTreeRecord {
   readonly relativePath: string;
   readonly objectId: string;
   readonly executable: boolean;
-  readonly size: number;
-}
-
-/** The byte size column of a `git ls-tree -l` record, which Git pads with spaces. */
-function parseListedSize(head: readonly string[], relativePath: string): number {
-  const size = head.at(-1);
-  if (size === undefined || !/^\d+$/u.test(size) || !Number.isSafeInteger(Number(size))) {
-    throw new Error(`Git Source returned no usable size for ${relativePath}`);
-  }
-  return Number(size);
-}
-
-function splitListingHead(head: string): string[] {
-  return head.split(" ").filter((field) => field !== "");
 }
 
 /** Validates one `git ls-tree -z` record of a selected Skill directory. */
@@ -317,8 +323,7 @@ function parseSkillTreeRecord(record: string, relativeSkillPath: string): SkillT
   if (separator < 0) {
     throw new Error("Git Source returned a malformed Skill tree entry");
   }
-  const head = splitListingHead(record.slice(0, separator));
-  const [mode, objectType, objectId] = head;
+  const [mode, objectType, objectId] = record.slice(0, separator).split(" ");
   const relativePath = record.slice(separator + 1);
   if (!relativePath.startsWith(`${relativeSkillPath}/`) || !isSafeSourcePath(relativePath)) {
     throw new Error("Git Source returned a Skill tree path outside the selected directory");
@@ -329,10 +334,19 @@ function parseSkillTreeRecord(record: string, relativeSkillPath: string): SkillT
   if (!objectId || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)) {
     throw new Error("Git Source returned an unsafe object reference");
   }
-  return { relativePath, objectId, executable: mode === "100755", size: parseListedSize(head, relativePath) };
+  return { relativePath, objectId, executable: mode === "100755" };
 }
 
 const defaultSnapshotRunner = new NodeGitSnapshotCommandRunner();
+
+let promptQueue: Promise<unknown> = Promise.resolve();
+
+/** Runs one at a time across the process, so two repositories never ask for credentials at once. */
+function queuePrompting<T>(work: () => Promise<T>): Promise<T> {
+  const turn = promptQueue.then(work);
+  promptQueue = turn.catch(() => undefined);
+  return turn;
+}
 
 export class GitSourceSnapshotAccess {
   private readonly cachePath: string;
@@ -352,26 +366,91 @@ export class GitSourceSnapshotAccess {
     return destination;
   }
 
+  private read(args: readonly string[], options: GitSnapshotCommandRunnerOptions = {}): Promise<string> {
+    return this.runner.run("git", args, { ...options, env: READ_ENV });
+  }
+
+  private readBinary(args: readonly string[], options: GitSnapshotCommandRunnerOptions = {}): Promise<Uint8Array> {
+    return this.runner.runBinary("git", args, { ...options, env: READ_ENV });
+  }
+
+  /** Sizes of the requested blobs that the mirror holds; a missing one has no entry. */
+  private async localBlobSizes(destination: string, objectIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    const output = await this.readBinary(["--no-replace-objects", "--git-dir", destination, "cat-file", "--batch-check"], {
+      stdin: Buffer.from(objectIds.map((objectId) => `${objectId}\n`).join("")),
+      maxOutputBytes: objectIds.length * 130,
+    });
+    return decodeBatchCheck(output, objectIds);
+  }
+
+  /** Adds each entry's size, after downloading in one batch the contents the mirror lacks. */
+  private async withBlobSizes<Entry extends { readonly objectId: string }>(
+    source: GitSource,
+    destination: string,
+    entries: readonly Entry[],
+  ): Promise<readonly (Entry & { readonly size: number })[]> {
+    if (entries.length === 0) return [];
+    const objectIds = [...new Set(entries.map((entry) => entry.objectId))];
+    let sizes = await this.localBlobSizes(destination, objectIds);
+    if (sizes.size < objectIds.length) sizes = await this.downloadBlobs(source, destination, objectIds);
+    return entries.map((entry) => ({ ...entry, size: sizes.get(entry.objectId)! }));
+  }
+
+  private async downloadBlobs(source: GitSource, destination: string, objectIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    try {
+      const lock = await acquireSourceLock(`${destination}.lock`, {}, DOWNLOAD_LOCK_TIMEOUT_MS);
+      try {
+        // Another reader may have downloaded them while this one waited for the lock.
+        const held = await this.localBlobSizes(destination, objectIds);
+        const missing = objectIds.filter((objectId) => !held.has(objectId));
+        if (missing.length === 0) return held;
+        await lock.assertHeld();
+        await this.fetchBlobs(destination, missing);
+        const sizes = await this.localBlobSizes(destination, objectIds);
+        if (sizes.size < objectIds.length) throw new Error("the files are still missing after the download");
+        return sizes;
+      } finally {
+        await lock.release();
+      }
+    } catch (error) {
+      throw new GitSourceDownloadError(source, error instanceof Error ? error.message : "the Git command failed");
+    }
+  }
+
+  private async fetchBlobs(destination: string, objectIds: readonly string[]): Promise<void> {
+    // Without the noop negotiation GitHub rejects the request: "did not send all necessary objects".
+    const args = [
+      "--git-dir", destination, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+      "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin",
+    ];
+    const stdin = Buffer.from(objectIds.map((objectId) => `${objectId}\n`).join(""));
+    try {
+      await this.runner.runBinary("git", args, { stdin, env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: SILENT_DOWNLOAD_TIMEOUT_MS });
+    } catch {
+      await queuePrompting(() => this.runner.runBinary("git", args, { stdin, timeoutMs: PROMPTING_DOWNLOAD_TIMEOUT_MS }));
+    }
+  }
+
   async readSkillTree(source: GitSource, skillPath: string): Promise<readonly GitSourceSkillTreeFile[]> {
     return (await this.readSkillTreeSnapshot(source, skillPath)).files;
   }
 
-  /** Reads Skill bytes and the commit they came from as one immutable snapshot. */
-  async readSkillTreeSnapshot(source: GitSource, skillPath: string): Promise<GitSourceSkillTreeSnapshot> {
+  private async requireSkillDirectory(source: GitSource, skillPath: string): Promise<{ readonly relativeSkillPath: string; readonly destination: string }> {
     const relativeSkillPath = validateSkillDirectoryPath(skillPath);
     const directory = gitSourceLocation(source.url).directory;
     if (directory !== undefined && !relativeSkillPath.startsWith(`${directory}/`) && relativeSkillPath !== directory) {
       throw new Error("Selected Skill path is outside the Git Source directory");
     }
-    const destination = await this.requireMirror(source);
+    return { relativeSkillPath, destination: await this.requireMirror(source) };
+  }
 
-    const commit = await this.readResolvedCommit(source);
-    const tree = await this.runner.run("git", [
+  /** The validated entries of a Skill directory, from the listing alone. */
+  private async listSkillTree(destination: string, commit: string, relativeSkillPath: string): Promise<readonly SkillTreeRecord[]> {
+    const tree = await this.read([
       "--git-dir",
       destination,
       "ls-tree",
       "-r",
-      "-l",
       "-z",
       commit,
       "--",
@@ -391,6 +470,22 @@ export class GitSourceSnapshotAccess {
       }
       entries.push(parseSkillTreeRecord(record, relativeSkillPath));
     }
+    return entries;
+  }
+
+  /** Identifies a Skill directory's files by path, mode and object id, without reading their contents. */
+  async readSkillTreeIdentity(source: GitSource, skillPath: string): Promise<string> {
+    const { relativeSkillPath, destination } = await this.requireSkillDirectory(source, skillPath);
+    const entries = await this.listSkillTree(destination, await this.readResolvedCommit(source), relativeSkillPath);
+    return JSON.stringify(entries.map((entry) => [entry.relativePath.slice(relativeSkillPath.length + 1), entry.executable, entry.objectId]));
+  }
+
+  /** Reads Skill bytes and the commit they came from as one immutable snapshot. */
+  async readSkillTreeSnapshot(source: GitSource, skillPath: string): Promise<GitSourceSkillTreeSnapshot> {
+    const { relativeSkillPath, destination } = await this.requireSkillDirectory(source, skillPath);
+
+    const commit = await this.readResolvedCommit(source);
+    const entries = await this.withBlobSizes(source, destination, await this.listSkillTree(destination, commit, relativeSkillPath));
     assertListedBlobSizes(
       entries.map((entry) => ({ path: entry.relativePath, size: entry.size })),
       SKILL_TREE_LIMITS,
@@ -399,7 +494,7 @@ export class GitSourceSnapshotAccess {
     const files: GitSourceSkillTreeFile[] = [];
     if (entries.length > 0) {
       const batchEntries = entries.map((entry) => ({ path: entry.relativePath, objectId: entry.objectId }));
-      const output = await this.runner.runBinary("git", ["--git-dir", destination, "cat-file", "--batch"], {
+      const output = await this.readBinary(["--git-dir", destination, "cat-file", "--batch"], {
         stdin: Buffer.from(batchEntries.map((entry) => `${entry.objectId}\n`).join("")),
         maxOutputBytes: SKILL_TREE_LIMITS.maxTotalBytes + entries.length * 130,
       });
@@ -426,7 +521,7 @@ export class GitSourceSnapshotAccess {
     }
     try {
       const destination = await this.requireMirror(source);
-      await this.runner.run("git", [
+      await this.read([
         "--git-dir",
         destination,
         "merge-base",
@@ -445,7 +540,7 @@ export class GitSourceSnapshotAccess {
     const destination = await this.requireMirror(source);
 
     const revision = validateGitRef(source.ref ?? gitSourceLocation(source.url).ref ?? "HEAD");
-    const commit = (await this.runner.run("git", [
+    const commit = (await this.read([
       "--git-dir",
       destination,
       "rev-parse",
@@ -465,18 +560,17 @@ export class GitSourceSnapshotAccess {
     const directory = gitSourceLocation(source.url).directory;
     const key = JSON.stringify([path.resolve(destination), commit, directory]);
     return reuseSourceSnapshot(this.runner, key, async () => {
-      const tree = await this.runner.run("git", [
-        "--no-replace-objects", "--git-dir", destination, "ls-tree", "-r", "-l", "-z", commit,
+      const tree = await this.read([
+        "--no-replace-objects", "--git-dir", destination, "ls-tree", "-r", "-z", commit,
         ...(directory === undefined ? [] : ["--", directory]),
       ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
       if (tree !== "" && !tree.endsWith("\0")) throw new Error("Truncated Git snapshot listing");
-      const entries: { path: string; objectId: string; size: number }[] = [];
+      const listed: { path: string; objectId: string }[] = [];
       for (const record of tree.split("\0")) {
         if (!record) continue;
         const separator = record.indexOf("\t");
         if (separator < 0) throw new Error("Malformed Git snapshot listing");
-        const head = splitListingHead(record.slice(0, separator));
-        const [mode, type, objectId] = head;
+        const [mode, type, objectId] = record.slice(0, separator).split(" ");
         const relativePath = record.slice(separator + 1);
         if (mode === "120000" || type !== "blob" || !relativePath
           || (directory !== undefined && !relativePath.startsWith(`${directory}/`))
@@ -484,12 +578,13 @@ export class GitSourceSnapshotAccess {
           || relativePath.split("/").slice(0, -1).some(segment => EXCLUDED_LIFECYCLE_SEGMENTS.has(segment))) continue;
         if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)
           || !["100644", "100755"].includes(mode)) throw new Error("Unsafe Git snapshot entry");
-        entries.push({ path: relativePath, objectId, size: parseListedSize(head, relativePath) });
-        if (entries.length > SOURCE_SNAPSHOT_LIMITS.maxFiles) throw new Error("Git snapshot exceeds file count limit");
+        listed.push({ path: relativePath, objectId });
+        if (listed.length > SOURCE_SNAPSHOT_LIMITS.maxFiles) throw new Error("Git snapshot exceeds file count limit");
       }
-      if (entries.length === 0) return Object.freeze([]);
+      if (listed.length === 0) return Object.freeze([]);
+      const entries = await this.withBlobSizes(source, destination, listed);
       assertListedBlobSizes(entries, SOURCE_SNAPSHOT_LIMITS, { file: "Source file", total: "Git snapshot" });
-      const output = await this.runner.runBinary("git", ["--no-replace-objects", "--git-dir", destination, "cat-file", "--batch"], {
+      const output = await this.readBinary(["--no-replace-objects", "--git-dir", destination, "cat-file", "--batch"], {
         stdin: Buffer.from(entries.map(entry => `${entry.objectId}\n`).join("")),
         maxOutputBytes: SOURCE_SNAPSHOT_LIMITS.maxTotalBytes + entries.length * 130,
       });
@@ -502,7 +597,7 @@ export class GitSourceSnapshotAccess {
     const relativeRoot = root === "" ? "" : validateSkillDirectoryPath(root);
     const destination = await this.requireMirror(source);
     const commit = await this.readResolvedCommit(source);
-    const tree = await this.runner.run("git", [
+    const tree = await this.read([
       "--git-dir", destination, "ls-tree", "-r", "-z", commit,
       ...(relativeRoot === "" ? [] : ["--", relativeRoot]),
     ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
@@ -538,8 +633,8 @@ export class GitSourceSnapshotAccess {
     const safePath = validateSkillDirectoryPath(path);
     const destination = await this.requireMirror(source);
     const commit = await this.readResolvedCommit(source);
-    const tree = await this.runner.run("git", [
-      "--git-dir", destination, "ls-tree", "-l", "-z", commit, "--", safePath,
+    const tree = await this.read([
+      "--git-dir", destination, "ls-tree", "-z", commit, "--", safePath,
     ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
     for (const record of tree.split("\0")) {
       if (!record) {
@@ -549,8 +644,7 @@ export class GitSourceSnapshotAccess {
       if (separator < 0) {
         continue;
       }
-      const head = splitListingHead(record.slice(0, separator));
-      const [mode, objectType, objectId] = head;
+      const [mode, objectType, objectId] = record.slice(0, separator).split(" ");
       const relativePath = record.slice(separator + 1);
       if (relativePath !== safePath) {
         continue;
@@ -561,8 +655,9 @@ export class GitSourceSnapshotAccess {
       if (!objectId || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)) {
         throw new Error("Git Source returned an unsafe object reference");
       }
-      assertListedBlobSizes([{ path: safePath, size: parseListedSize(head, safePath) }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
-      return await this.runner.run("git", [
+      const [{ size }] = await this.withBlobSizes(source, destination, [{ objectId }]);
+      assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
+      return await this.read([
         "--git-dir", destination, "cat-file", "blob", objectId,
       ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
     }
@@ -686,8 +781,8 @@ async function removeWhileOurs(directory: string, stillOurs: () => Promise<boole
   }
 }
 
-async function acquireSourceLock(lockPath: string, hooks: SourceLockHooks): Promise<SourceLock> {
-  const deadline = Date.now() + SOURCE_LOCK_TIMEOUT_MS;
+async function acquireSourceLock(lockPath: string, hooks: SourceLockHooks, timeoutMs = SOURCE_LOCK_TIMEOUT_MS): Promise<SourceLock> {
+  const deadline = Date.now() + timeoutMs;
   while (true) {
     try {
       await mkdir(lockPath);

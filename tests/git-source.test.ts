@@ -22,14 +22,12 @@ import {
 import { runProcess } from "../src/process-runner.js";
 import { directoryLink } from "./link-helpers.js";
 
-/** Gives each blob record of a fake `ls-tree -z` listing the size column that `ls-tree -l` prints. */
-function withListedSizes(tree: string, sizeOf: (objectId: string) => number): string {
-  return tree.split("\0").map((record) => {
-    const separator = record.indexOf("\t");
-    const head = record.slice(0, separator).split(" ");
-    if (separator < 0 || head.length !== 3 || head[1] !== "blob") return record;
-    return `${record.slice(0, separator)} ${String(sizeOf(head[2]!)).padStart(7)}${record.slice(separator)}`;
-  }).join("\0");
+/** Answers `cat-file --batch-check` for the requested ids from the blobs a fake holds. */
+function batchCheck(blobs: ReadonlyMap<string, string | Uint8Array>, stdin?: Uint8Array): Uint8Array {
+  return Buffer.from(Buffer.from(stdin ?? []).toString("utf8").split("\n").filter(Boolean).map((objectId) => {
+    const blob = blobs.get(objectId);
+    return blob === undefined ? `${objectId} missing\n` : `${objectId} blob ${Buffer.byteLength(blob)}\n`;
+  }).join(""));
 }
 
 class FakeSnapshotRunner {
@@ -41,14 +39,14 @@ class FakeSnapshotRunner {
       return `${"a".repeat(40)}\n`;
     }
     if (args.includes("ls-tree")) {
-      return withListedSizes([
+      return [
         `100644 blob ${"1".repeat(40)}\tgood/SKILL.md\0`,
         "100644 blob four\tgood/notes.txt\0",
         "100644 blob five\tREADME.md\0",
         "120000 blob two\tlinked/SKILL.md\0",
         "100644 blob six\tdeprecated/hidden/SKILL.md\0",
         "100644 blob three\tdeprecated/SKILL.md\0",
-      ].join(""), () => 1);
+      ].join("");
     }
     if (args[args.length - 1] === `${"a".repeat(40)}:good/SKILL.md`) {
       return "---\nname: Good\ndescription: Good skill\n---\n";
@@ -59,7 +57,11 @@ class FakeSnapshotRunner {
     throw new Error(`unexpected git snapshot command: ${args.join(" ")}`);
   }
 
-  async runBinary(command: string, args: readonly string[]): Promise<Uint8Array> {
+  async runBinary(command: string, args: readonly string[], options?: { readonly stdin?: Uint8Array }): Promise<Uint8Array> {
+    if (args.includes("--batch-check")) {
+      this.calls.push({ command, args: [...args] });
+      return batchCheck(new Map([["1".repeat(40), "---\nname: Good\ndescription: Good skill\n---\n"]]), options?.stdin);
+    }
     if (args.includes("--batch")) {
       this.calls.push({ command, args: [...args] });
       const content = Buffer.from("---\nname: Good\ndescription: Good skill\n---\n");
@@ -88,10 +90,7 @@ class FakeSelectedSnapshotRunner implements GitSnapshotCommandRunner {
       throw new Error("the commits are not proven related");
     }
     if (args.includes("ls-tree")) {
-      return withListedSizes(this.tree, (objectId) => {
-        const blob = this.blobs.get(objectId);
-        return blob === undefined ? 0 : Buffer.byteLength(blob);
-      });
+      return this.tree;
     }
     if (args.includes("cat-file")) {
       const content = this.blobs.get(args[args.length - 1]);
@@ -105,6 +104,7 @@ class FakeSelectedSnapshotRunner implements GitSnapshotCommandRunner {
 
   async runBinary(command: string, args: readonly string[], options?: { readonly stdin?: Uint8Array }): Promise<Uint8Array> {
     this.calls.push({ command, args: [...args] });
+    if (args.includes("--batch-check")) return batchCheck(this.blobs, options?.stdin);
     if (args.includes("--batch")) {
       const frames = Buffer.from(options?.stdin ?? []).toString("utf8").split("\n").filter(Boolean).map((objectId) => {
         const blob = this.blobs.get(objectId);
@@ -363,6 +363,7 @@ test("reads the cached bare mirror HEAD without refreshing and ignores Git symli
     assert.deepEqual(runner.calls.map((call) => call.args[call.args.length - 1]), [
       "HEAD^{commit}",
       "a".repeat(40),
+      "--batch-check",
       "--batch",
     ]);
   });
@@ -436,7 +437,7 @@ test("reads a selected Git Skill tree with supporting files using blob object ID
       { path: "selected/assets/image.bin", content: Buffer.from(assetBytes), executable: false },
     ]);
     const catFileCalls = runner.calls.filter((call) => call.args.includes("cat-file"));
-    assert.deepEqual(catFileCalls.map((call) => call.args.slice(2)), [["cat-file", "--batch"]]);
+    assert.deepEqual(catFileCalls.map((call) => call.args.slice(-2)), [["cat-file", "--batch-check"], ["cat-file", "--batch"]]);
     assert.equal(catFileCalls.some((call) => call.args.some((argument) => argument.includes("selected/"))), false);
   });
 });
@@ -463,7 +464,8 @@ test("reads every blob of a selected Skill tree with one batch process", async (
       ["selected/file-3.bin", "", false],
       ["selected/file-4.bin", Buffer.from("last").toString("hex"), false],
     ]);
-    assert.equal(runner.calls.filter((call) => call.args.includes("cat-file")).length, 1);
+    // One presence check and one content batch.
+    assert.equal(runner.calls.filter((call) => call.args.includes("cat-file")).length, 2);
     assert.equal(runner.calls.filter((call) => call.args.includes("cat-file") && call.args.includes("--batch")).length, 1);
   });
 });
@@ -653,7 +655,10 @@ test("refuses oversized, missing, truncated and malformed Skill blob batches", a
     const readWith = (batch: (output: Buffer) => Buffer, map = blobs) => {
       const runner = new FakeSelectedSnapshotRunner(tree, map);
       const runBinary = runner.runBinary.bind(runner);
-      runner.runBinary = async (command, args, options) => batch(Buffer.from(await runBinary(command, args, options)));
+      runner.runBinary = async (command, args, options) => {
+        const output = Buffer.from(await runBinary(command, args, options));
+        return args.includes("--batch") ? batch(output) : output;
+      };
       return new GitSourceSnapshotAccess({ cachePath, runner }).readSkillTree(source, "selected");
     };
 
@@ -661,7 +666,7 @@ test("refuses oversized, missing, truncated and malformed Skill blob batches", a
       readWith((output) => output, new Map<string, string | Uint8Array>([[manifestId, "skill"], [otherId, Buffer.alloc(SKILL_TREE_LIMITS.maxFileBytes + 1)]])),
       /Selected Skill file exceeds the safe size limit: selected\/other\.bin/,
     );
-    await assert.rejects(readWith((output) => output, new Map([[manifestId, "skill"]])), /Git batch/);
+    await assert.rejects(readWith(() => Buffer.from(`${manifestId} blob 5\nskill\n${otherId} missing\n`)), /Git batch/);
     await assert.rejects(readWith((output) => output.subarray(0, output.length - 3)), /Truncated Git batch object/);
     await assert.rejects(readWith((output) => Buffer.concat([output, Buffer.from("extra")])), /trailing Git batch output/);
     await assert.rejects(readWith((output) => Buffer.concat([Buffer.from("zzz\n"), output])), /Git batch/);
@@ -690,13 +695,7 @@ test("GitHub directory discovery uses the URL ref and excludes sibling directori
       `100644 blob ${"1".repeat(40)}\tpstack/skills/good/SKILL.md\0`,
       "100644 blob two\tpstack-other/SKILL.md\0",
       "100644 blob three\tother/SKILL.md\0",
-    ].join(""), new Map());
-    const runBinary = runner.runBinary.bind(runner);
-    runner.runBinary = async (command, args) => {
-      if (!args.includes("--batch")) return runBinary(command, args);
-      runner.calls.push({ command, args: [...args] });
-      return Buffer.from(`${"1".repeat(40)} blob 8\nmanifest\n`);
-    };
+    ].join(""), new Map([["1".repeat(40), "manifest"]]));
     const access = new GitSourceSnapshotAccess({ cachePath, runner });
     assert.deepEqual(await access.readSnapshot(source), [{ path: "pstack/skills/good/SKILL.md", content: "manifest" }]);
     assert.equal(runner.calls[0].args.at(-1), "release/stable^{commit}");

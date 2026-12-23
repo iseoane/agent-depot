@@ -176,7 +176,7 @@ test("snapshot bounds reject excessive aggregate data and file counts", async ()
   await fixture(async (root, _mirror, source) => {
     class ExcessiveListing extends CountingRunner {
       async run(command: string, args: readonly string[], options?: Input): Promise<string> {
-        if (args.includes("ls-tree")) return Array.from({ length: 4097 }, (_, i) => `100644 blob ${id}       1\t${i}/SKILL.md\0`).join("");
+        if (args.includes("ls-tree")) return Array.from({ length: 4097 }, (_, i) => `100644 blob ${id}\t${i}/SKILL.md\0`).join("");
         return super.run(command, args, options);
       }
     }
@@ -314,25 +314,26 @@ async function goOffline(mirror: string): Promise<void> {
 }
 
 test("a mirror without file contents reads the same bytes as a full mirror, with one download per read", async () => {
-  await partialFixture(async ({ full, partial, source }) => {
-    const reads: ((access: GitSourceSnapshotAccess) => Promise<unknown>)[] = [
-      access => access.readSkillTreeSnapshot(source, "a/tool"),
-      access => access.readFile(source, "b/tool/scripts/x"),
-      access => access.readSnapshot(source),
-    ];
-    for (const read of reads) {
+  const reads: ((access: GitSourceSnapshotAccess, source: TestSource) => Promise<unknown>)[] = [
+    (access, source) => access.readSkillTreeSnapshot(source, "a/tool"),
+    (access, source) => access.readFile(source, "b/tool/scripts/x"),
+    (access, source) => access.readSnapshot(source),
+  ];
+  // A mirror per read: the Skills share contents, so one read's download would serve the next.
+  for (const read of reads) {
+    await partialFixture(async ({ full, partial, source }) => {
       const fullRunner = new RecordingRunner();
-      const expected = await read(new GitSourceSnapshotAccess({ cachePath: full, runner: fullRunner }));
+      const expected = await read(new GitSourceSnapshotAccess({ cachePath: full, runner: fullRunner }), source);
       assert.equal(fullRunner.downloads.length, 0, "a full mirror downloads nothing");
       const runner = new RecordingRunner();
       const access = new GitSourceSnapshotAccess({ cachePath: partial, runner });
-      assert.deepEqual(await read(access), expected);
+      assert.deepEqual(await read(access, source), expected);
       assert.equal(runner.downloads.length, 1);
-      assert.deepEqual(await read(access), expected);
+      assert.deepEqual(await read(access, source), expected);
       assert.equal(runner.downloads.length, 1, "a second read downloads nothing");
       assert.ok(runner.calls.filter(call => !call.args.includes("fetch")).every(call => call.env.GIT_NO_LAZY_FETCH === "1"));
-    }
-  });
+    });
+  }
 });
 
 test("a missing content that cannot be downloaded names the Source and leaves no lock behind", async () => {

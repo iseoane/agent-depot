@@ -93,8 +93,10 @@ class FakeSnapshotRunner implements GitSnapshotCommandRunner {
     throw new Error(`unexpected git snapshot command: ${args.join(" ")}`);
   }
 
-  async runBinary(): Promise<Uint8Array> {
-    throw new Error("runBinary not expected");
+  async runBinary(command: string, args: readonly string[], options?: { readonly stdin?: Uint8Array }): Promise<Uint8Array> {
+    if (!args.includes("--batch-check")) throw new Error("runBinary not expected");
+    const objectId = Buffer.from(options?.stdin ?? []).toString("utf8").trim();
+    return Buffer.from(`${objectId} blob ${Buffer.byteLength(this.blobs.get(objectId) ?? "")}\n`);
   }
 }
 
@@ -269,8 +271,8 @@ test("readFile returns undefined for an absent or symlinked path and rejects an 
     const oversized = new GitSourceSnapshotAccess({
       cachePath,
       runner: new FakeSnapshotRunner(
-        `100644 blob ${objectId} ${SKILL_TREE_LIMITS.maxFileBytes + 1}\tbig.md\0`,
-        new Map([[objectId, "x"]]),
+        `100644 blob ${objectId}\tbig.md\0`,
+        new Map([[objectId, "x".repeat(SKILL_TREE_LIMITS.maxFileBytes + 1)]]),
       ),
     });
     await assert.rejects(
