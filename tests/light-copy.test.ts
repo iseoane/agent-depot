@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+import {
+  GitSourceAccessAdapter,
+  GitSourceSnapshotAccess,
+  sourceIdForUrl,
+  type GitCommandRunner,
+  type GitCommandRunnerOptions,
+  type GitSnapshotCommandRunner,
+  type GitSource,
+} from "../src/git-source.js";
+import { runProcess } from "../src/process-runner.js";
+
+const URL_PREFIX = "https://github.com/example/";
+
+async function git(args: readonly string[]): Promise<string> {
+  const result = await runProcess("git", args, { captureStdout: true, env: { GIT_NO_LAZY_FETCH: "1" } });
+  assert.equal(result.code, 0, result.stderr);
+  return result.stdout.toString("utf8").trim();
+}
+
+/** Git settings every Git process of this test process inherits, including the ones under test. */
+function configureGit(settings: Readonly<Record<string, string>>): void {
+  const entries = Object.entries(settings);
+  process.env.GIT_CONFIG_COUNT = String(entries.length);
+  entries.forEach(([key, value], index) => {
+    process.env[`GIT_CONFIG_KEY_${index}`] = key;
+    process.env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+}
+
+const FILES: Readonly<Record<string, string>> = {
+  "alpha/SKILL.md": "---\nname: alpha\ndescription: First\n---\n",
+  "alpha/notes.txt": "first notes\n",
+  ".mcp.json": "{\"mcpServers\":{}}\n",
+  ".claude/agents/helper.md": "---\nname: helper\ndescription: Helps\n---\n",
+  ".claude-plugin/plugin.json": "{\"name\":\"bundle\",\"version\":\"1.0.0\"}\n",
+  "package.json": "{\"name\":\"bundle\",\"version\":\"1.0.0\"}\n",
+  "README.md": "not a manifest\n",
+};
+
+interface Fixture {
+  readonly root: string;
+  readonly cache: string;
+  readonly upstream: string;
+  readonly source: GitSource;
+  readonly copy: string;
+  /** Commit of the tag v1, an ancestor of main. */
+  readonly first: string;
+  commit(files: Readonly<Record<string, string>>): Promise<string>;
+  offline(): void;
+  online(extra?: Readonly<Record<string, string>>): void;
+}
+
+async function withUpstream(run: (fixture: Fixture) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-light-"));
+  const upstream = path.join(root, "upstream");
+  const cache = path.join(root, "cache");
+  const url = `${URL_PREFIX}light`;
+  const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+  const online = (extra: Readonly<Record<string, string>> = {}) =>
+    configureGit({ [`url.${pathToFileURL(upstream).href}.insteadOf`]: url, ...extra });
+  const commit = async (files: Readonly<Record<string, string>>) => {
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(upstream, file)), { recursive: true });
+      await writeFile(path.join(upstream, file), content);
+    }
+    await git(["-C", upstream, "add", "."]);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "change"]);
+    return git(["-C", upstream, "rev-parse", "HEAD"]);
+  };
+  try {
+    await git(["init", "-q", "-b", "main", upstream]);
+    await git(["-C", upstream, "config", "uploadpack.allowFilter", "true"]);
+    await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    const first = await commit(FILES);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "tag", "-am", "one", "v1"]);
+    await git(["-C", upstream, "checkout", "-qb", "feature"]);
+    await commit({ "alpha/notes.txt": "feature notes\n" });
+    await git(["-C", upstream, "update-ref", "refs/pull/7/head", "HEAD"]);
+    await git(["-C", upstream, "checkout", "-q", "main"]);
+    await commit({ "alpha/notes.txt": "second notes\n" });
+    online();
+    await run({
+      root, cache, upstream, source, first, commit, online,
+      copy: path.join(cache, source.id.slice(4)),
+      offline: () => configureGit({ [`url.${pathToFileURL(path.join(root, "gone")).href}.insteadOf`]: url }),
+    });
+  } finally {
+    configureGit({});
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const refresh = (cache: string, source: GitSource) => new GitSourceAccessAdapter({ cachePath: cache }).refresh(source);
+const reader = (cache: string) => new GitSourceSnapshotAccess({ cachePath: cache });
+
+async function notes(cache: string, source: GitSource): Promise<string> {
+  const files = await reader(cache).readSkillTree(source, "alpha");
+  return Buffer.from(files.find((file) => file.path === "alpha/notes.txt")!.content).toString("utf8");
+}
+
+async function mirrorOf(fixture: Fixture, cache: string): Promise<void> {
+  await git(["clone", "--quiet", "--mirror", fixture.upstream, path.join(cache, fixture.source.id.slice(4))]);
+}
+
+/** Runs real Git and keeps the arguments of every fetch. */
+class FetchCounter implements GitCommandRunner {
+  readonly fetches: (readonly string[])[] = [];
+  async run(command: string, args: readonly string[], options: GitCommandRunnerOptions = {}): Promise<void> {
+    if (args.includes("fetch") || args[0] === "clone") this.fetches.push(args);
+    const result = await runProcess(command, args, options);
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+  }
+}
+
+test("a refreshed copy holds one commit and only the manifests, and discovery reads it offline as a full mirror", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, root } = fixture;
+    const full = path.join(root, "full");
+    await mirrorOf(fixture, full);
+    await refresh(cache, source);
+
+    assert.equal(await git(["--git-dir", copy, "rev-list", "--all", "--count"]), "1");
+    const listing = (await git(["--git-dir", copy, "ls-tree", "-r", "HEAD"])).split("\n");
+    const held = [];
+    for (const line of listing) {
+      const [metadata, file] = line.split("\t") as [string, string];
+      const present = await runProcess("git", ["--git-dir", copy, "cat-file", "-e", metadata.split(" ")[2]!], { env: { GIT_NO_LAZY_FETCH: "1" } });
+      if (present.code === 0) held.push(file);
+    }
+    assert.deepEqual(held, [".claude-plugin/plugin.json", ".claude/agents/helper.md", ".mcp.json", "alpha/SKILL.md", "package.json"]);
+
+    fixture.offline();
+    assert.deepEqual(await reader(cache).readSnapshot(source), await reader(full).readSnapshot(source));
+    assert.deepEqual(await reader(cache).listFiles(source, ""), await reader(full).listFiles(source, ""));
+    assert.equal(await reader(cache).readResolvedCommit(source), await reader(full).readResolvedCommit(source));
+  });
+});
+
+test("a Skill is read for the default branch, a branch, a tag, full and abbreviated SHAs and a pull-request ref", async () => {
+  await withUpstream(async ({ cache, source, first }) => {
+    await refresh(cache, source);
+    for (const [ref, expected] of [
+      [undefined, "second notes\n"], ["feature", "feature notes\n"], ["refs/tags/v1", "first notes\n"],
+      ["v1", "first notes\n"], [first, "first notes\n"], [first.slice(0, 12), "first notes\n"], ["refs/pull/7/head", "feature notes\n"],
+    ] as const) {
+      const selected = ref === undefined ? source : { ...source, ref };
+      await refresh(cache, selected);
+      assert.equal(await notes(cache, selected), expected, String(ref));
+    }
+  });
+});
+
+test("a selection the copy lacks is downloaded once by the read that needs it", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy } = fixture;
+    await refresh(cache, source);
+    const feature = { ...source, ref: "feature" };
+    assert.equal(await notes(cache, feature), "feature notes\n");
+    fixture.offline();
+    assert.equal(await notes(cache, feature), "feature notes\n");
+    await assert.rejects(notes(cache, { ...source, ref: "missing" }), /^GitSourceDownloadError: Unable to download files of Git Source/);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.equal(await readdir(path.dirname(copy)).then((names) => names.length), 1);
+  });
+});
+
+test("refreshing one ref of a URL does not change what another ref reads", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, upstream, commit } = fixture;
+    const feature = { ...source, ref: "feature" };
+    await refresh(cache, source);
+    await refresh(cache, feature);
+    await commit({ "alpha/notes.txt": "third notes\n" });
+    await git(["-C", upstream, "checkout", "-q", "feature"]);
+    await commit({ "alpha/notes.txt": "newer feature notes\n" });
+    await git(["-C", upstream, "checkout", "-q", "main"]);
+    await refresh(cache, feature);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.equal(await notes(cache, feature), "newer feature notes\n");
+  });
+});
+
+test("an old mirror keeps answering after a failed refresh and is replaced by a light copy after a successful one", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, first } = fixture;
+    await mirrorOf(fixture, cache);
+    const pinned = { ...source, ref: first };
+    fixture.offline();
+    await assert.rejects(refresh(cache, source), /Unable to refresh Git Source/);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.equal(await notes(cache, pinned), "first notes\n");
+
+    fixture.online();
+    await refresh(cache, source);
+    assert.equal(await git(["--git-dir", copy, "rev-list", "--all", "--count"]), "1");
+    assert.deepEqual(await readdir(cache), [source.id.slice(4)]);
+    assert.equal(await notes(cache, pinned), "first notes\n", "a pinned version nothing refreshed is downloaded");
+  });
+});
+
+test("a swap that fails leaves the old mirror in place", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy } = fixture;
+    await mirrorOf(fixture, cache);
+    const head = await readFile(path.join(copy, "HEAD"), "utf8");
+    const options = {
+      cachePath: cache,
+      renameDirectory: async (from: string, to: string) => {
+        if (to === copy && from.endsWith(".tmp") && !from.endsWith(".old.tmp")) throw new Error("directory is in use");
+        await rename(from, to);
+      },
+    };
+    await assert.rejects(new GitSourceAccessAdapter(options).refresh(source), /directory is in use/);
+    assert.equal(await readFile(path.join(copy, "HEAD"), "utf8"), head);
+    assert.deepEqual(await readdir(cache), [source.id.slice(4)]);
+  });
+});
+
+test("a refresh that fails while downloading manifests leaves the previous commit readable offline", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, commit } = fixture;
+    await refresh(cache, source);
+    const before = await reader(cache).readSnapshot(source);
+    await commit({ "alpha/SKILL.md": "---\nname: alpha\ndescription: Changed\n---\n" });
+    const snapshotRunner: GitSnapshotCommandRunner = {
+      async run(command, args, options) {
+        return Buffer.from(await this.runBinary(command, args, options)).toString("utf8");
+      },
+      async runBinary(command, args, options) {
+        if (args.includes("fetch")) throw new Error("git command failed: connection reset");
+        const result = await runProcess(command, args, { ...options, captureStdout: true });
+        if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+        return result.stdout;
+      },
+    };
+    const options = { cachePath: cache, snapshotRunner };
+    await assert.rejects(new GitSourceAccessAdapter(options).refresh(source), /connection reset/);
+    fixture.offline();
+    assert.deepEqual(await reader(cache).readSnapshot(source), before);
+    assert.equal(await notes(cache, source).catch((error: Error) => error.name), "GitSourceDownloadError");
+  });
+});
+
+test("a server that ignores the filter or refuses a SHA still gives a usable copy", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, upstream, first } = fixture;
+    await git(["-C", upstream, "config", "uploadpack.allowFilter", "false"]);
+    await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "false"]);
+    // Only the old protocol refuses an object no ref points at.
+    fixture.online({ "protocol.version": "0" });
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "second notes\n");
+    const pinned = { ...source, ref: first };
+    await refresh(cache, pinned);
+    fixture.offline();
+    assert.equal(await notes(cache, pinned), "first notes\n");
+    assert.equal(await notes(cache, source), "second notes\n");
+  });
+});
+
+test("a server that refuses --depth (dumb HTTP) still gives a usable copy", async () => {
+  await withUpstream(async ({ cache, root, upstream }) => {
+    const served = path.join(root, "served.git");
+    await git(["clone", "--quiet", "--bare", upstream, served]);
+    await git(["--git-dir", served, "update-server-info"]);
+    const server = createServer((request, response) => {
+      const file = path.join(served, path.normalize(new URL(request.url!, "http://host").pathname).replace(/^\/repo\.git/u, ""));
+      readFile(file).then((content) => response.end(content), () => { response.statusCode = 404; response.end(); });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/repo.git`;
+      const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+      await refresh(cache, source);
+      assert.equal(await notes(cache, source), "second notes\n");
+      await refresh(cache, { ...source, ref: "feature" });
+      assert.equal(await notes(cache, { ...source, ref: "feature" }), "feature notes\n");
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
+
+test("a missing branch and an offline server fail without a second download", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source } = fixture;
+    await refresh(cache, source);
+    for (const [ref, prepare] of [["missing", fixture.online], ["main", fixture.offline], ["abcdef1", fixture.offline]] as const) {
+      prepare();
+      const runner = new FetchCounter();
+      await assert.rejects(new GitSourceAccessAdapter({ cachePath: cache, runner }).refresh({ ...source, ref }), /Unable to refresh Git Source/);
+      assert.equal(runner.fetches.length, 1, ref);
+    }
+  });
+});
+
+test("the next refresh follows a default branch renamed on the server", async () => {
+  await withUpstream(async ({ cache, source, upstream, commit }) => {
+    await refresh(cache, source);
+    await git(["-C", upstream, "branch", "-m", "main", "trunk"]);
+    await commit({ "alpha/notes.txt": "trunk notes\n" });
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "trunk notes\n");
+  });
+});
