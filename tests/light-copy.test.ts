@@ -614,6 +614,33 @@ test("without history and without network the status is unknown unless the versi
   });
 });
 
+test("asking for the order of two commits downloads nothing, also with a Git that ignores GIT_NO_LAZY_FETCH", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, copy, source, first } = fixture;
+    const { newer } = await newPackageCommit(fixture, "1.0.0");
+    const result = await new GitSourceSnapshotAccess({ cachePath: cache, runner: lazyGit }).isAncestor(source, first, newer);
+    assert.match(typeof result === "object" ? result.unavailable : "", /not in the cache/u);
+    await assert.rejects(git(["--git-dir", copy, "cat-file", "-e", first]), "the copy did not receive the commit");
+  });
+});
+
+test("a Git failure while reading the history is not an answer about the history", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0");
+    const failing = (repository: string): GitSnapshotCommandRunner => ({
+      run: (command, args, options) => args.includes("merge-base") && args.includes(repository)
+        ? Promise.reject(new Error("git command failed: terminated by SIGKILL")) : lazyGit.run(command, args, options),
+      runBinary: (command, args, options) => lazyGit.runBinary(command, args, options),
+    });
+    assert.equal(await reader(cache).isAncestor(source, older, newer, { download: true }), true);
+    for (const repository of [fixture.copy, path.join(fixture.copy, "agent-depot-history")]) {
+      const access = new GitSourceSnapshotAccess({ cachePath: cache, runner: failing(repository) });
+      assert.deepEqual(await access.isAncestor(source, older, newer), { unavailable: "git command failed: terminated by SIGKILL" }, repository);
+    }
+  });
+});
+
 test("offline, checks of several Packages of one Source share one failed history download", async () => {
   await withUpstream(async (fixture) => {
     const { root, cache, source } = fixture;
