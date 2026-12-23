@@ -127,6 +127,25 @@ Integration: initiative-branch
 - Merged into initiative/I0047; review V001 passed; job tier passed at 4096cdfdec0363e97797f131e3fa503169114c73 (1836 passed, 0 failed, 8 skipped)
 - merge risk: low (V001)
 
+## J007
+
+- Status: in-progress
+- Size: S (one name format and one test server, both for Windows)
+- Objective: The light copies work on Windows: Git no longer refuses their ref names as too long, and the tests that serve a repository over dumb HTTP run there.
+- Depends on: J005
+- Brief: [brief-r1.md](jobs/J007/brief-r1.md)
+- Blocker: None.
+- Next step: Implementation by the coordinator.
+
+### Acceptance
+
+- No ref a light copy or its history creates for a selection has a longer path than the pack files that a copy already holds.
+- The Windows CI job passes on the initiative branch.
+
+### Evidence
+
+- None.
+
 ## Proposals
 
 - `install --manifest` refreshes the same Source once per selection (`src/cli.ts`, `resolveManifestSelections`); refreshing each Source once would save most of that time.
@@ -142,3 +161,4 @@ Integration: initiative-branch
 - 2026-12-23: Coordinator measurements of J003 at 215ed8c92555d42488325f0631fe049a5cbca1ca, on a temporary cache with the operator's 10 Git Sources: 2.7 MB in total; first refresh, four at a time, 7.4 s; second refresh 4.1 s; `discover` over all Sources lists the same 266 lines as the old mirrors, in 0.52 s (old mirrors 0.47 s, 1.34 s on the first run).
 - 2026-12-23: Coordinator: J004's acceptance named only unversioned Packages, but a Pi Package whose new commit keeps its version needs the history too (`assessUpdate`); objective and acceptance corrected before the brief.
 - 2026-12-23: Operator: "Después de integrar todo y las comprobaciónes saca release minor". This grants the 0.8.0 release (the next minor after 0.7.0) once the initiative pull request is merged and its checks are green, following `docs/releasing.md`. The retrospective still runs before that pull request.
+- 2026-12-24: Coordinator: a manual CI run of `initiative/I0047` at 01c9dde69db9b03aa918935f3cdc67ceced9b075 (run 51460108113), before opening the pull request, passed every job except Windows, where 21 tests failed. Two causes: ref names that make a path longer than Windows accepts (product, J003) and a test server that builds file paths from `\`-normalized URLs (tests, J003 and J004). J007 corrects both under the initiative start.
