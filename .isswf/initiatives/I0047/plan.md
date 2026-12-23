@@ -96,7 +96,7 @@ Integration: initiative-branch
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Worker running.
+- Next step: Integrate; review V003 passed.
 
 ### Acceptance
 
