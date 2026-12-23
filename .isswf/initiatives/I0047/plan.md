@@ -108,13 +108,13 @@ Integration: initiative-branch
 
 ## J006
 
-- Status: in-progress
+- Status: completed
 - Size: XS (one line at the entry point plus a test)
 - Objective: The CLI enables Node's compile cache at startup so the TUI's modules load faster.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J006/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator implements inline.
+- Next step: None.
 
 ### Acceptance
 
@@ -122,7 +122,8 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; review V001 passed; job tier passed at 4096cdfdec0363e97797f131e3fa503169114c73 (1836 passed, 0 failed, 8 skipped)
+- merge risk: low (V001)
 
 ## Proposals
 
