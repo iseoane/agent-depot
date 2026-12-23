@@ -27,13 +27,13 @@ Integration: initiative-branch
 
 ## J002
 
-- Status: in-progress
+- Status: completed
 - Size: M (one module, several read paths, one network and concurrency risk)
 - Objective: Every read of a cached Git Source works when the cache holds the file listing but not all file contents: missing contents are downloaded in one explicit batch, and reads never trigger Git's implicit one-by-one download.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Worker running.
+- Next step: None.
 
 ### Acceptance
 
@@ -43,17 +43,18 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; reviews V001 and V002 passed; job tier passed at 47b5ae738229582b53bcb62a0874ec484de26fe1 (1835 passed, 0 failed, 8 skipped)
+- merge risk: low (V002)
 
 ## J003
 
-- Status: pending
+- Status: in-progress
 - Size: M (one refresh flow, with migration of existing caches as its special risk)
 - Objective: A Source refresh stores only the latest commit's file listing and the manifests discovery reads, replaces an old full mirror with that light copy, and downloads a pinned version only when something selects it.
 - Depends on: J001, J002
-- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief on the integrated J001 and J002.
+- Next step: Worker running.
 
 ### Acceptance
 
