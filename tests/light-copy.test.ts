@@ -272,7 +272,7 @@ test("a server that ignores the filter or refuses a SHA still gives a usable cop
 /** The whole test needs far fewer. */
 const MAX_DUMB_HTTP_REQUESTS = 100;
 
-/** A Git before 2.45 ignores GIT_NO_LAZY_FETCH; "0" gives the same behavior in a newer one. */
+/** An old Git ignores GIT_NO_LAZY_FETCH; "0" gives the same behavior in a newer one. */
 const lazyGit: GitSnapshotCommandRunner = {
   async run(command, args, options) {
     return Buffer.from(await this.runBinary(command, args, options)).toString("utf8");

@@ -409,10 +409,13 @@ async function createLightCopy(source: GitSource, destination: string, run: GitR
   await writeFile(path.join(destination, LIGHT_COPY_MARKER), "", { flag: "wx" });
 }
 
+const isDumbHttpFailure = (error: unknown): boolean =>
+  error instanceof Error && error.message.includes("dumb http transport does not support shallow");
+
 /** True for a failure that fetching all refs with their history can avoid. */
 function needsAllRefs(selection: string, error: unknown): boolean {
+  if (isDumbHttpFailure(error)) return true;
   const message = error instanceof Error ? error.message : "";
-  if (message.includes("dumb http transport does not support shallow")) return true;
   // Git sends neither an abbreviated commit SHA nor, on some servers, a full one.
   return /^(?:[0-9a-f]{4,40}|[0-9a-f]{64})$/iu.test(selection)
     && /couldn't find remote ref|unadvertised object|not our ref/u.test(message);
@@ -572,18 +575,26 @@ export class GitSourceSnapshotAccess {
     const selection = validateGitRef(gitSourceSelection(source));
     const incoming = selectionRef(INCOMING_REFS, selection);
     const fetch = (args: readonly string[]) => run([
-      "--git-dir", destination, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", ...args,
+      "--git-dir", destination, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", ...args,
     ], { ...attempt, env: { ...attempt?.env, LC_ALL: "C" } });
     try {
       let commit: string;
       try {
-        await fetch(["--depth=1", "origin", `+${selection}:${incoming}`]);
+        await fetch(["--filter=blob:none", "--depth=1", "origin", `+${selection}:${incoming}`]);
         commit = await this.revParseCommit(source, destination, incoming);
       } catch (error) {
         if (!needsAllRefs(selection, error)) throw error;
         // Commits already held without their history would otherwise hide it.
         const shallow = (await pathType(path.join(destination, "shallow"))) === "file";
-        await fetch([...(shallow ? ["--unshallow"] : []), "--prune", "origin", `+HEAD:${ALL_REFS}/HEAD`, `+refs/*:${ALL_REFS}/*`]);
+        const dumb = isDumbHttpFailure(error);
+        if (dumb) {
+          // Such a server cannot filter, so the copy will hold everything. Without a promisor remote no Git
+          // version looks for missing objects while it fetches; old versions ignore GIT_NO_LAZY_FETCH.
+          for (const key of ["promisor", "partialclonefilter"]) {
+            await run(["--git-dir", destination, "config", "--unset-all", `remote.origin.${key}`]).catch(() => undefined);
+          }
+        }
+        await fetch([...(dumb ? [] : ["--filter=blob:none"]), ...(shallow ? ["--unshallow"] : []), "--prune", "origin", `+HEAD:${ALL_REFS}/HEAD`, `+refs/*:${ALL_REFS}/*`]);
         commit = await this.resolveAmongAllRefs(source, destination, selection);
       }
       const listed = await this.listSnapshotEntries(destination, commit, gitSourceLocation(source.url).directory);
