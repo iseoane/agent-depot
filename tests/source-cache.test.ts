@@ -255,3 +255,112 @@ test("source prune succeeds with a message when the cache is empty or missing", 
   }
   assert.equal(await exists(s.cache), false);
 });
+
+/** A registered Source with a copy, and the user-global Skill records of `skills` with their installed files. */
+async function registered(s: Awaited<ReturnType<typeof sandbox>>, skills: readonly string[] = []) {
+  await writeCopy(s.copy(URL_A), URL_A);
+  sourceRecords(s.state, [URL_A], skills);
+  for (const [index] of skills.entries()) {
+    const installed = path.join(s.root, "home", ".agents", "skills", `s${index}`);
+    await mkdir(installed, { recursive: true });
+    await writeFile(path.join(installed, "SKILL.md"), "skill");
+  }
+  return sourceIdForUrl(URL_A);
+}
+
+const registeredIds = async (s: Awaited<ReturnType<typeof sandbox>>) => (await s.operations.listSources()).map((source) => source.id).slice(1);
+
+test("source remove previews the deletion of an unused copy and deletes it only with --yes", async (t) => {
+  const s = await sandbox(t);
+  const id = await registered(s);
+
+  const preview = await s.run(["source", "remove", id]);
+  assert.match(preview.out, /Cached copy: will be deleted \(2\.0 KiB\)/u);
+  assert.match(preview.out, /project that uses .*refresh/iu);
+  assert.equal(await exists(s.copy(URL_A)), true);
+
+  const { code, out } = await s.run(["source", "remove", id, "--yes"]);
+  assert.equal(code, 0);
+  assert.match(out, /Deleted the cached copy \(2\.0 KiB\)/u);
+  assert.deepEqual(await readdir(s.cache), []);
+});
+
+test("source remove keeps the copy of a kept Skill and deletes it when the Skill is removed too", async (t) => {
+  const s = await sandbox(t);
+  const id = await registered(s, [URL_A]);
+  const kept = await s.run(["source", "remove", id, "--yes"]);
+  assert.equal(kept.code, 0, kept.err);
+  assert.match(kept.out, /Cached copy: kept \(2\.0 KiB\), used by user-global Skill skills\/s0/u);
+  assert.equal(await exists(s.copy(URL_A)), true);
+
+  const again = await sandbox(t);
+  await registered(again, [URL_A]);
+  const removed = await again.run(["source", "remove", id, "--all", "--yes"]);
+  assert.equal(removed.code, 0, removed.err);
+  assert.match(removed.out, /Cached copy: will be deleted/u);
+  assert.equal(await exists(again.copy(URL_A)), false);
+});
+
+for (const [user, record, expected] of [
+  ["Package selection", packageRecord, /kept \(2\.0 KiB\), used by Package /u],
+  ["managed Agent definition", agentRecord, /kept \(2\.0 KiB\), used by Agent definition helper \(claude\)/u],
+  ["user-global Skill whose record writes the URL differently", (state: string, url: string) => sourceRecords(state, [URL_A], [url]), /used by user-global Skill/u],
+] as const) {
+  test(`source remove keeps the copy that a ${user} uses`, async (t) => {
+    const s = await sandbox(t);
+    const id = await registered(s);
+    record(s.state, "HTTPS://Example.TEST/skills/a/");
+
+    const { code, out } = await s.run(["source", "remove", id, "--yes"]);
+
+    assert.equal(code, 0);
+    assert.match(out, expected);
+    assert.deepEqual(await registeredIds(s), []);
+    assert.equal(await exists(s.copy(URL_A)), true);
+  });
+}
+
+for (const file of ["packages.json", "agents.json"]) {
+  test(`source remove with an unreadable ${file} removes the Source, keeps the copy and says why`, async (t) => {
+    const s = await sandbox(t);
+    const id = await registered(s);
+    await writeFile(path.join(s.state, file), "{");
+
+    const { code, out } = await s.run(["source", "remove", id, "--yes"]);
+
+    assert.equal(code, 0);
+    assert.match(out, new RegExp(`Cached copy: kept; .*${file}.* is unreadable`, "u"));
+    assert.deepEqual(await registeredIds(s), []);
+    assert.equal(await exists(s.copy(URL_A)), true);
+  });
+}
+
+test("source remove saves a copy that is recorded between the preview and the deletion", async (t) => {
+  const s = await sandbox(t);
+  const id = await registered(s);
+
+  const { code, out } = await s.run(["source", "remove", id, "--yes"], (line) => {
+    if (line.startsWith("Cached copy:")) agentRecord(s.state, URL_A);
+  });
+
+  assert.equal(code, 0);
+  assert.match(out, /Kept the cached copy, now used by Agent definition helper/u);
+  assert.equal(await exists(s.copy(URL_A)), true);
+});
+
+test("a failed deletion does not undo source remove and names source prune", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async (t) => {
+  const s = await sandbox(t);
+  const id = await registered(s);
+  // Nothing can be created or renamed in a cache without write permission.
+  await chmod(s.cache, 0o500);
+  try {
+    const { code, out } = await s.run(["source", "remove", id, "--yes"]);
+
+    assert.equal(code, 0);
+    assert.match(out, /The cached copy remains: .*source prune/u);
+    assert.deepEqual(await registeredIds(s), []);
+    assert.equal(await exists(s.copy(URL_A)), true);
+  } finally {
+    await chmod(s.cache, 0o700);
+  }
+});
