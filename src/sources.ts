@@ -4,6 +4,7 @@ import { runProcess } from "./process-runner.js";
 
 import {
   canonicalizeGitSourceUrl,
+  defaultGitSourceCachePath,
   GitSourceAccessAdapter,
   sourceIdForUrl,
   type GitSource,
@@ -182,11 +183,12 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
     gitCachePath: options.gitCachePath ?? (gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined),
   });
 
-  // Deleting needs the cache and the records to come from one configuration: a caller that injects only
-  // one of the two would otherwise read the other from the real user's files.
-  const stateInjected = options.stateStore !== undefined || options.statePath !== undefined || options.homeDirectory !== undefined;
+  // Deleting needs the cache and the records to come from one configuration. The resolved paths decide, because
+  // an injected store or adapter can still use its default path, which holds the real user's files.
   const cachePath = gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined;
-  const sourceCache = cachePath !== undefined && stateInjected === (options.gitAccess !== undefined)
+  const recordsAreDefault = path.resolve(stateStore.path) === path.resolve(defaultSourceStatePath());
+  const sourceCache = cachePath !== undefined
+    && recordsAreDefault === (path.resolve(cachePath) === path.resolve(defaultGitSourceCachePath()))
     && (options.gitCachePath === undefined || path.resolve(options.gitCachePath) === path.resolve(cachePath))
     ? sourceCacheLocations(stateStore.path, cachePath)
     : undefined;
