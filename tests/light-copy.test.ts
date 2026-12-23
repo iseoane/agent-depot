@@ -227,6 +227,66 @@ test("a swap that fails leaves the old mirror in place", async () => {
   });
 });
 
+test("the next refresh puts back an old mirror that an interrupted swap left aside", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy } = fixture;
+    await mirrorOf(fixture, cache);
+    await rename(copy, `${copy}.1.interrupted.old.tmp`);
+    fixture.offline();
+    await assert.rejects(refresh(cache, source), /Unable to refresh Git Source/);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.deepEqual(await readdir(cache), [source.id.slice(4)]);
+  });
+});
+
+test("a lock file left by a Git that was killed does not block later refreshes", async () => {
+  await withUpstream(async ({ cache, source, copy, commit }) => {
+    await refresh(cache, source);
+    await commit({ "alpha/notes.txt": "third notes\n" });
+    await writeFile(path.join(copy, "shallow.lock"), "");
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "third notes\n");
+  });
+});
+
+test("a repository with SHA-256 objects is refreshed, whatever format the user's Git creates by default", async () => {
+  await withUpstream(async ({ cache, source, root, upstream, online }) => {
+    process.env.GIT_DEFAULT_HASH = "sha256";
+    try {
+      await refresh(cache, source);
+      assert.equal(await notes(cache, source), "second notes\n");
+      await rename(upstream, path.join(root, "sha1"));
+      await rm(cache, { recursive: true });
+      await git(["init", "-q", "-b", "main", upstream]);
+    } finally {
+      delete process.env.GIT_DEFAULT_HASH;
+    }
+    await mkdir(path.join(upstream, "alpha"));
+    await writeFile(path.join(upstream, "alpha/SKILL.md"), FILES["alpha/SKILL.md"]!);
+    await writeFile(path.join(upstream, "alpha/notes.txt"), "sha256 notes\n");
+    await git(["-C", upstream, "config", "uploadpack.allowFilter", "true"]);
+    await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    await git(["-C", upstream, "add", "."]);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "one"]);
+    online();
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "sha256 notes\n");
+  });
+});
+
+test("a Source above discovery's limits is refreshed, discovery names the limit and a Skill can still be read", async () => {
+  await withUpstream(async ({ cache, source, upstream }) => {
+    const manifest = await git(["-C", upstream, "rev-parse", "HEAD:alpha/SKILL.md"]);
+    const index = Array.from({ length: 4097 }, (_, number) => `100644 ${manifest}\tmany/${number}/SKILL.md\n`).join("");
+    const added = await runProcess("git", ["-C", upstream, "update-index", "--add", "--index-info"], { stdin: Buffer.from(index) });
+    assert.equal(added.code, 0, added.stderr);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "many"]);
+    await refresh(cache, source);
+    await assert.rejects(reader(cache).readSnapshot(source), /exceeds file count limit/);
+    assert.equal(await notes(cache, source), "second notes\n");
+  });
+});
+
 test("a refresh that fails while downloading manifests leaves the previous commit readable offline", async () => {
   await withUpstream(async (fixture) => {
     const { cache, source, commit } = fixture;
