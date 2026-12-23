@@ -614,6 +614,22 @@ test("without history and without network the status is unknown unless the versi
   });
 });
 
+test("offline, checks of several Packages of one Source share one failed history download", async () => {
+  await withUpstream(async (fixture) => {
+    const { root, cache, source } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0");
+    const access = reader(cache);
+    fixture.offline();
+    const { result, fetches } = await traced(root, () => Promise.all([older, fixture.first, "f".repeat(40)]
+      .map((commit) => access.isAncestor(source, commit, newer, { download: true }))));
+    assert.equal(fetches.length, 2, "one silent and one prompting attempt");
+    for (const answer of result) assert.match(typeof answer === "object" ? answer.unavailable : "", /Unable to download the commit history/u);
+
+    fixture.online();
+    assert.equal(await access.isAncestor(source, older, newer, { download: true }), true, "a later check tries again");
+  });
+});
+
 test("no history is downloaded for equal commits, a versioned Claude Package, proven versions or a caller other than the check", async () => {
   await withUpstream(async (fixture) => {
     const { root } = fixture;
