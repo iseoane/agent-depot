@@ -53,8 +53,8 @@ test("assessUpdate flags only a decision made by the version fallback", () => {
   const at = (version: string) => ({ kind: "manifest-version", version, declaredBy: "bundle" }) as const;
   const sourceCommit = "b".repeat(40);
   const fallback = /not found in Source history.*manifest version/i;
-  assert.match(assessUpdate(gone, at("1.12.1"), sourceCommit, undefined, "pi").fallbackReason ?? "", fallback);
-  assert.match(assessUpdate(gone, at("1.12.0"), sourceCommit, undefined, "pi").fallbackReason ?? "", fallback);
+  assert.match(assessUpdate(gone, at("1.12.1"), sourceCommit, false, "pi").fallbackReason ?? "", fallback);
+  assert.match(assessUpdate(gone, at("1.12.0"), sourceCommit, false, "pi").fallbackReason ?? "", fallback);
   assert.deepEqual(assessUpdate(gone, at("1.12.1"), sourceCommit, true, "pi"), { status: "update available" });
   assert.deepEqual(assessUpdate(gone, at("nope"), sourceCommit, undefined, "pi"), { status: "unknown" });
   assert.deepEqual(assessUpdate({ ...gone, commit: sourceCommit }, at("1.12.0"), sourceCommit, undefined, "pi"), { status: "current" });
@@ -65,7 +65,7 @@ test("Installations rows carry the version-fallback caveat as their update reaso
   const piRecord: InstalledPackage = { ...record, selection: { host: "pi", root: "", source: { kind: "external", url: "https://github.com/example/demo" }, version: { policy: "latest" } } };
   const unproven = packageRow(piRecord, {
     installed: previous, available: { kind: "manifest-version", version: "1.6.2", declaredBy: "bundle" },
-    availableCommit: verified.commit, approval: "approved",
+    availableCommit: verified.commit, installedCommitIsAncestor: false, approval: "approved",
   });
   assert.equal(unproven.status.kind, "update available");
   assert.match(unproven.updateReason ?? "", /not found in Source history.*manifest version/i);
@@ -74,6 +74,15 @@ test("Installations rows carry the version-fallback caveat as their update reaso
     availableCommit: verified.commit, installedCommitIsAncestor: true, approval: "approved",
   });
   assert.equal(proven.updateReason, undefined);
+});
+
+test("a row whose history was not consulted says the update was not checked", () => {
+  const row = packageRow(record, {
+    installed: previous, available: { kind: "git-commit", commit: verified.commit },
+    availableCommit: verified.commit, installedCommitIsAncestor: { unavailable: "no history" }, approval: "approved",
+  });
+  assert.deepEqual(row.status, { kind: "unknown", reason: "not checked" });
+  assert.equal(row.updateReason, "no history");
 });
 
 test("Package presentation retains version and commit on both sides of a same-version update", () => {

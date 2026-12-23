@@ -18,6 +18,7 @@ import {
   type GitSourceAccessOptions,
 } from "../src/git-source.js";
 import { createPackageOperations, type PackageOperations } from "../src/package-flow.js";
+import { commitsToOrder } from "../src/package-host-plans.js";
 import type { PackageSelection } from "../src/package-model.js";
 import { PackageStateStore } from "../src/package-state.js";
 import { runProcess } from "../src/process-runner.js";
@@ -350,27 +351,36 @@ const lazyGit: GitSnapshotCommandRunner = {
   },
 };
 
+/** Serves a bare repository over dumb HTTP and stops answering after `MAX_DUMB_HTTP_REQUESTS`. */
+async function serveDumbHttp(served: string) {
+  // A Git that looks for missing objects while it fetches starts one nested fetch per object, without
+  // end. A server that stops answering makes that chain fail instead of exhausting the machine.
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests += 1;
+    if (requests > MAX_DUMB_HTTP_REQUESTS) {
+      response.statusCode = 500;
+      response.end();
+      return;
+    }
+    const file = path.join(served, path.normalize(new URL(request.url!, "http://host").pathname).replace(/^\/repo\.git/u, ""));
+    readFile(file).then((content) => response.end(content), () => { response.statusCode = 404; response.end(); });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    server,
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}/repo.git`,
+    requests: () => requests,
+  };
+}
+
 for (const [name, options] of [["", {} as GitSourceAccessOptions], [", also with a Git that ignores GIT_NO_LAZY_FETCH", { runner: { run: async (...args: Parameters<GitCommandRunner["run"]>) => { await lazyGit.run(...args); } }, snapshotRunner: lazyGit } as GitSourceAccessOptions]] as const) test(`a server that refuses --depth (dumb HTTP) still gives a usable copy${name}`, { timeout: 60_000 }, async () => {
   await withUpstream(async ({ cache, root, upstream }) => {
     const served = path.join(root, "served.git");
     await git(["clone", "--quiet", "--bare", upstream, served]);
     await git(["--git-dir", served, "update-server-info"]);
-    // A Git that looks for missing objects while it fetches starts one nested fetch per object, without
-    // end. A server that stops answering makes that chain fail instead of exhausting the machine.
-    let requests = 0;
-    const server = createServer((request, response) => {
-      requests += 1;
-      if (requests > MAX_DUMB_HTTP_REQUESTS) {
-        response.statusCode = 500;
-        response.end();
-        return;
-      }
-      const file = path.join(served, path.normalize(new URL(request.url!, "http://host").pathname).replace(/^\/repo\.git/u, ""));
-      readFile(file).then((content) => response.end(content), () => { response.statusCode = 404; response.end(); });
-    });
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { server, url, requests } = await serveDumbHttp(served);
     try {
-      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/repo.git`;
       const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
       const access = new GitSourceAccessAdapter({ cachePath: cache, ...options });
       const read = (selected: GitSource) => notes(cache, selected, options.snapshotRunner);
@@ -379,7 +389,7 @@ for (const [name, options] of [["", {} as GitSourceAccessOptions], [", also with
       await access.refresh({ ...source, ref: "feature" });
       assert.equal(await read({ ...source, ref: "feature" }), "feature notes\n");
       assert.equal(await read({ ...source, ref: "v1" }), "first notes\n", "downloaded by the read");
-      assert.ok(requests <= MAX_DUMB_HTTP_REQUESTS, `${requests} requests`);
+      assert.ok(requests() <= MAX_DUMB_HTTP_REQUESTS, `${requests()} requests`);
     } finally {
       server.closeAllConnections();
       server.close();
@@ -601,5 +611,86 @@ test("without history and without network the status is unknown unless the versi
     assert.match(check!.reason ?? "", /Unable to download the commit history of Git Source/u);
     version = "0.9.0";
     assert.equal((await packages.checkUpdates())[0]!.status, "update available");
+  });
+});
+
+test("no history is downloaded for equal commits, a versioned Claude Package, proven versions or a caller other than the check", async () => {
+  await withUpstream(async (fixture) => {
+    const { root } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0", "1.1.0");
+    let installed: Installed = { commit: newer, version: "1.1.0" };
+    const packages = await piPackage(fixture, () => installed);
+    const history = path.join(fixture.copy, "agent-depot-history");
+
+    assert.equal((await packages.checkUpdates())[0]!.status, "current");
+    installed = { commit: older, version: "1.0.0" };
+    assert.equal((await packages.checkUpdates())[0]!.status, "update available");
+    installed = { commit: older, version: "1.1.0" };
+    const { result, fetches } = await traced(root, async () => packages.inspect((await packages.list())[0]!.selection));
+    assert.equal(fetches.length, 0);
+    assert.match(result.updateReason ?? "", /^not checked; .*not in the cache/u);
+    assert.equal(commitsToOrder({ kind: "installed", commit: older, version: "1.0.0" },
+      { kind: "manifest-version", version: "1.0.0", declaredBy: "bundle" }, newer, "claude"), undefined);
+    await assert.rejects(readdir(history), { code: "ENOENT" });
+  });
+});
+
+test("an old full mirror and a copy made from all refs answer from their own history", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, root, first } = fixture;
+    const head = await git(["-C", fixture.upstream, "rev-parse", "main"]);
+    await mirrorOf(fixture, cache);
+    const mirror = await traced(root, () => reader(cache).isAncestor(source, first, head, { download: true }));
+    assert.deepEqual([mirror.result, mirror.fetches.length], [true, 0]);
+
+    await rm(cache, { recursive: true });
+    await refresh(cache, { ...source, ref: head.slice(0, 12) });
+    const all = await traced(root, () => reader(cache).isAncestor(source, first, head, { download: true }));
+    assert.deepEqual([all.result, all.fetches.length], [true, 0]);
+    assert.equal(await reader(cache).isAncestor(source, "f".repeat(40), head, { download: true }), false);
+  });
+});
+
+test("a copy from a dumb HTTP server never downloads history", { timeout: 60_000 }, async () => {
+  await withUpstream(async ({ cache, root, upstream, first }) => {
+    const served = path.join(root, "served.git");
+    await git(["clone", "--quiet", "--bare", upstream, served]);
+    await git(["--git-dir", served, "update-server-info"]);
+    const { server, url, requests } = await serveDumbHttp(served);
+    try {
+      const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+      const runner: GitCommandRunner = { run: async (...args) => { await lazyGit.run(...args); } };
+      await new GitSourceAccessAdapter({ cachePath: cache, runner, snapshotRunner: lazyGit }).refresh(source);
+      const access = new GitSourceSnapshotAccess({ cachePath: cache, runner: lazyGit });
+      const head = await access.readResolvedCommit(source);
+      const before = requests();
+      assert.equal(await access.isAncestor(source, first, head, { download: true }), true);
+      assert.equal(await access.isAncestor(source, "f".repeat(40), head, { download: true }), false);
+      assert.equal(requests(), before);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
+
+test("after a history download the copy still refreshes and reads, and the history holds only commits", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, commit, root } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0");
+    const history = path.join(copy, "agent-depot-history");
+    assert.equal(await reader(cache).isAncestor(source, older, newer, { download: true }), true);
+
+    const later = await commit({ "alpha/notes.txt": "later notes\n" });
+    await refresh(cache, source);
+    await refresh(cache, { ...source, ref: "feature" });
+    assert.equal(await notes(cache, source), "later notes\n");
+    assert.equal(await notes(cache, { ...source, ref: "feature" }), "feature notes\n");
+    const next = await traced(root, () => reader(cache).isAncestor(source, older, later, { download: true }));
+    assert.deepEqual([next.result, next.fetches.length], [true, 1], "only what is new");
+
+    const types = await git(["--git-dir", history, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"]);
+    assert.deepEqual([...new Set(types.split("\n"))], ["commit"]);
+    assert.deepEqual((await readdir(copy)).filter((name) => name.startsWith("agent-depot-history")), ["agent-depot-history"]);
   });
 });

@@ -22,8 +22,8 @@ function PackageDetails({ row }: { readonly row: PackageRow }) {
   const version = row.installedVersion;
   const installedPrefix = version === undefined ? "" : row.installed.startsWith("installed at ") ? "installed at " : "installed ";
   const installedSuffix = version === undefined ? "" : row.installed.slice(installedPrefix.length + version.length);
-  const status = row.status.kind === "unknown" && row.status.reason === "local changes"
-    ? "update not checked · local changes"
+  const status = row.status.kind === "unknown" && row.status.reason !== "unknown"
+    ? `update not checked${row.status.reason === "local changes" ? " · local changes" : ""}`
     : row.status.kind === "unknown" ? "cannot assess" : row.status.kind === "current" ? "up to date" : "update available";
   return (
     <Text><Text color={theme.legend}>  </Text><Text color={theme.value}>{row.selection.host}  </Text>
