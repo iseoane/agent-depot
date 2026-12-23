@@ -6,13 +6,14 @@ import {
   deleteSourceCopy,
   listSourceCopies,
   readSourceCopyUrl,
+  SourceCopyLeftoverError,
   sourceIdForUrl,
   type SourceCopyDeletion,
 } from "./git-source.js";
 import { formatPackageSelection } from "./package-model.js";
 import { PackageStateStore, readPackageStateFile } from "./package-state.js";
 import type { ProjectSource } from "./project-manifest.js";
-import { readSourceStateFile } from "./source-state.js";
+import { readSourceStateFile, type UserGlobalSkillInstallation } from "./source-state.js";
 
 /** The cache and every record that can use a copy in it. */
 export interface SourceCacheLocations {
@@ -51,8 +52,16 @@ export interface SourcePruneOutcome {
 
 const PROJECT_NOTE = "Projects cannot be found: a project that uses a deleted copy must refresh its Source again.";
 
+/** Records a Source removal is about to drop, so that they no longer count. */
+interface RemovedRecords {
+  readonly sourceId: string;
+  readonly installations: readonly UserGlobalSkillInstallation[];
+}
+
+const identityOf = (installation: UserGlobalSkillInstallation): string => JSON.stringify([installation.source, installation.path]);
+
 /** Copy name to the records that use it. Takes no lock and writes nothing; an unreadable file throws and is named. */
-async function readCopyUsers(locations: SourceCacheLocations): Promise<ReadonlyMap<string, readonly string[]>> {
+async function readCopyUsers(locations: SourceCacheLocations, removed?: RemovedRecords): Promise<ReadonlyMap<string, readonly string[]>> {
   const users = new Map<string, string[]>();
   const add = (sourceId: string, user: string): void => {
     if (!sourceId.startsWith("git:")) return;
@@ -73,8 +82,13 @@ async function readCopyUsers(locations: SourceCacheLocations): Promise<ReadonlyM
 
   await reading(locations.sourceStatePath, async () => {
     const state = await readSourceStateFile(locations.sourceStatePath);
-    for (const source of state.gitSources) add(source.id, "a registered Source");
-    for (const installation of state.userGlobalInstallations) addProjectSource(installation.source, `user-global Skill ${installation.path}`);
+    const dropped = new Set(removed?.installations.map(identityOf));
+    for (const source of state.gitSources) {
+      if (source.id !== removed?.sourceId) add(source.id, "a registered Source");
+    }
+    for (const installation of state.userGlobalInstallations) {
+      if (!dropped.has(identityOf(installation))) addProjectSource(installation.source, `user-global Skill ${installation.path}`);
+    }
   });
   await reading(locations.packageStatePath, async () => {
     for (const { selection } of (await readPackageStateFile(locations.packageStatePath)).packages) {
@@ -175,5 +189,61 @@ export function describePruneOutcome({ copy, status, detail }: SourcePruneOutcom
     case "in-use": return `Kept ${copy.name}: now used by ${detail}`;
     case "busy": return `Kept ${copy.name}: busy, a refresh or download holds it`;
     case "failed": return `Failed ${copy.name}: ${detail}`;
+  }
+}
+
+/** What removing a Source does with its cached copy. */
+export type CopyRemovalPlan =
+  | { readonly kind: "none" }
+  | { readonly kind: "delete"; readonly name: string; readonly path: string; readonly size?: number }
+  | { readonly kind: "keep"; readonly reason: string };
+
+/** Never throws: whatever cannot be established keeps the copy, and the Source is removed all the same. */
+export async function planCopyRemoval(
+  locations: SourceCacheLocations,
+  sourceId: string,
+  installations: readonly UserGlobalSkillInstallation[],
+): Promise<CopyRemovalPlan> {
+  const name = sourceId.slice("git:".length);
+  const copy = path.join(locations.cachePath, name);
+  try {
+    if (!(await listSourceCopies(locations.cachePath)).includes(name)) return { kind: "none" };
+    const size = await directorySize(copy);
+    const users = (await readCopyUsers(locations, { sourceId, installations })).get(name);
+    if (users !== undefined) return { kind: "keep", reason: ` (${formatSize(size)}), used by ${users.join(", ")}` };
+    return { kind: "delete", name, path: copy, ...(size === undefined ? {} : { size }) };
+  } catch (error) {
+    return { kind: "keep", reason: `; ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/** Lines are raw: the caller escapes them for its terminal. */
+export function describeCopyRemovalPlan(plan: CopyRemovalPlan): readonly string[] {
+  switch (plan.kind) {
+    case "none": return [];
+    case "keep": return [`Cached copy: kept${plan.reason}`];
+    case "delete": return [`Cached copy: will be deleted (${formatSize(plan.size)}): ${plan.path}`, PROJECT_NOTE];
+  }
+}
+
+/**
+ * Carries out the previewed decision once the records are saved, and says what happened; a copy previewed as kept
+ * is never deleted. Never throws, because the Source is already removed.
+ */
+export async function settleCopyRemoval(locations: SourceCacheLocations, plan: CopyRemovalPlan): Promise<string | undefined> {
+  if (plan.kind === "none") return undefined;
+  if (plan.kind === "keep") return "Kept the cached copy";
+  try {
+    const { status, detail } = await deleteUnusedCopy(locations, plan.name);
+    switch (status) {
+      case "deleted": return `Deleted the cached copy (${formatSize(plan.size)})`;
+      case "missing": return "The cached copy no longer exists";
+      case "in-use": return `Kept the cached copy, now used by ${detail}`;
+      case "busy": return "The cached copy remains: a refresh or download holds it. Run `agent-depot source prune` later";
+    }
+  } catch (error) {
+    if (error instanceof SourceCopyLeftoverError) return `Part of the cached copy remains: ${error.message}`;
+    const reason = error instanceof Error ? error.message : String(error);
+    return `The cached copy remains: ${reason}. Run \`agent-depot source prune\` to delete it`;
   }
 }

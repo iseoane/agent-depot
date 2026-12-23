@@ -21,7 +21,15 @@ import { pathsOverlap } from "./path-safety.js";
 import { withChildOutput } from "./process-runner.js";
 import { createProgress, NO_PROGRESS, type Progress } from "./progress.js";
 import { skillTreeBaseline, type SkillCandidate, type SourceContentAccess } from "./skill-discovery.js";
-import { applySourcePrune, describePruneOutcome, describeSourcePrunePlan, planSourcePrune } from "./source-cache.js";
+import {
+  applySourcePrune,
+  describeCopyRemovalPlan,
+  describePruneOutcome,
+  describeSourcePrunePlan,
+  planCopyRemoval,
+  planSourcePrune,
+  settleCopyRemoval,
+} from "./source-cache.js";
 import {
   BUILT_IN_SOURCE,
   BuiltInSourceError,
@@ -483,6 +491,9 @@ async function runSourceRemoval(
     }));
 
   assertNoOverlappingProjectSkillRemovalTargets(plan.inspections);
+  const locations = operations.sourceCache;
+  const copyPlan = locations === undefined ? undefined : await planCopyRemoval(locations, source.id, selected);
+  if (copyPlan !== undefined) describeCopyRemovalPlan(copyPlan).forEach((line) => output(escapeControlText(line)));
   requireConfirmation(options.confirmed, "Removal not confirmed; rerun with --yes after reviewing every Source and Skill preview");
   // Recheck every selected target before deleting the first one. A changed later
   // target must never result in a partially removed batch.
@@ -510,6 +521,11 @@ async function runSourceRemoval(
     const removed = selected.length - forgotten;
     if (removed > 0) output(`Removed ${removed} dependent user-global Skill${removed === 1 ? "" : "s"}; other dependent Skills remain tracked`);
     if (forgotten > 0) output(`Forgot ${forgotten} missing dependent Skill installation record${forgotten === 1 ? "" : "s"}; no files were removed`);
+  }
+  // Last, so that the records which would keep the copy are already saved.
+  if (locations !== undefined && copyPlan !== undefined) {
+    const result = await settleCopyRemoval(locations, copyPlan);
+    if (result !== undefined) output(escapeControlText(result));
   }
 }
 
