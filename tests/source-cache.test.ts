@@ -220,16 +220,17 @@ test("source prune goes on after a copy it cannot delete and exits with a failur
   await mkdir(stuck);
   await writeFile(path.join(stuck, "file"), "");
   await chmod(stuck, 0o500);
-  t.after(async () => {
-    for (const name of await readdir(s.cache).catch((): string[] => [])) await chmod(path.join(s.cache, name, "stuck"), 0o700).catch(() => undefined);
-  });
+  try {
+    const { code, out } = await s.run(["source", "prune", "--yes"]);
 
-  const { code, out } = await s.run(["source", "prune", "--yes"]);
-
-  assert.equal(code, 1);
-  assert.match(out, new RegExp(`Failed ${nameOf(URL_A)}: .*doctor --fix`, "u"));
-  assert.match(out, new RegExp(`Deleted ${nameOf(URL_B)}`, "u"));
-  assert.equal(await exists(s.copy(URL_B)), false);
+    assert.equal(code, 1);
+    assert.match(out, new RegExp(`Failed ${nameOf(URL_A)}: .*doctor --fix`, "u"));
+    assert.match(out, new RegExp(`Deleted ${nameOf(URL_B)}`, "u"));
+    assert.equal(await exists(s.copy(URL_B)), false);
+  } finally {
+    // The copy was renamed; its directory must be writable again for the sandbox to be removed.
+    for (const name of await readdir(s.cache)) await chmod(path.join(s.cache, name, "stuck"), 0o700);
+  }
 });
 
 test("source prune shows a URL it cannot trust as unknown and prints no control character", async (t) => {

@@ -10,6 +10,7 @@ import {
   type GitSourceAccess,
   type GitSourceRefreshOptions,
 } from "./git-source.js";
+import { sourceCacheLocations, type SourceCacheLocations } from "./source-cache.js";
 import { defaultSourceStatePath, SourceStateStore } from "./source-state.js";
 import {
   createSourceContentAccess,
@@ -118,6 +119,8 @@ export interface SourceRefreshOptions extends GitSourceRefreshOptions {
 }
 
 export interface SourceOperations {
+  /** Where the cache and the records that use it are; absent when nothing may be deleted from a cache. */
+  readonly sourceCache?: SourceCacheLocations;
   addGitSource(url: string): Promise<GitSource>;
   listSources(): Promise<readonly Source[]>;
   refreshSource(sourceId: string, options?: SourceRefreshOptions): Promise<GitSource>;
@@ -179,7 +182,17 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
     gitCachePath: options.gitCachePath ?? (gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined),
   });
 
+  // Deleting needs the cache and the records to come from one configuration: a caller that injects only
+  // one of the two would otherwise read the other from the real user's files.
+  const stateInjected = options.stateStore !== undefined || options.statePath !== undefined || options.homeDirectory !== undefined;
+  const cachePath = gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined;
+  const sourceCache = cachePath !== undefined && stateInjected === (options.gitAccess !== undefined)
+    && (options.gitCachePath === undefined || path.resolve(options.gitCachePath) === path.resolve(cachePath))
+    ? sourceCacheLocations(stateStore.path, cachePath)
+    : undefined;
+
   return {
+    ...(sourceCache === undefined ? {} : { sourceCache }),
     async addGitSource(url: string): Promise<GitSource> {
       const canonicalUrl = canonicalizeGitSourceUrl(url);
       const id = sourceIdForUrl(canonicalUrl);
