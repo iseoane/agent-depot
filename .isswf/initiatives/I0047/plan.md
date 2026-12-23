@@ -48,13 +48,13 @@ Integration: initiative-branch
 
 ## J003
 
-- Status: in-progress
+- Status: completed
 - Size: M (one refresh flow, with migration of existing caches as its special risk)
 - Objective: A Source refresh stores only the latest commit's file listing and the manifests discovery reads, replaces an old full mirror with that light copy, and downloads a pinned version only when something selects it.
 - Depends on: J001, J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Delta review V002 of the corrections after V001.
+- Next step: None.
 
 ### Acceptance
 
@@ -65,7 +65,8 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; reviews V001 and V002 passed; job tier passed at 484f08f2e1f587614074e517fd05968b07af89f4 (1857 passed, 0 failed, 8 skipped)
+- merge risk: medium (V002)
 
 ## J004
 
