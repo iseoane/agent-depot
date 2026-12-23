@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { GitSourceSnapshotAccess, sourceIdForUrl, type GitSnapshotCommandRunner } from "../src/git-source.js";
 import { runProcess } from "../src/process-runner.js";
+import { createSourceContentAccess, discoverSkillsFromSources } from "../src/skill-discovery.js";
 import { decodeSnapshotBatch, MAX_SNAPSHOT_ENTRIES, reuseSourceSnapshot } from "../src/source-snapshot.js";
 
 type Input = { readonly maxOutputBytes?: number; readonly stdin?: Uint8Array };
@@ -234,4 +237,165 @@ test("the snapshot cache grows with the Sources read but never beyond its maximu
   assert.equal(await reuseSourceSnapshot(owner, `key-${MAX_SNAPSHOT_ENTRIES + 3}`, async () => other, "source-last"), files, "the newest entry is kept");
   assert.equal(await reuseSourceSnapshot(owner, "key-0", async () => other, "source-0"), other, "the oldest was evicted beyond the maximum");
   assert.equal(await reuseSourceSnapshot(owner, `key-${MAX_SNAPSHOT_ENTRIES + 3}`, async () => other, "source-last"), files);
+});
+
+type ReadInput = Input & { readonly env?: Readonly<Record<string, string>>; readonly timeoutMs?: number };
+
+/** Runs real Git and records each call, failing like the default runner does. */
+class RecordingRunner implements GitSnapshotCommandRunner {
+  readonly calls: { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }[] = [];
+  async run(command: string, args: readonly string[], options?: ReadInput): Promise<string> {
+    return Buffer.from(await this.runBinary(command, args, options)).toString("utf8");
+  }
+  async runBinary(command: string, args: readonly string[], options?: ReadInput): Promise<Uint8Array> {
+    this.calls.push({ args: [...args], env: { ...options?.env } });
+    const result = await runProcess(command, args, { ...options, captureStdout: true });
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+    return result.stdout;
+  }
+  get downloads() { return this.calls.filter(call => call.args.includes("fetch")); }
+}
+
+const SKILL_FILES: Readonly<Record<string, string>> = {
+  "a/tool/SKILL.md": "---\nname: tool\ndescription: A tool\n---\n",
+  "a/tool/scripts/x": "same á\u0000\n",
+  "b/tool/SKILL.md": "---\nname: tool\ndescription: A tool\n---\n",
+  "b/tool/scripts/x": "different\n",
+  "c/tool/SKILL.md": "---\nname: tool\ndescription: A tool\n---\n",
+  "c/tool/scripts/x": "same á\u0000\n",
+};
+
+type TestSource = { readonly id: string; readonly kind: "git"; readonly url: string };
+interface Mirrors {
+  /** Holds the full mirror of the Source. */
+  readonly full: string;
+  /** Holds a mirror of the same Source with the listing but no file contents. */
+  readonly partial: string;
+  readonly mirror: string;
+  readonly source: TestSource;
+}
+
+async function git(args: readonly string[], stdin?: string): Promise<string> {
+  const result = await runProcess("git", args, {
+    captureStdout: true, env: { GIT_NO_LAZY_FETCH: "1" }, ...(stdin === undefined ? {} : { stdin: Buffer.from(stdin) }),
+  });
+  assert.equal(result.code, 0, result.stderr);
+  return result.stdout.toString("utf8");
+}
+
+async function partialFixture(run: (mirrors: Mirrors) => Promise<void>, names = ["batch"]): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "depot-partial-"));
+  const upstream = path.join(root, "upstream");
+  const full = path.join(root, "full");
+  const partial = path.join(root, "partial");
+  const url = `https://github.com/example/${names[0]}`;
+  const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
+  try {
+    for (const [file, content] of Object.entries(SKILL_FILES)) {
+      await mkdir(path.dirname(path.join(upstream, file)), { recursive: true });
+      await writeFile(path.join(upstream, file), content);
+    }
+    await git(["init", "-q", "-b", "main", upstream]);
+    await git(["-C", upstream, "config", "uploadpack.allowFilter", "true"]);
+    await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    await git(["-C", upstream, "add", "."]);
+    await git(["-C", upstream, "-c", "user.name=test", "-c", "user.email=test@example.test", "commit", "-qm", "fixture"]);
+    for (const name of names) {
+      const id = sourceIdForUrl(`https://github.com/example/${name}`).slice(4);
+      await git(["clone", "--quiet", "--mirror", upstream, path.join(full, id)]);
+      await git(["clone", "--quiet", "--bare", "--filter=blob:none", pathToFileURL(upstream).href, path.join(partial, id)]);
+    }
+    await run({ full, partial, source, mirror: path.join(partial, source.id.slice(4)) });
+  } finally { await rm(root, { recursive: true, force: true }); }
+}
+
+async function goOffline(mirror: string): Promise<void> {
+  await git(["--git-dir", mirror, "config", "remote.origin.url", pathToFileURL(path.join(mirror, "gone")).href]);
+}
+
+test("a mirror without file contents reads the same bytes as a full mirror, with one download per read", async () => {
+  await partialFixture(async ({ full, partial, source }) => {
+    const reads: ((access: GitSourceSnapshotAccess) => Promise<unknown>)[] = [
+      access => access.readSkillTreeSnapshot(source, "a/tool"),
+      access => access.readFile(source, "b/tool/scripts/x"),
+      access => access.readSnapshot(source),
+    ];
+    for (const read of reads) {
+      const fullRunner = new RecordingRunner();
+      const expected = await read(new GitSourceSnapshotAccess({ cachePath: full, runner: fullRunner }));
+      assert.equal(fullRunner.downloads.length, 0, "a full mirror downloads nothing");
+      const runner = new RecordingRunner();
+      const access = new GitSourceSnapshotAccess({ cachePath: partial, runner });
+      assert.deepEqual(await read(access), expected);
+      assert.equal(runner.downloads.length, 1);
+      assert.deepEqual(await read(access), expected);
+      assert.equal(runner.downloads.length, 1, "a second read downloads nothing");
+      assert.ok(runner.calls.filter(call => !call.args.includes("fetch")).every(call => call.env.GIT_NO_LAZY_FETCH === "1"));
+    }
+  });
+});
+
+test("a missing content that cannot be downloaded names the Source and leaves no lock behind", async () => {
+  await partialFixture(async ({ partial, mirror, source }) => {
+    await goOffline(mirror);
+    const runner = new RecordingRunner();
+    const access = new GitSourceSnapshotAccess({ cachePath: partial, runner });
+    await assert.rejects(access.readSkillTreeSnapshot(source, "a/tool"), (error: Error) =>
+      error.message.startsWith(`Unable to download files of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: `)
+      && error.message.includes("git command failed: "));
+    assert.deepEqual(runner.downloads.map(call => call.env.GIT_TERMINAL_PROMPT), ["0", undefined]);
+    assert.deepEqual(await readdir(partial), [source.id.slice(4)]);
+  });
+});
+
+test("two simultaneous reads of the same missing Skill make one download", async () => {
+  await partialFixture(async ({ partial, source }) => {
+    const runner = new RecordingRunner();
+    const read = () => new GitSourceSnapshotAccess({ cachePath: partial, runner }).readSkillTreeSnapshot(source, "a/tool");
+    const [first, second] = await Promise.all([read(), read()]);
+    assert.deepEqual(first, second);
+    assert.equal(runner.downloads.length, 1);
+  });
+});
+
+test("two repositories are never allowed to prompt for credentials at the same time", async () => {
+  await partialFixture(async ({ partial }) => {
+    let prompting = 0;
+    let most = 0;
+    class SlowPrompt extends RecordingRunner {
+      async runBinary(command: string, args: readonly string[], options?: ReadInput): Promise<Uint8Array> {
+        if (!args.includes("fetch")) return super.runBinary(command, args, options);
+        if (options?.env?.GIT_TERMINAL_PROMPT === "0") throw new Error("git command failed: authentication required");
+        most = Math.max(most, ++prompting);
+        await delay(100);
+        prompting -= 1;
+        return super.runBinary(command, args, options);
+      }
+    }
+    const runner = new SlowPrompt();
+    const access = new GitSourceSnapshotAccess({ cachePath: partial, runner });
+    await Promise.all(["batch", "other"].map((name) => {
+      const url = `https://github.com/example/${name}`;
+      return access.readFile({ id: sourceIdForUrl(url), kind: "git", url }, "a/tool/scripts/x");
+    }));
+    assert.equal(most, 1);
+  }, ["batch", "other"]);
+});
+
+test("discovery collapses the same repeated Skills on a mirror with only manifests, downloading nothing", async () => {
+  await partialFixture(async ({ full, partial, mirror, source }) => {
+    const listing = (await git(["--git-dir", mirror, "ls-tree", "-r", "HEAD"])).trim().split("\n")
+      .map(line => ({ objectId: line.split(/\s+/u)[2]!, file: line.split("\t")[1]! }));
+    const ids = (manifest: boolean) => listing.filter(entry => entry.file.endsWith("SKILL.md") === manifest).map(entry => `${entry.objectId}\n`).join("");
+    await git(["--git-dir", mirror, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
+      "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin"], ids(true));
+    await goOffline(mirror);
+
+    const discover = (gitCachePath: string) => discoverSkillsFromSources([source], createSourceContentAccess({ gitCachePath }));
+    const expected = await discover(full);
+    assert.deepEqual(expected.map(candidate => candidate.path), ["a/tool", "b/tool"]);
+    assert.deepEqual(await discover(partial), expected);
+    const absent = await git(["--git-dir", mirror, "cat-file", "--batch-check"], ids(false));
+    assert.ok(absent.trim().split("\n").every(line => line.endsWith(" missing")), absent);
+  });
 });
