@@ -70,13 +70,13 @@ Integration: initiative-branch
 
 ## J004
 
-- Status: in-progress
+- Status: completed
 - Size: M (two update flows)
 - Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and a Pi Package still learns whether its commit is older than the Source's.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Worker running.
+- Next step: None.
 
 ### Acceptance
 
@@ -85,7 +85,8 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; reviews V001 and V002 passed; job tier passed at 1b268b7ad48224e4c89d93f0fc179c3489621b4a (1873 passed, 0 failed, 8 skipped)
+- merge risk: medium (V002)
 
 ## J005
 
