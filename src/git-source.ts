@@ -508,6 +508,7 @@ async function silentThenPrompting<T>(work: (attempt: GitCommandRunnerOptions) =
 export class GitSourceSnapshotAccess {
   private readonly cachePath: string;
   private readonly runner: GitSnapshotCommandRunner;
+  private readonly historyDownloads = new Map<string, Promise<void>>();
 
   constructor(options: { readonly cachePath?: string; readonly runner?: GitSnapshotCommandRunner } = {}) {
     this.cachePath = options.cachePath ?? defaultGitSourceCachePath();
@@ -804,18 +805,26 @@ export class GitSourceSnapshotAccess {
       const known = await this.localAncestry(destination, olderCommit, newerCommit);
       if (known !== undefined) return known;
       if (options.download !== true) return { unavailable: "the commit history is not in the cache; an update check downloads it" };
-      return await this.downloadLocked(source, destination, async () => {
-        // Another reader may have downloaded it while this one waited for the lock.
-        const held = await this.localAncestry(destination, olderCommit, newerCommit);
-        if (held !== undefined) return held;
-        await this.fetchHistory(source, destination, newerCommit.length === 64 ? "sha256" : "sha1");
-        const fetched = await this.localAncestry(destination, olderCommit, newerCommit);
-        if (fetched === undefined) throw new Error(`the Source no longer sends commit ${newerCommit}; refresh the Source`);
-        return fetched;
-      }, "the commit history");
+      await this.downloadHistory(source, destination, olderCommit, newerCommit);
+      const fetched = await this.localAncestry(destination, olderCommit, newerCommit);
+      return fetched ?? { unavailable: `the Source no longer sends commit ${newerCommit}; refresh the Source` };
     } catch (error) {
       return { unavailable: asError(error).message };
     }
+  }
+
+  /** Checks that need the same history at the same time share one download, and so one failure and one prompt. */
+  private downloadHistory(source: GitSource, destination: string, olderCommit: string, newerCommit: string): Promise<void> {
+    const key = `${destination}\0${newerCommit}`;
+    const running = this.historyDownloads.get(key);
+    if (running !== undefined) return running;
+    const download = this.downloadLocked(source, destination, async () => {
+      // Another process may have downloaded it while this one waited for the lock.
+      if ((await this.localAncestry(destination, olderCommit, newerCommit)) !== undefined) return;
+      await this.fetchHistory(source, destination, newerCommit.length === 64 ? "sha256" : "sha1");
+    }, "the commit history").finally(() => this.historyDownloads.delete(key));
+    this.historyDownloads.set(key, download);
+    return download;
   }
 
   /** The answer the cache can give on its own, or undefined when it holds too little history to tell. */
