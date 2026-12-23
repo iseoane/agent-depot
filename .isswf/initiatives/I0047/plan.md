@@ -96,7 +96,7 @@ Integration: initiative-branch
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Integrate; review V003 passed.
+- Next step: Merged into initiative/I0047; close by hand after the initiative pull request is merged.
 
 ### Acceptance
 
