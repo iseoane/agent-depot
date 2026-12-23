@@ -38,6 +38,11 @@ Only for parallel writers or on explicit request. Root configured locally in
 `git config --local isswf.worktreeRoot` (sibling of the project, one directory per feature).
 Do not use Claude Code's automatic `.claude/worktrees/` isolation for isSWF assignments.
 
+Dependencies in a worktree (operator 2026-12-23): copy `node_modules` from the primary checkout
+(`cp -a`), never symlink it. Create worktrees outside `/tmp`, where pnpm uses another store. Do not
+run pnpm inside a worktree; call the tools with `node node_modules/...`. With a symlink, pnpm has
+rebuilt the primary `node_modules` ("Unexpected store location", seen 2026-12-13).
+
 Model selection follows the isSWF portable preset (approved 2026-11-05 with 1.7.0; unchanged in 1.8.0, 1.8.2 and 1.11.2); the dispatch guard reads it from `.isswf/dispatch-selection.json` (claude host only; one dispatch may override with an `Override: model=<m> effort=<e>` line);
 the coordinator runs on the session model (`opus`).
 
