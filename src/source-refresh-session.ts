@@ -1,8 +1,9 @@
-import type { GitSource, GitSourceRefreshOptions } from "./git-source.js";
+import { gitSourceSelection, type GitSource, type GitSourceRefreshOptions } from "./git-source.js";
 import { projectSourceOf, resolveProjectSource, type SourceOperations, type SourceRefreshOptions } from "./sources.js";
 
 export type SourceRefreshStatus = "not-refreshed" | "refreshing" | "refreshed" | "failed";
 
+/** Views read this by Source id, so it is the latest refresh of any selection of the Source. */
 export interface SourceRefreshState {
   readonly status: SourceRefreshStatus;
   readonly startedAt?: number;
@@ -20,11 +21,14 @@ export interface SourceRefreshSessionOptions {
 /** In-memory refresh state of one TUI process; it never writes files. */
 export interface SourceRefreshSession {
   /**
-   * Shares a pending user refresh (a forced call only a forced one); otherwise waits until no refresh
-   * of the Source runs, then reuses a success younger than an hour unless forced, or refreshes in the foreground.
-   * A call that may prompt shares a pending `noPrompt` refresh only if it succeeds.
+   * Shares a pending user refresh of the same selection (a forced call only a forced one); otherwise waits
+   * until no refresh of the Source runs, then reuses a success of that selection younger than an hour unless
+   * forced, or refreshes in the foreground. A call that may prompt shares a pending `noPrompt` refresh only if
+   * it succeeds. A failure with `willRetry` leaves the Source shown as refreshing.
    */
-  refresh(source: GitSource, options?: Pick<SourceRefreshOptions, "force" | "noPrompt">): Promise<void>;
+  refresh(source: GitSource, options?: Pick<SourceRefreshOptions, "force" | "noPrompt" | "willRetry">): Promise<void>;
+  /** When the selection of `source` last refreshed successfully. */
+  refreshedAt(source: GitSource): number | undefined;
   /** Queues refreshes that cannot prompt; callers never wait for the queue and failures only update the state. */
   refreshInBackground(sources: readonly GitSource[]): void;
   /** Immutable snapshot keyed by Source id; replaced on every change. Absent means not refreshed. */
@@ -56,7 +60,11 @@ export function createSourceRefreshSession(
 ): SourceRefreshSession {
   const now = options.now ?? Date.now;
   let states: ReadonlyMap<string, SourceRefreshState> = new Map();
-  const inFlight = new Map<string, Promise<void>>();
+  // One refresh per Source runs at a time, whatever its selection; freshness and sharing are per selection.
+  const inFlight = new Map<string, { readonly key: string; readonly run: Promise<void> }>();
+  const successes = new Map<string, number>();
+  const keyOf = (source: GitSource) => JSON.stringify([source.id, gitSourceSelection(source)]);
+  let stops = 0;
   const listeners = new Set<() => void>();
   const queue: GitSource[] = [];
   let backgroundRunning = 0;
@@ -75,7 +83,7 @@ export function createSourceRefreshSession(
 
   const commitOf = async (source: GitSource): Promise<string | undefined> => {
     try {
-      const version = await operations.resolveSourceVersion?.(source);
+      const version = await operations.resolveSourceVersion?.(source, { download: false });
       return version?.kind === "git-commit" ? version.commit : undefined;
     } catch {
       return undefined;
@@ -89,47 +97,54 @@ export function createSourceRefreshSession(
     return before === undefined || before !== await commitOf(source);
   };
 
-  const start = (source: GitSource, options: GitSourceRefreshOptions): Promise<void> => {
-    const startedAt = now();
+  const start = (source: GitSource, options: GitSourceRefreshOptions, willRetry = false): Promise<void> => {
+    const key = keyOf(source);
+    const previous = states.get(source.id);
+    const startedAt = (previous?.status === "refreshing" ? previous.startedAt : undefined) ?? now();
     setState(source.id, { status: "refreshing", startedAt });
     const running = refreshAndCompare(source, options).then(
       (changed) => {
         inFlight.delete(source.id);
-        setState(source.id, { status: "refreshed", startedAt, finishedAt: now(), changed });
+        const finishedAt = now();
+        successes.set(key, finishedAt);
+        setState(source.id, { status: "refreshed", startedAt, finishedAt, changed });
       },
       (error: unknown) => {
         inFlight.delete(source.id);
-        setState(source.id, { status: "failed", startedAt, finishedAt: now(), error: error instanceof Error ? error.message : String(error) });
+        successes.delete(key);
+        if (!willRetry) setState(source.id, { status: "failed", startedAt, finishedAt: now(), error: error instanceof Error ? error.message : String(error) });
         throw error;
       },
     );
-    inFlight.set(source.id, running);
+    inFlight.set(source.id, { key, run: running });
     return running;
   };
 
-  const isFresh = (sourceId: string): boolean => {
-    const state = states.get(sourceId);
-    return state?.status === "refreshed" && state.finishedAt !== undefined && now() - state.finishedAt < FRESHNESS_WINDOW_MS;
+  const isFresh = (key: string): boolean => {
+    const finishedAt = successes.get(key);
+    return finishedAt !== undefined && now() - finishedAt < FRESHNESS_WINDOW_MS;
   };
 
   // Background refreshes cannot prompt and are time-limited (D2), so a user call never joins one:
   // it waits for it to settle, then reuses its success (unless forced) or refreshes in the foreground.
-  const backgroundRuns = new Set<Promise<void>>();
   const userRuns = new Map<string, { readonly run: Promise<void>; readonly force: boolean; readonly noPrompt: boolean }>();
 
   const refreshInBackground = (source: GitSource): Promise<void> => {
+    const key = keyOf(source);
     const running = inFlight.get(source.id);
-    if (running) return running;
-    if (isFresh(source.id)) return Promise.resolve();
-    const started = start(source, { background: true });
-    backgroundRuns.add(started);
-    const forget = () => backgroundRuns.delete(started);
-    started.then(forget, forget);
-    return started;
+    if (running) {
+      if (running.key === key) return running.run;
+      // Another selection of the Source is refreshing: this one follows it, unless the session stops first.
+      const stopsBefore = stops;
+      return running.run.catch(() => undefined).then(() => stops === stopsBefore ? refreshInBackground(source) : undefined);
+    }
+    if (isFresh(key)) return Promise.resolve();
+    return start(source, { background: true });
   };
 
-  const refreshForUser = (source: GitSource, force: boolean, noPrompt: boolean): Promise<void> => {
-    const pending = userRuns.get(source.id);
+  const refreshForUser = (source: GitSource, force: boolean, noPrompt: boolean, willRetry: boolean): Promise<void> => {
+    const key = keyOf(source);
+    const pending = userRuns.get(key);
     // An unforced call may share any pending run; a forced one only another forced run.
     const shareable = pending !== undefined && (pending.force || !force);
     if (shareable && (noPrompt || !pending.noPrompt)) return pending.run;
@@ -140,15 +155,15 @@ export function createSourceRefreshSession(
       }
       // A background refresh may start while this one waits, so wait until none is running.
       for (let running = inFlight.get(source.id); running; running = inFlight.get(source.id)) {
-        await running.catch(() => undefined);
+        await running.run.catch(() => undefined);
       }
-      if (!force && isFresh(source.id)) return;
-      await start(source, { background: false, ...(noPrompt ? { noPrompt } : {}) });
+      if (!force && isFresh(key)) return;
+      await start(source, { background: false, ...(noPrompt ? { noPrompt } : {}) }, willRetry);
     })();
     const entry = { run, force, noPrompt };
-    userRuns.set(source.id, entry);
+    userRuns.set(key, entry);
     const forget = () => {
-      if (userRuns.get(source.id) === entry) userRuns.delete(source.id);
+      if (userRuns.get(key) === entry) userRuns.delete(key);
     };
     run.then(forget, forget);
     return run;
@@ -168,7 +183,9 @@ export function createSourceRefreshSession(
   };
 
   return {
-    refresh: (source, refreshOptions = {}) => refreshForUser(source, refreshOptions.force === true, refreshOptions.noPrompt === true),
+    refresh: (source, refreshOptions = {}) => refreshForUser(
+      source, refreshOptions.force === true, refreshOptions.noPrompt === true, refreshOptions.willRetry === true),
+    refreshedAt: (source) => successes.get(keyOf(source)),
     refreshInBackground(sources) {
       queue.push(...sources);
       drain();
@@ -197,13 +214,14 @@ export function createSourceRefreshSession(
       };
     },
     stop() {
+      stops += 1;
       queue.length = 0;
       clearTimeout(quiet);
       quiet = undefined;
     },
     async settled() {
       while (inFlight.size > 0 || userRuns.size > 0) {
-        await Promise.allSettled([...inFlight.values(), ...[...userRuns.values()].map((entry) => entry.run)]);
+        await Promise.allSettled([...inFlight.values(), ...userRuns.values()].map((entry) => entry.run));
       }
     },
   };
@@ -222,9 +240,9 @@ export type RefreshOutcome<Item> =
 export async function refreshConcurrently<Item>(
   items: readonly Item[],
   sourceIdOf: (item: Item) => string,
-  refresh: (item: Item, options: Pick<SourceRefreshOptions, "noPrompt">) => Promise<unknown>,
+  refresh: (item: Item, options: Pick<SourceRefreshOptions, "noPrompt" | "willRetry">) => Promise<unknown>,
 ): Promise<readonly RefreshOutcome<Item>[]> {
-  const attempt = (item: Item, options: Pick<SourceRefreshOptions, "noPrompt">): Promise<RefreshOutcome<Item>> =>
+  const attempt = (item: Item, options: Pick<SourceRefreshOptions, "noPrompt" | "willRetry">): Promise<RefreshOutcome<Item>> =>
     refresh(item, options).then(
       () => ({ item, ok: true }),
       (error: unknown) => ({ item, ok: false, error }),
@@ -240,7 +258,7 @@ export async function refreshConcurrently<Item>(
   const pending = groups.values();
   await Promise.all(Array.from({ length: Math.min(USER_CONCURRENCY, groups.size) }, async () => {
     for (const indexes of pending) {
-      for (const index of indexes) outcomes[index] = await attempt(items[index]!, { noPrompt: true });
+      for (const index of indexes) outcomes[index] = await attempt(items[index]!, { noPrompt: true, willRetry: true });
     }
   }));
 
@@ -272,7 +290,7 @@ export function withRefreshSession(operations: SourceOperations, session: Source
     selectSources: reading((sourceIds) => operations.selectSources(sourceIds)),
     ...(operations.resolveProjectSource === undefined ? {} : { resolveProjectSource: reading((source) => operations.resolveProjectSource!(source)) }),
     ...(operations.discoverSkills === undefined ? {} : { discoverSkills: reading((sourceIds) => operations.discoverSkills!(sourceIds)) }),
-    ...(operations.resolveSourceVersion === undefined ? {} : { resolveSourceVersion: reading((source) => operations.resolveSourceVersion!(source)) }),
+    ...(operations.resolveSourceVersion === undefined ? {} : { resolveSourceVersion: reading((...args: Parameters<NonNullable<SourceOperations["resolveSourceVersion"]>>) => operations.resolveSourceVersion!(...args)) }),
     ...(operations.readSkillTreeSnapshot === undefined ? {} : { readSkillTreeSnapshot: reading((source, skillPath) => operations.readSkillTreeSnapshot!(source, skillPath)) }),
     ...(operations.listUserGlobalInstallations === undefined ? {} : { listUserGlobalInstallations: reading(() => operations.listUserGlobalInstallations!()) }),
     async refreshSource(sourceId, options) {

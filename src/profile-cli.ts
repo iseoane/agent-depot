@@ -76,7 +76,7 @@ export async function runProfileImport(values: readonly string[], operations: So
   let input: unknown;
   try { input = JSON.parse(content); }
   catch (error) { throw new Error(`${file}: invalid JSON (${error instanceof Error ? error.message : String(error)})`); }
-  const plan = await progress.run("Building import preview", () => buildProfileImport(input, operations, apps, filters, environment.packageOperations));
+  const plan = await progress.run("Building import preview", () => buildProfileImport(input, operations, apps, filters, environment.packageOperations), { mayPrompt: true });
   for (const line of plan.preview) output(line);
   if (!confirmed) { output("Import not confirmed; rerun with --yes. Nothing was written."); return 0; }
   // Skill and Package items refresh their Git Sources, and git may ask for credentials on the terminal.

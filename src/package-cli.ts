@@ -88,7 +88,7 @@ export async function runPackageCommand(
     if (!parsed.confirmed) {
       throw new Error(`Package ${command} not confirmed; rerun with --yes after reviewing the preview`);
     }
-    const result = await progress.run(`${command === "install" ? "Installing" : command === "update" ? "Updating" : "Uninstalling"} Package ${formatPackageSelection(selection)}`, () => packages.executeLifecycle(plan, true));
+    const result = await progress.run(`${command === "install" ? "Installing" : command === "update" ? "Updating" : "Uninstalling"} Package ${formatPackageSelection(selection)}`, () => packages.executeLifecycle(plan, true), { mayPrompt: true });
     output(`Package ${formatPackageSelection(selection)}: ${describePackageResult(result)}`);
     return packageResultSucceeded(result) ? 0 : 1;
   }

@@ -20,6 +20,7 @@ import {
 } from "../src/git-source.js";
 
 import { runProcess } from "../src/process-runner.js";
+import { emptyCommitRunner } from "./git-fakes.js";
 import { directoryLink } from "./link-helpers.js";
 
 /** Answers `cat-file --batch-check` for the requested ids from the blobs a fake holds. */
@@ -129,7 +130,7 @@ class FakeGitRunner implements GitCommandRunner {
 
   async run(command: string, args: readonly string[], options: { cwd?: string } = {}): Promise<void> {
     this.calls.push({ command, args: [...args], cwd: options.cwd });
-    if (command === "git" && args[0] === "clone") {
+    if (command === "git" && args[0] === "init") {
       await delay(this.cloneDelayMs);
       await mkdir(args[args.length - 1], { recursive: true });
     }
@@ -145,50 +146,6 @@ async function withCache<T>(run: (cachePath: string, runner: FakeGitRunner) => P
     await rm(directory, { recursive: true, force: true });
   }
 }
-
-test("clones a new Source into an external bare mirror cache using the registered URL", async () => {
-  await withCache(async (cachePath, runner) => {
-    const source = {
-      id: sourceIdForUrl("https://github.com/example/skills.git"),
-      kind: "git" as const,
-      url: "https://github.com/example/skills.git",
-    };
-    const access = new GitSourceAccessAdapter({ cachePath, runner });
-
-    await access.refresh(source);
-
-    assert.equal(runner.calls.length, 1);
-    assert.equal(runner.calls[0].command, "git");
-    const cloneArguments = runner.calls[0].args;
-    assert.deepEqual(cloneArguments.slice(0, 3), ["clone", "--mirror", source.url]);
-    const expectedTemporaryPrefix = `${path.join(cachePath, source.id.slice(4))}.`;
-    assert.equal(cloneArguments[3].startsWith(expectedTemporaryPrefix), true);
-    assert.equal(cloneArguments[3].endsWith(".tmp"), true);
-    assert.equal(runner.calls[0].cwd, undefined);
-    assert.equal(runner.calls[0].args.includes("checkout"), false);
-  });
-});
-
-test("fetches every ref from the registered URL and prunes deleted refs", async () => {
-  await withCache(async (cachePath, runner) => {
-    const source = {
-      id: sourceIdForUrl("ssh://git@github.com/example/skills.git"),
-      kind: "git" as const,
-      url: "ssh://git@github.com/example/skills.git",
-    };
-    const destination = path.join(cachePath, source.id.slice(4));
-    await mkdir(destination, { recursive: true });
-    const access = new GitSourceAccessAdapter({ cachePath, runner });
-
-    await access.refresh(source);
-
-    assert.deepEqual(runner.calls, [{
-      command: "git",
-      args: ["-C", destination, "fetch", "--prune", "--force", source.url, "+refs/*:refs/*"],
-      cwd: undefined,
-    }]);
-  });
-});
 
 test("rejects cache symlinks instead of following them", async () => {
   await withCache(async (cachePath, runner) => {
@@ -209,7 +166,7 @@ test("rejects cache symlinks instead of following them", async () => {
   });
 });
 
-test("serializes concurrent first clones for the same Source", async () => {
+test("serializes concurrent first copies for the same Source", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-depot-git-race-"));
   try {
     const cachePath = path.join(directory, "cache");
@@ -221,12 +178,12 @@ test("serializes concurrent first clones for the same Source", async () => {
     };
 
     await Promise.all([
-      new GitSourceAccessAdapter({ cachePath, runner }).refresh(source),
-      new GitSourceAccessAdapter({ cachePath, runner }).refresh(source),
+      new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner }).refresh(source),
+      new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner }).refresh(source),
     ]);
 
-    assert.equal(runner.calls.filter((call) => call.args[0] === "clone").length, 1);
-    assert.equal(runner.calls.filter((call) => call.args[0] === "-C").length, 1);
+    assert.equal(runner.calls.filter((call) => call.args[0] === "init").length, 1);
+    assert.equal(runner.calls.filter((call) => call.args.includes("fetch")).length, 2);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -673,15 +630,14 @@ test("refuses oversized, missing, truncated and malformed Skill blob batches", a
   });
 });
 
-test("GitHub directory Sources clone and fetch the repository without changing their identity", async () => {
+test("GitHub directory Sources fetch the repository without changing their identity", async () => {
   await withCache(async (cachePath, runner) => {
     const url = "https://github.com/cursor/plugins/tree/main/pstack";
     const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
-    const access = new GitSourceAccessAdapter({ cachePath, runner });
+    const access = new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner });
     await access.refresh(source);
-    await access.refresh(source);
-    assert.deepEqual(runner.calls[0].args.slice(0, 3), ["clone", "--mirror", "https://github.com/cursor/plugins"]);
-    assert.equal(runner.calls[1].args[5], "https://github.com/cursor/plugins");
+    assert.deepEqual(runner.calls.find((call) => call.args.includes("remote.origin.url"))?.args.slice(-2),
+      ["remote.origin.url", "https://github.com/cursor/plugins"]);
     assert.equal(source.id, "git:b57692b69684810f79f95478");
   });
 });
@@ -720,7 +676,7 @@ test("validates GitHub directory URL refs and paths before registration", () => 
 });
 
 
-test("directory Sources read and install the selected branch from a real Git mirror", async () => {
+test("directory Sources read and install the selected branch from a real Git copy", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "agent-depot-directory-source-"));
   const repository = path.join(root, "repository");
   const cachePath = path.join(root, "cache");
@@ -776,8 +732,9 @@ test("directory Sources read and install the selected branch from a real Git mir
       mainCommit,
       selectedCommit,
     ]);
-    assert.equal(ancestry.code, 0, ancestry.stderr);
-    assert.equal(await snapshots.isAncestor(source, mainCommit, selectedCommit), true);
+    assert.notEqual(ancestry.code, 0, "the copy holds no history");
+    assert.equal(await snapshots.isAncestor(source, selectedCommit, selectedCommit), true);
+    assert.equal(await snapshots.isAncestor(source, mainCommit, selectedCommit), undefined);
     assert.equal(await snapshots.isAncestor(source, selectedCommit, mainCommit), undefined);
     assert.equal((await snapshots.readSnapshot({ ...source, ref: "main" }))[0].content, "main manifest");
     await access.refresh(source);
@@ -791,20 +748,20 @@ test("a background refresh cannot prompt for credentials and is limited to 60 se
     const calls: Array<{ env?: Readonly<Record<string, string>>; timeoutMs?: number }> = [];
     const runner: GitCommandRunner = {
       async run(_command, args, options = {}) {
-        calls.push({ env: options.env, timeoutMs: options.timeoutMs });
-        if (args[0] === "clone") await mkdir(args[args.length - 1], { recursive: true });
+        if (args.includes("fetch")) calls.push({ env: options.env, timeoutMs: options.timeoutMs });
+        if (args[0] === "init") await mkdir(args[args.length - 1], { recursive: true });
       },
     };
     const url = "https://github.com/example/background.git";
     const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
-    const access: GitSourceAccess = new GitSourceAccessAdapter({ cachePath, runner });
+    const access: GitSourceAccess = new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner });
 
     await access.refresh(source, { background: true });
     await access.refresh(source);
 
     assert.deepEqual(calls, [
-      { env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 60_000 },
-      { env: undefined, timeoutMs: undefined },
+      { env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_NO_LAZY_FETCH: "1" }, timeoutMs: 60_000 },
+      { env: { LC_ALL: "C", GIT_NO_LAZY_FETCH: "1" }, timeoutMs: undefined },
     ]);
   });
 });

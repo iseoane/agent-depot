@@ -6,7 +6,7 @@ import type { PackageApprovalStatus } from "../package-state.js";
 import { formatVersionPolicy } from "../skill-install.js";
 import { sourceIdForUrl } from "../git-source.js";
 import { refreshConcurrently, type SourceRefreshSession } from "../source-refresh-session.js";
-import type { SourceOperations, SourceRefreshOptions } from "../sources.js";
+import { resolveProjectSource, type SourceOperations, type SourceRefreshOptions } from "../sources.js";
 import type { UpdateBatchAssessmentItem } from "../update-batch.js";
 import type { ProjectSkillSelection, ProjectSource } from "../project-manifest.js";
 import {
@@ -214,7 +214,8 @@ async function refreshSources(
     }
     refreshed.push(label);
     // A refresh that finished before this check began was reused, not made now.
-    const finishedAt = session?.snapshot().get(sourceIdForUrl(source.url))?.finishedAt;
+    const registered = resolveProjectSource(source);
+    const finishedAt = registered.kind === "git" ? session?.refreshedAt(registered) : undefined;
     if (startedAt !== undefined && finishedAt !== undefined && finishedAt < startedAt) {
       reusedAt = Math.min(reusedAt ?? finishedAt, finishedAt);
     }

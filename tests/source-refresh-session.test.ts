@@ -81,12 +81,12 @@ test("a registered and a project refresh of the same Source share one real refre
   const wrapped = withRefreshSession(operations, createSourceRefreshSession(operations));
 
   const registered = wrapped.refreshSource(skills.id);
-  const project = wrapped.refreshProjectSource!({ kind: "external", url: skills.url, ref: "refs/tags/v1" });
+  const project = wrapped.refreshProjectSource!({ kind: "external", url: skills.url });
   await settle();
   assert.equal(calls.length, 1);
   calls[0]!.resolve();
   assert.deepEqual(await registered, skills);
-  assert.deepEqual(await project, { ...skills, ref: "refs/tags/v1" });
+  assert.deepEqual(await project, skills);
 });
 
 test("a call that may prompt shares a promptless refresh that succeeds and runs its own after one that fails", { timeout: 5_000 }, async () => {

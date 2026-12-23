@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import {
   GitSourceAccessAdapter,
   GitSourceSnapshotAccess,
+  forbidCredentialPrompts,
   sourceIdForUrl,
   type GitCommandRunner,
   type GitCommandRunnerOptions,
@@ -164,6 +165,7 @@ test("a selection the copy lacks is downloaded once by the read that needs it", 
     await refresh(cache, source);
     const feature = { ...source, ref: "feature" };
     assert.equal(await notes(cache, feature), "feature notes\n");
+    assert.equal(await notes(cache, source), "second notes\n");
     fixture.offline();
     assert.equal(await notes(cache, feature), "feature notes\n");
     await assert.rejects(notes(cache, { ...source, ref: "missing" }), /^GitSourceDownloadError: Unable to download files of Git Source/);
@@ -267,7 +269,7 @@ test("a server that ignores the filter or refuses a SHA still gives a usable cop
 });
 
 /** The whole test needs far fewer. */
-const MAX_DUMB_HTTP_REQUESTS = 150;
+const MAX_DUMB_HTTP_REQUESTS = 100;
 
 test("a server that refuses --depth (dumb HTTP) still gives a usable copy", { timeout: 60_000 }, async () => {
   await withUpstream(async ({ cache, root, upstream }) => {
@@ -324,5 +326,26 @@ test("the next refresh follows a default branch renamed on the server", async ()
     await commit({ "alpha/notes.txt": "trunk notes\n" });
     await refresh(cache, source);
     assert.equal(await notes(cache, source), "trunk notes\n");
+  });
+});
+
+test("a refresh still running when prompts are forbidden gives its later commands no prompt", async () => {
+  await withUpstream(async ({ cache, source }) => {
+    const prompts: (string | undefined)[] = [];
+    let allow: (() => void) | undefined;
+    const runner: GitCommandRunner = {
+      async run(_command, args, options = {}) {
+        if (!args.includes("fetch")) return new FetchCounter().run("git", args, options);
+        prompts.push(options.env?.GIT_TERMINAL_PROMPT);
+        allow ??= forbidCredentialPrompts();
+        throw new Error("git command failed: dumb http transport does not support shallow capabilities");
+      },
+    };
+    try {
+      await assert.rejects(new GitSourceAccessAdapter({ cachePath: cache, runner }).refresh(source), /dumb http/);
+      assert.deepEqual(prompts, [undefined, "0"], "the fallback fetch started after prompts were forbidden");
+    } finally {
+      allow?.();
+    }
   });
 });

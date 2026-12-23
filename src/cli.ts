@@ -1157,7 +1157,7 @@ async function runUpdate(
     }
     try {
       packageUpdates = await progress.run("Checking Package updates",
-        () => packages.checkUpdates(requestedPackages.length === 0 ? undefined : requestedPackages));
+        () => packages.checkUpdates(requestedPackages.length === 0 ? undefined : requestedPackages), { mayPrompt: true });
     } catch (error) {
       packageCheckFailed = true;
       output(`Error (Packages): ${error instanceof Error ? error.message : String(error)}`);
@@ -1173,7 +1173,7 @@ async function runUpdate(
       ...(dependencies.sourceAccess === undefined ? {} : { sourceAccess: dependencies.sourceAccess }),
       ...(dependencies.projectManifestStore === undefined ? {} : { projectManifestStore: dependencies.projectManifestStore }),
       ...(dependencies.installationOptions?.fileSystem === undefined ? {} : { installationFileSystem: dependencies.installationOptions.fileSystem }),
-    }));
+    }), { mayPrompt: true });
   } catch (error) {
     output(`Error (Skills, ${options.scope}): ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -1245,7 +1245,7 @@ async function runUpdate(
   const selected = selectUpdateCandidates(assessment, options);
   const { plans, failures: previewFailures, nonCanonicalPaths } = selected.length === 0
     ? await previewUpdateCandidates(selected, context)
-    : await progress.run("Previewing Skill updates", () => previewUpdateCandidates(selected, context));
+    : await progress.run("Previewing Skill updates", () => previewUpdateCandidates(selected, context), { mayPrompt: true });
   // The assessment output above can be long, so the previews restate the target.
   if (selected.length > 0) for (const line of projectTarget) output(line);
   // Successes and failures are reported in candidate order, as the preview runs.
@@ -1267,7 +1267,7 @@ async function runUpdate(
   const result = selected.length === 0
     ? await applyConfirmedUpdates(selected, context, options.confirmedPaths)
     : await progress.run(`Updating ${selected.length} Skill${selected.length === 1 ? "" : "s"}`,
-      () => applyConfirmedUpdates(selected, context, options.confirmedPaths));
+      () => applyConfirmedUpdates(selected, context, options.confirmedPaths), { mayPrompt: true });
 
   for (const { item } of previewFailures) {
     if (!result.failed.some((failed) => failed.id === item.id)) {
@@ -1301,7 +1301,7 @@ async function runUpdate(
   let packageUpdated = 0;
   for (const plan of packagePlans) {
     try {
-      const outcome = await progress.run(`Updating Package ${formatPackageSelection(plan.selection)}`, () => packages.executeLifecycle(plan, true));
+      const outcome = await progress.run(`Updating Package ${formatPackageSelection(plan.selection)}`, () => packages.executeLifecycle(plan, true), { mayPrompt: true });
       output(`Package ${formatPackageSelection(plan.selection)}: ${describePackageResult(outcome)}`);
       if (outcome.status === "updated") {
         packageUpdated++;
@@ -1566,7 +1566,7 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
   }
   const resolved = await progress.run(`Resolving ${installable.length} manifest Skill${installable.length === 1 ? "" : "s"}`,
     () => resolveManifestSelections(installable, operations, sourceAccess, options.confirmed),
-    { mayPrompt: options.confirmed && installable.some((selection) => selection.source.kind !== "builtin") });
+    { mayPrompt: installable.some((selection) => selection.source.kind !== "builtin") });
   if (resolved.some((item) => item.method !== undefined) && resolved.length > 1) {
     throw new SourceMetadataError("A batch install containing an external method is refused because command side effects cannot be rolled back safely; install that Skill separately");
   }
@@ -1595,7 +1595,8 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
     for (let index = 0; index < resolved.length; index += 1) {
       const item = resolved[index]!;
       const transaction = await progress.run(`Installing ${item.selection.path}`,
-        () => installOne(item.selection, item.source, sourceAccess, projectRoot, dependencies, item.method, options.portableV1, item.files, item.resolvedVersion, options.confirmAdditionalHostExposure, options.overwrite, inspections[index], protectedPaths[index]));
+        () => installOne(item.selection, item.source, sourceAccess, projectRoot, dependencies, item.method, options.portableV1, item.files, item.resolvedVersion, options.confirmAdditionalHostExposure, options.overwrite, inspections[index], protectedPaths[index]),
+        { mayPrompt: item.selection.source.kind !== "builtin" });
       if (transaction) {
         transactions.push(transaction);
         installed.push({ item, result: transaction.result });
@@ -1640,12 +1641,12 @@ async function runSingleProjectInstall(context: ProjectInstallContext): Promise<
   const plan = await progress.run(`Resolving ${options.skillPath}`, () => planSingleInstall(
     request,
     { operations, sourceAccess, environment: dependencies, root: projectRoot, existing: existing.skills, recordedIn: manifestStore.path, manifestPath: manifestStore.path },
-  ), { mayPrompt: refreshesSource(options) });
+  ), { mayPrompt: readsGitSource(options) });
   outputSingleInstallPreview(plan, output);
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
   await progress.run(`Installing ${options.skillPath}`, () => executeSingleInstall(plan, async (record) => {
     await manifestStore.save(parseProjectManifest({ version: 1, skills: [...existing.skills, record] }));
-  }, output));
+  }, output), { mayPrompt: readsGitSource(options) });
   output(`Saved project manifest: ${manifestStore.path}`);
 }
 
@@ -1670,17 +1671,18 @@ async function runUserGlobalInstall(
   const plan = await progress.run(`Resolving ${options.skillPath}`, () => planSingleInstall(
     request,
     { operations, sourceAccess, environment: dependencies, root: homeDirectory, existing, recordedIn: "user-global state" },
-  ), { mayPrompt: refreshesSource(options) });
+  ), { mayPrompt: readsGitSource(options) });
   outputSingleInstallPreview(plan, output);
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
   await progress.run(`Installing ${options.skillPath}`,
-    () => executeSingleInstall(plan, (record) => addUserGlobalInstallation.call(operations, record), output));
+    () => executeSingleInstall(plan, (record) => addUserGlobalInstallation.call(operations, record), output),
+    { mayPrompt: readsGitSource(options) });
   output("Saved user-global installation state: shared Source state");
 }
 
-/** A confirmed install of a non-built-in Source refreshes it with `git`, which may ask for credentials. */
-function refreshesSource(options: InstallOptions): boolean {
-  return options.confirmed && options.sourceId !== BUILT_IN_SOURCE.id;
+/** Refreshing or reading a non-built-in Source runs `git`, which may ask for credentials. */
+function readsGitSource(options: InstallOptions): boolean {
+  return options.sourceId !== BUILT_IN_SOURCE.id;
 }
 
 interface InstallOptions {

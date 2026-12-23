@@ -113,6 +113,8 @@ export interface UserGlobalSkillMigration {
  */
 export interface SourceRefreshOptions extends GitSourceRefreshOptions {
   readonly force?: boolean;
+  /** The caller retries a failure, so it is not yet the Source's outcome. */
+  readonly willRetry?: boolean;
 }
 
 export interface SourceOperations {
@@ -149,7 +151,7 @@ export interface SourceOperations {
   /** Optional for embedders that only expose source management. */
   discoverSkills?: (sourceIds: readonly string[]) => Promise<readonly SkillCandidate[]>;
   /** Reads trustworthy resolved version evidence without refreshing a Source. */
-  resolveSourceVersion?: (source: Source) => Promise<ResolvedVersionEvidence | undefined>;
+  resolveSourceVersion?: (source: Source, options?: { readonly download?: boolean }) => Promise<ResolvedVersionEvidence | undefined>;
   /** Reads one immutable Skill tree and its version evidence without refreshing a Source. */
   readSkillTreeSnapshot?: (source: Source, skillPath: string) => Promise<SourceSkillTreeSnapshot>;
   /** Shared per-user records for user-global Skill installations. */
@@ -363,9 +365,9 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
       await executeSourceInstallationMethod(method, context);
     },
 
-    async resolveSourceVersion(source: Source): Promise<ResolvedVersionEvidence | undefined> {
+    async resolveSourceVersion(source: Source, options?: { readonly download?: boolean }): Promise<ResolvedVersionEvidence | undefined> {
       if (sourceContentAccess.readResolvedVersion) {
-        return sourceContentAccess.readResolvedVersion(source);
+        return sourceContentAccess.readResolvedVersion(source, options);
       }
       return source.kind === "builtin" && AGENT_DEPOT_PACKAGE_VERSION !== undefined
         ? Object.freeze({ kind: "builtin-package", version: AGENT_DEPOT_PACKAGE_VERSION })
