@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { isLockContention } from "./atomic-file.js";
@@ -141,6 +141,9 @@ export class GitSourceDownloadError extends Error {
   }
 }
 
+/** A listing beyond what discovery accepts; a refresh does not fail for it, because discovery reports it. */
+class RefusedListingError extends Error {}
+
 function gitFailureDetail(result: ProcessRunResult): string {
   return result.stderr.trim()
     || (result.signal ? `terminated by ${result.signal}` : `exited with code ${result.code ?? "unknown"}`);
@@ -176,7 +179,7 @@ class NodeGitSnapshotCommandRunner implements GitSnapshotCommandRunner {
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     if (result.outputTooLarge) {
-      throw new Error("git command output exceeds the safe size limit");
+      throw new RefusedListingError("git command output exceeds the safe size limit");
     }
     if (result.timedOut) throw new Error("git command timed out");
     if (result.code !== 0) {
@@ -228,6 +231,7 @@ const DOWNLOAD_LOCK_TIMEOUT_MS = SILENT_DOWNLOAD_TIMEOUT_MS + PROMPTING_DOWNLOAD
 const SOURCE_LOCK_OWNER_FILE = "owner.json";
 /** Present in a light copy; a cache without it is a full mirror made by an earlier version. */
 const LIGHT_COPY_MARKER = "agent-depot-light";
+const RETIRED_SUFFIX = ".old.tmp";
 /** Where a light copy keeps one commit per selection. */
 const SELECTION_REFS = "refs/agent-depot";
 /** A selection's ref while its commit is not yet complete. */
@@ -334,6 +338,7 @@ export class GitSourceAccessAdapter implements GitSourceAccess {
   }
 
   private async refreshLocked(source: GitSource, destination: string, lock: SourceLock, runOptions?: GitCommandRunnerOptions): Promise<void> {
+    if ((await pathType(destination)) === "missing") await this.restoreRetired(destination);
     const existing = await pathType(destination);
     if (existing === "symlink") {
       throw new Error("the Source cache path is a symbolic link");
@@ -353,8 +358,15 @@ export class GitSourceAccessAdapter implements GitSourceAccess {
     // A new copy, or the replacement of a full mirror, is complete before it takes the cache path.
     const temporaryDestination = `${destination}.${process.pid}.${randomUUID()}.tmp`;
     try {
-      await createLightCopy(source, temporaryDestination, run);
-      await this.copies.updateSelection(source, temporaryDestination, run, runOptions);
+      await createLightCopy(source, temporaryDestination, run, "sha1");
+      try {
+        await this.copies.updateSelection(source, temporaryDestination, run, runOptions);
+      } catch (error) {
+        if (!(error instanceof Error && error.message.includes("mismatched algorithms"))) throw error;
+        await rm(temporaryDestination, { recursive: true, force: true });
+        await createLightCopy(source, temporaryDestination, run, "sha256");
+        await this.copies.updateSelection(source, temporaryDestination, run, runOptions);
+      }
       await assertNoSymlinkPath(temporaryDestination, "cache path");
       await lock.assertHeld();
       if (existing === "missing") await this.renameDirectory(temporaryDestination, destination);
@@ -364,9 +376,19 @@ export class GitSourceAccessAdapter implements GitSourceAccess {
     }
   }
 
+  /** Puts back an old mirror that a swap interrupted between its two renames left aside. */
+  private async restoreRetired(destination: string): Promise<void> {
+    const prefix = `${path.basename(destination)}.`;
+    const names = await readdir(path.dirname(destination)).catch((): string[] => []);
+    const retired = names.find((name) => name.startsWith(prefix) && name.endsWith(RETIRED_SUFFIX));
+    if (retired === undefined) return;
+    const retiredPath = path.join(path.dirname(destination), retired);
+    if ((await pathType(retiredPath)) === "directory") await this.renameDirectory(retiredPath, destination);
+  }
+
   /** Puts `replacement` where the old mirror is; the old one is back if that fails. */
   private async swap(replacement: string, destination: string): Promise<void> {
-    const retired = `${destination}.${process.pid}.${randomUUID()}.old.tmp`;
+    const retired = `${destination}.${process.pid}.${randomUUID()}${RETIRED_SUFFIX}`;
     await this.renameDirectory(destination, retired);
     try {
       await this.renameDirectory(replacement, destination);
@@ -395,9 +417,9 @@ async function isLightCopy(destination: string): Promise<boolean> {
   return (await pathType(path.join(destination, LIGHT_COPY_MARKER))) === "file";
 }
 
-async function createLightCopy(source: GitSource, destination: string, run: GitRun): Promise<void> {
+async function createLightCopy(source: GitSource, destination: string, run: GitRun, objectFormat: "sha1" | "sha256"): Promise<void> {
   const location = gitSourceLocation(source.url);
-  await run(["init", "--bare", "-q", destination]);
+  await run(["init", "--bare", "-q", `--object-format=${objectFormat}`, destination]);
   for (const [key, value] of [
     ["remote.origin.url", location.repositoryUrl],
     ["remote.origin.promisor", "true"],
@@ -577,6 +599,8 @@ export class GitSourceSnapshotAccess {
     const fetch = (args: readonly string[]) => run([
       "--git-dir", destination, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", ...args,
     ], { ...attempt, env: { ...attempt?.env, LC_ALL: "C" } });
+    // The Source lock is held, so this file can only come from a Git that was killed; it would fail every fetch.
+    await rm(path.join(destination, "shallow.lock"), { force: true });
     try {
       let commit: string;
       try {
@@ -597,7 +621,11 @@ export class GitSourceSnapshotAccess {
         await fetch([...(dumb ? [] : ["--filter=blob:none"]), ...(shallow ? ["--unshallow"] : []), "--prune", "origin", `+HEAD:${ALL_REFS}/HEAD`, `+refs/*:${ALL_REFS}/*`]);
         commit = await this.resolveAmongAllRefs(source, destination, selection);
       }
-      const listed = await this.listSnapshotEntries(destination, commit, gitSourceLocation(source.url).directory);
+      const listed = await this.listSnapshotEntries(destination, commit, gitSourceLocation(source.url).directory).catch((error: unknown) => {
+        // A Skill of such a Source can still be read by its path.
+        if (error instanceof RefusedListingError) return [];
+        throw error;
+      });
       if (listed.length > 0) await this.ensureBlobs(destination, [...new Set(listed.map((entry) => entry.objectId))], attempt);
       await run(["--git-dir", destination, "update-ref", selectionRef(SELECTION_REFS, selection), commit]);
     } finally {
@@ -787,9 +815,9 @@ export class GitSourceSnapshotAccess {
         || !isSourceSnapshotFile(relativePath, directory)
         || relativePath.split("/").slice(0, -1).some(segment => EXCLUDED_LIFECYCLE_SEGMENTS.has(segment))) continue;
       if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)
-        || !["100644", "100755"].includes(mode)) throw new Error("Unsafe Git snapshot entry");
+        || !["100644", "100755"].includes(mode)) throw new RefusedListingError("Unsafe Git snapshot entry");
       listed.push({ path: relativePath, objectId });
-      if (listed.length > SOURCE_SNAPSHOT_LIMITS.maxFiles) throw new Error("Git snapshot exceeds file count limit");
+      if (listed.length > SOURCE_SNAPSHOT_LIMITS.maxFiles) throw new RefusedListingError("Git snapshot exceeds file count limit");
     }
     return listed;
   }
