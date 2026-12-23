@@ -10,7 +10,7 @@ import { runCli } from "../src/cli.js";
 import { GitSourceAccessAdapter, sourceIdForUrl } from "../src/git-source.js";
 import { runProcess } from "../src/process-runner.js";
 import { createSourceOperations } from "../src/sources.js";
-import { SourceStateStore } from "../src/source-state.js";
+import { defaultSourceStatePath, SourceStateStore } from "../src/source-state.js";
 import { deferCleanup } from "./test-cleanup.js";
 
 // Every path these tests write or delete is inside the test's own temporary directory.
@@ -374,11 +374,15 @@ test("operations name a cache to delete from only when the cache and the records
   const gitAccess = new GitSourceAccessAdapter({ cachePath });
 
   assert.equal(createSourceOperations({ statePath }).sourceCache, undefined);
-  assert.equal(createSourceOperations({ homeDirectory: path.dirname(statePath) }).sourceCache, undefined);
   assert.equal(createSourceOperations({ gitAccess }).sourceCache, undefined);
   assert.equal(createSourceOperations({ statePath, gitAccess: new GitSourceAccessAdapter() }).sourceCache, undefined, "the adapter's default cache");
   assert.equal(createSourceOperations({ stateStore: new SourceStateStore(), gitAccess }).sourceCache, undefined, "the store's default path");
   assert.equal(createSourceOperations({ statePath, gitAccess, gitCachePath: `${cachePath}-other` }).sourceCache, undefined);
   assert.equal(createSourceOperations({ statePath, gitAccess }).sourceCache?.cachePath, cachePath);
   assert.notEqual(createSourceOperations().sourceCache, undefined);
+
+  // The environment can decide the state path whatever the home is (APPDATA on Windows): the records are then the default ones.
+  const homeDirectory = path.dirname(statePath);
+  const usesDefaultRecords = defaultSourceStatePath(process.env, process.platform, homeDirectory) === defaultSourceStatePath();
+  assert.equal(createSourceOperations({ homeDirectory }).sourceCache !== undefined, usesDefaultRecords);
 });
