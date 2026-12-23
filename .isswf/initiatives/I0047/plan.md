@@ -48,13 +48,13 @@ Integration: initiative-branch
 
 ## J003
 
-- Status: in-progress
+- Status: completed
 - Size: M (one refresh flow, with migration of existing caches as its special risk)
 - Objective: A Source refresh stores only the latest commit's file listing and the manifests discovery reads, replaces an old full mirror with that light copy, and downloads a pinned version only when something selects it.
 - Depends on: J001, J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Worker running.
+- Next step: None.
 
 ### Acceptance
 
@@ -65,13 +65,14 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; reviews V001 and V002 passed; job tier passed at 484f08f2e1f587614074e517fd05968b07af89f4 (1857 passed, 0 failed, 8 skipped)
+- merge risk: medium (V002)
 
 ## J004
 
 - Status: pending
 - Size: M (two update flows)
-- Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and an unversioned Package still learns whether its commit is older than the Source's.
+- Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and a Pi Package still learns whether its commit is older than the Source's.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
 - Blocker: None.
@@ -80,7 +81,7 @@ Integration: initiative-branch
 ### Acceptance
 
 - Update checks report the same statuses on a light copy as on a full mirror for Skills and for versioned and unversioned Packages.
-- Commit history is downloaded only for a Source that has an installed unversioned Package needing it, without file contents.
+- Commit history is downloaded only by an update check, and only for an installed Package whose commit differs from the Source's and whose versions do not already prove an update; without file contents.
 
 ### Evidence
 
@@ -108,13 +109,13 @@ Integration: initiative-branch
 
 ## J006
 
-- Status: in-progress
+- Status: completed
 - Size: XS (one line at the entry point plus a test)
 - Objective: The CLI enables Node's compile cache at startup so the TUI's modules load faster.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J006/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator implements inline.
+- Next step: None.
 
 ### Acceptance
 
@@ -122,7 +123,8 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; review V001 passed; job tier passed at 4096cdfdec0363e97797f131e3fa503169114c73 (1836 passed, 0 failed, 8 skipped)
+- merge risk: low (V001)
 
 ## Proposals
 
@@ -135,3 +137,6 @@ Integration: initiative-branch
 - 2026-12-23: Operator asked that uninstalling also cleans the cache. Agreed rule: removing a Source deletes its copy unless something installed uses it; removing one Skill keeps it while the Source is registered.
 - 2026-12-23: Coordinator: a refresh replaces an old full mirror with the light copy, so `source prune` only deletes unused copies. The cache can always be downloaded again.
 - 2026-12-23: Coordinator measurements on the operator's 10 Git Sources: cache 4.5 GB (12 mirrors, 2 of them not registered); latest version complete 224 MB; listing plus 408 manifests 3 MB. A refresh with nothing new takes 0.7-1 s per Source with either copy. `discover` over all Sources takes 0.46 s warm and 1.36 s on the first run. The compile cache saves about 36 ms of 472 ms when loading the TUI.
+- 2026-12-23: Operator asked "Antes de pr hacemos la retro?". Agreed: the retrospective runs once J004 and J005 are integrated and before the initiative pull request opens; findings of that CI run are added to it.
+- 2026-12-23: Coordinator measurements of J003 at 215ed8c92555d42488325f0631fe049a5cbca1ca, on a temporary cache with the operator's 10 Git Sources: 2.7 MB in total; first refresh, four at a time, 7.4 s; second refresh 4.1 s; `discover` over all Sources lists the same 266 lines as the old mirrors, in 0.52 s (old mirrors 0.47 s, 1.34 s on the first run).
+- 2026-12-23: Coordinator: J004's acceptance named only unversioned Packages, but a Pi Package whose new commit keeps its version needs the history too (`assessUpdate`); objective and acceptance corrected before the brief.
