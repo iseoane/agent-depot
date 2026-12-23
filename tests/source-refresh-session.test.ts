@@ -15,6 +15,7 @@ function gitSource(name: string): GitSource {
 interface Call {
   readonly sourceId: string;
   readonly background: boolean;
+  readonly noPrompt: boolean;
   resolve(): void;
   reject(error: Error): void;
 }
@@ -23,7 +24,8 @@ interface Call {
 function deferredOperations(sources: readonly GitSource[]) {
   const calls: Call[] = [];
   const start = (sourceId: string, options: SourceRefreshOptions | undefined) => new Promise<void>((resolve, reject) => {
-    calls.push({ sourceId, background: options?.background === true, resolve, reject });
+    const noPrompt = options !== undefined && "noPrompt" in options && options.noPrompt === true;
+    calls.push({ sourceId, background: options?.background === true, noPrompt, resolve, reject });
   });
   const operations: SourceOperations = {
     async addGitSource() {
@@ -85,6 +87,35 @@ test("a registered and a project refresh of the same Source share one real refre
   calls[0]!.resolve();
   assert.deepEqual(await registered, skills);
   assert.deepEqual(await project, { ...skills, ref: "refs/tags/v1" });
+});
+
+test("a call that may prompt shares a promptless refresh that succeeds and runs its own after one that fails", { timeout: 5_000 }, async () => {
+  const [ok, locked] = [gitSource("ok"), gitSource("locked")];
+  const { operations, calls } = deferredOperations([ok, locked]);
+  const session = createSourceRefreshSession(operations);
+  const wrapped = withRefreshSession(operations, session);
+  const promptless = { force: true, noPrompt: true };
+  const outcome = (run: Promise<unknown>) => run.then(() => "refreshed", () => "failed");
+
+  const first = outcome(wrapped.refreshSource(ok.id, promptless));
+  await settle();
+  const sharing = outcome(session.refresh(ok));
+  await settle();
+  assert.deepEqual(calls.map((call) => call.noPrompt), [true]);
+  calls[0]!.resolve();
+  assert.deepEqual(await Promise.all([first, sharing]), ["refreshed", "refreshed"]);
+  assert.equal(calls.length, 1);
+
+  const unattended = outcome(wrapped.refreshSource(locked.id, promptless));
+  await settle();
+  const attended = [outcome(session.refresh(locked)), outcome(session.refresh(locked))];
+  await settle();
+  calls[1]!.reject(new Error("terminal prompts disabled"));
+  assert.equal(await unattended, "failed");
+  await settle();
+  assert.deepEqual(calls.slice(1).map((call) => call.noPrompt), [true, false], "both callers that may prompt share one refresh of their own");
+  calls[2]!.resolve();
+  assert.deepEqual(await Promise.all(attended), ["refreshed", "refreshed"]);
 });
 
 test("a successful refresh is reused for one hour unless forced", { timeout: 5_000 }, async () => {

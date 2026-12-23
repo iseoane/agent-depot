@@ -52,6 +52,8 @@ interface SkillSpec {
   readonly installPath?: string;
   /** Git URL of the Skill's Source; the built-in Source when absent. */
   readonly url?: string;
+  /** Selected ref of that Git URL. */
+  readonly ref?: string;
   readonly method?: readonly string[];
   /** Content on disk when it differs from the recorded baseline (a local modification). */
   readonly diskContent?: string;
@@ -152,7 +154,7 @@ async function record(root: string, spec: SkillSpec): Promise<ProjectSkillSelect
   return parseProjectManifest({
     version: 1,
     skills: [{
-      source: spec.url === undefined ? { kind: "builtin", id: BUILT_IN_SOURCE.id } : { kind: "external", url: spec.url },
+      source: spec.url === undefined ? { kind: "builtin", id: BUILT_IN_SOURCE.id } : { kind: "external", url: spec.url, ...(spec.ref === undefined ? {} : { ref: spec.ref }) },
       path: `portable/${spec.name}`,
       version: { policy: "latest" },
       hosts: ["pi"],
@@ -473,6 +475,58 @@ test("a failed refresh is reported per source and the check still runs on the cu
   assert.match(frame, /1 of 2 sources could not be refreshed; their current data was used/);
   assert.ok(!frame.includes("sources refreshed"), "does not claim a full refresh");
   unmount();
+});
+
+test("the Updates check refreshes four repositories at once, never one of them twice at a time, and reports final outcomes in listed order", { timeout: 15_000 }, async (t) => {
+  const f = await fixture(t);
+  const url = (name: string) => `https://example.com/${name}.git`;
+  await seedProject(f, [
+    { name: "a", state: "outdated", url: url("a") },
+    { name: "a-tag", state: "outdated", url: url("a"), ref: "refs/tags/v2" },
+    ...["b", "c", "d", "e"].map((name) => ({ name, state: "outdated" as const, url: url(name) })),
+  ]);
+  const calls: { label: string; noPrompt: boolean; resolve(): void; reject(error: Error): void }[] = [];
+  const operations: SourceOperations = {
+    ...f.operations,
+    refreshProjectSource(source, options) {
+      if (!("url" in source)) throw new Error("built-in");
+      const label = source.url.replace("https://example.com/", "") + (source.ref === undefined ? "" : `@${source.ref}`);
+      const noPrompt = options !== undefined && "noPrompt" in options && options.noPrompt === true;
+      return new Promise((resolve, reject) => {
+        calls.push({ label, noPrompt, resolve: () => resolve({ ...GIT_SOURCE, url: source.url }), reject });
+      });
+    },
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const started = (from: number) => calls.slice(from).map((call) => [call.label, call.noPrompt]);
+
+  const loading = loadUpdateRows(operations, f.environment, { refresh: true });
+  await waitForFrame(() => "", () => calls.length > 0);
+  await settle();
+  assert.deepEqual(started(0), ["a.git", "b.git", "c.git", "d.git"].map((label) => [label, true]));
+
+  calls[1]!.resolve();
+  await settle();
+  assert.deepEqual(started(4), [["e.git", true]], "the other ref of a.git waits for the first one");
+  calls[0]!.reject(new Error("prompt refused"));
+  await settle();
+  assert.deepEqual(started(5), [["a.git@refs/tags/v2", true]]);
+  calls[5]!.resolve();
+  calls[2]!.reject(new Error("prompt refused"));
+  calls[3]!.resolve();
+  await settle();
+  assert.equal(calls.length, 6, "no retry starts while the first pass runs");
+  calls[4]!.resolve();
+  await settle();
+  assert.deepEqual(started(6), [["a.git", false]]);
+  calls[6]!.resolve();
+  await settle();
+  assert.deepEqual(started(7), [["c.git", false]]);
+  calls[7]!.reject(new Error("still unreachable"));
+
+  const { refresh } = await loading;
+  assert.deepEqual(refresh.refreshed, ["a", "a", "b", "d", "e"].map((name, index) => url(name) + (index === 1 ? "@refs/tags/v2" : "")));
+  assert.deepEqual(refresh.failed, [{ source: url("c"), reason: "still unreachable" }]);
 });
 
 test("says so when there is no Git source to refresh", async (t) => {
