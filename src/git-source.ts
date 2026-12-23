@@ -18,6 +18,8 @@ export interface GitSource {
 /** How a refresh runs; a background refresh cannot prompt for credentials and is time-limited. */
 export interface GitSourceRefreshOptions {
   readonly background?: boolean;
+  /** Git cannot prompt in the terminal; unlike `background`, there is no time limit. */
+  readonly noPrompt?: boolean;
 }
 
 export interface GitSourceAccess {
@@ -192,9 +194,12 @@ export interface SourceLockHooks {
 }
 
 const SOURCE_LOCK_TIMEOUT_MS = 30_000;
+const NO_PROMPT_REFRESH_OPTIONS: GitCommandRunnerOptions = Object.freeze({
+  env: Object.freeze({ GIT_TERMINAL_PROMPT: "0" }),
+});
 /** D2 (I0031): nobody is watching a background refresh, so it must neither prompt nor hang. */
 const BACKGROUND_REFRESH_OPTIONS: GitCommandRunnerOptions = Object.freeze({
-  env: Object.freeze({ GIT_TERMINAL_PROMPT: "0" }),
+  ...NO_PROMPT_REFRESH_OPTIONS,
   timeoutMs: 60_000,
 });
 const SOURCE_LOCK_RETRY_MS = 10;
@@ -239,7 +244,8 @@ export class GitSourceAccessAdapter implements GitSourceAccess {
       try {
         await this.lockHooks.afterLockAcquired?.();
         await lock.assertHeld();
-        await this.refreshLocked(source, destination, options.background ? BACKGROUND_REFRESH_OPTIONS : undefined);
+        const runOptions = options.background ? BACKGROUND_REFRESH_OPTIONS : options.noPrompt ? NO_PROMPT_REFRESH_OPTIONS : undefined;
+        await this.refreshLocked(source, destination, runOptions);
       } finally {
         await lock.release();
       }

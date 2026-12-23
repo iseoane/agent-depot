@@ -4,7 +4,7 @@ import path from "node:path";
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import type { GitSource } from "../git-source.js";
-import type { SourceRefreshSession, SourceRefreshState } from "../source-refresh-session.js";
+import { refreshConcurrently, type SourceRefreshSession, type SourceRefreshState } from "../source-refresh-session.js";
 import type { Source, SourceOperations } from "../sources.js";
 import { initialMode, modeReducer, type Mode, type ModeEvent } from "./sources-mode.js";
 import { rowStyle, theme } from "./theme.js";
@@ -62,19 +62,16 @@ interface Message {
   readonly text: string;
 }
 
-/** Refreshes each source in order; one failure is reported and does not stop the others. */
+/** Refreshes the sources and reports each in the listed order; one failure does not stop the others. */
 async function refreshEach(operations: SourceOperations, targets: readonly GitSource[]): Promise<Message> {
-  const lines: string[] = [];
-  let failed = false;
-  for (const source of targets) {
-    try {
-      lines.push(`Refreshed Git Source: ${(await operations.refreshSource(source.id, { force: true })).id}`);
-    } catch (error) {
-      failed = true;
-      lines.push(`Failed ${source.id}: ${errorText(error)}`);
-    }
-  }
-  return { kind: failed ? "error" : "ok", text: lines.join("\n") };
+  const outcomes = await refreshConcurrently(targets, (source) => source.id,
+    (source, options) => operations.refreshSource(source.id, { force: true, ...options }));
+  return {
+    kind: outcomes.every((outcome) => outcome.ok) ? "ok" : "error",
+    text: outcomes.map((outcome) => outcome.ok
+      ? `Refreshed Git Source: ${outcome.item.id}`
+      : `Failed ${outcome.item.id}: ${errorText(outcome.error)}`).join("\n"),
+  };
 }
 
 function errorText(error: unknown): string {
