@@ -1,4 +1,4 @@
-import type { GitSource } from "./git-source.js";
+import type { GitSource, GitSourceRefreshOptions } from "./git-source.js";
 import { projectSourceOf, resolveProjectSource, type SourceOperations, type SourceRefreshOptions } from "./sources.js";
 
 export type SourceRefreshStatus = "not-refreshed" | "refreshing" | "refreshed" | "failed";
@@ -22,8 +22,9 @@ export interface SourceRefreshSession {
   /**
    * Shares a pending user refresh (a forced call only a forced one); otherwise waits until no refresh
    * of the Source runs, then reuses a success younger than an hour unless forced, or refreshes in the foreground.
+   * A call that may prompt shares a pending `noPrompt` refresh only if it succeeds.
    */
-  refresh(source: GitSource, options?: Pick<SourceRefreshOptions, "force">): Promise<void>;
+  refresh(source: GitSource, options?: Pick<SourceRefreshOptions, "force" | "noPrompt">): Promise<void>;
   /** Queues refreshes that cannot prompt; callers never wait for the queue and failures only update the state. */
   refreshInBackground(sources: readonly GitSource[]): void;
   /** Immutable snapshot keyed by Source id; replaced on every change. Absent means not refreshed. */
@@ -45,6 +46,7 @@ export interface SourceRefreshSession {
 /** How long a refresh made by this process stands in for the one a preview needs. */
 const FRESHNESS_WINDOW_MS = 60 * 60 * 1000;
 const BACKGROUND_CONCURRENCY = 2;
+const USER_CONCURRENCY = 4;
 /** The next read of the same load usually follows a released one within this time. */
 const QUIET_AFTER_HOLD_MS = 500;
 
@@ -67,9 +69,9 @@ export function createSourceRefreshSession(
   };
 
   // The project refresh carries the Source's own URL, so it also covers Sources missing from the registry.
-  const refreshReally = (source: GitSource, background: boolean): Promise<unknown> => operations.refreshProjectSource
-    ? operations.refreshProjectSource(projectSourceOf(source), { background })
-    : operations.refreshSource(source.id, { background });
+  const refreshReally = (source: GitSource, options: GitSourceRefreshOptions): Promise<unknown> => operations.refreshProjectSource
+    ? operations.refreshProjectSource(projectSourceOf(source), options)
+    : operations.refreshSource(source.id, options);
 
   const commitOf = async (source: GitSource): Promise<string | undefined> => {
     try {
@@ -80,17 +82,17 @@ export function createSourceRefreshSession(
     }
   };
 
-  const refreshAndCompare = async (source: GitSource, background: boolean): Promise<boolean> => {
+  const refreshAndCompare = async (source: GitSource, options: GitSourceRefreshOptions): Promise<boolean> => {
     // Without a way to resolve the commit the refresh starts at once and always counts as changed.
     const before = operations.resolveSourceVersion === undefined ? undefined : await commitOf(source);
-    await refreshReally(source, background);
+    await refreshReally(source, options);
     return before === undefined || before !== await commitOf(source);
   };
 
-  const start = (source: GitSource, background: boolean): Promise<void> => {
+  const start = (source: GitSource, options: GitSourceRefreshOptions): Promise<void> => {
     const startedAt = now();
     setState(source.id, { status: "refreshing", startedAt });
-    const running = refreshAndCompare(source, background).then(
+    const running = refreshAndCompare(source, options).then(
       (changed) => {
         inFlight.delete(source.id);
         setState(source.id, { status: "refreshed", startedAt, finishedAt: now(), changed });
@@ -113,33 +115,37 @@ export function createSourceRefreshSession(
   // Background refreshes cannot prompt and are time-limited (D2), so a user call never joins one:
   // it waits for it to settle, then reuses its success (unless forced) or refreshes in the foreground.
   const backgroundRuns = new Set<Promise<void>>();
-  const userRuns = new Map<string, { readonly run: Promise<void>; readonly force: boolean }>();
+  const userRuns = new Map<string, { readonly run: Promise<void>; readonly force: boolean; readonly noPrompt: boolean }>();
 
   const refreshInBackground = (source: GitSource): Promise<void> => {
     const running = inFlight.get(source.id);
     if (running) return running;
     if (isFresh(source.id)) return Promise.resolve();
-    const started = start(source, true);
+    const started = start(source, { background: true });
     backgroundRuns.add(started);
     const forget = () => backgroundRuns.delete(started);
     started.then(forget, forget);
     return started;
   };
 
-  const refreshForUser = (source: GitSource, force: boolean): Promise<void> => {
+  const refreshForUser = (source: GitSource, force: boolean, noPrompt: boolean): Promise<void> => {
     const pending = userRuns.get(source.id);
     // An unforced call may share any pending run; a forced one only another forced run.
-    if (pending && (pending.force || !force)) return pending.run;
+    const shareable = pending !== undefined && (pending.force || !force);
+    if (shareable && (noPrompt || !pending.noPrompt)) return pending.run;
     const run = (async () => {
-      if (pending) await pending.run.catch(() => undefined);
+      if (pending) {
+        const succeeded = await pending.run.then(() => true, () => false);
+        if (shareable && succeeded) return;
+      }
       // A background refresh may start while this one waits, so wait until none is running.
       for (let running = inFlight.get(source.id); running; running = inFlight.get(source.id)) {
         await running.catch(() => undefined);
       }
       if (!force && isFresh(source.id)) return;
-      await start(source, false);
+      await start(source, { background: false, ...(noPrompt ? { noPrompt } : {}) });
     })();
-    const entry = { run, force };
+    const entry = { run, force, noPrompt };
     userRuns.set(source.id, entry);
     const forget = () => {
       if (userRuns.get(source.id) === entry) userRuns.delete(source.id);
@@ -162,7 +168,7 @@ export function createSourceRefreshSession(
   };
 
   return {
-    refresh: (source, refreshOptions = {}) => refreshForUser(source, refreshOptions.force === true),
+    refresh: (source, refreshOptions = {}) => refreshForUser(source, refreshOptions.force === true, refreshOptions.noPrompt === true),
     refreshInBackground(sources) {
       queue.push(...sources);
       drain();
@@ -201,6 +207,47 @@ export function createSourceRefreshSession(
       }
     },
   };
+}
+
+export type RefreshOutcome<Item> =
+  | { readonly item: Item; readonly ok: true }
+  | { readonly item: Item; readonly ok: false; readonly error: unknown };
+
+/**
+ * Refreshes several Git Sources for a user and returns their final outcomes in the listed order.
+ * The first pass runs a few at a time with `noPrompt`; items of one Source share its cache, so they
+ * run one after another. Each failure is then retried once, one at a time, so at most one retry can
+ * ask for credentials.
+ */
+export async function refreshConcurrently<Item>(
+  items: readonly Item[],
+  sourceIdOf: (item: Item) => string,
+  refresh: (item: Item, options: Pick<SourceRefreshOptions, "noPrompt">) => Promise<unknown>,
+): Promise<readonly RefreshOutcome<Item>[]> {
+  const attempt = (item: Item, options: Pick<SourceRefreshOptions, "noPrompt">): Promise<RefreshOutcome<Item>> =>
+    refresh(item, options).then(
+      () => ({ item, ok: true }),
+      (error: unknown) => ({ item, ok: false, error }),
+    );
+
+  const groups = new Map<string, number[]>();
+  items.forEach((item, index) => {
+    const sourceId = sourceIdOf(item);
+    groups.set(sourceId, [...(groups.get(sourceId) ?? []), index]);
+  });
+  const outcomes = new Array<RefreshOutcome<Item>>(items.length);
+  // The workers share one iterator, so each group is taken once.
+  const pending = groups.values();
+  await Promise.all(Array.from({ length: Math.min(USER_CONCURRENCY, groups.size) }, async () => {
+    for (const indexes of pending) {
+      for (const index of indexes) outcomes[index] = await attempt(items[index]!, { noPrompt: true });
+    }
+  }));
+
+  for (const [index, outcome] of outcomes.entries()) {
+    if (!outcome.ok) outcomes[index] = await attempt(outcome.item, {});
+  }
+  return outcomes;
 }
 
 /**

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Refreshing several Git Sources in the TUI (marked Sources and the Updates check) runs up to four repositories at once instead of one by one. Git cannot prompt in the terminal during that pass; each Source that fails in it is then retried once, one at a time, as a normal foreground refresh. A passphrase or password prompt opened by SSH itself is not suppressed.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

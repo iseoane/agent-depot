@@ -559,3 +559,20 @@ test("the busy message says when a lock has no owner record and when it will be 
     assert.match(error.message, /held by an unknown process.*recovered once it is 10 minutes old/);
   });
 });
+
+test("a refresh that must not prompt disables Git's terminal prompt and sets no time limit", async () => {
+  await withSandbox(async (cachePath) => {
+    const seen: unknown[] = [];
+    const runner = {
+      async run(_command: string, args: readonly string[], options?: unknown) {
+        seen.push(options);
+        await mkdir(args.at(-1)!, { recursive: true });
+      },
+    };
+    const promptless = { background: false, noPrompt: true };
+
+    await new GitSourceAccessAdapter({ cachePath, runner }).refresh(source, promptless);
+
+    assert.deepEqual(seen, [{ env: { GIT_TERMINAL_PROMPT: "0" } }]);
+  });
+});
