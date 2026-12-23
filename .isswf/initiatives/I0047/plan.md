@@ -135,7 +135,7 @@ Integration: initiative-branch
 - Depends on: J005
 - Brief: [brief-r1.md](jobs/J007/brief-r1.md)
 - Blocker: None.
-- Next step: Implementation by the coordinator.
+- Next step: Integrate; review V001 passed.
 
 ### Acceptance
 
