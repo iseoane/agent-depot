@@ -4,12 +4,14 @@ import { runProcess } from "./process-runner.js";
 
 import {
   canonicalizeGitSourceUrl,
+  defaultGitSourceCachePath,
   GitSourceAccessAdapter,
   sourceIdForUrl,
   type GitSource,
   type GitSourceAccess,
   type GitSourceRefreshOptions,
 } from "./git-source.js";
+import { sourceCacheLocations, type SourceCacheLocations } from "./source-cache.js";
 import { defaultSourceStatePath, SourceStateStore } from "./source-state.js";
 import {
   createSourceContentAccess,
@@ -118,6 +120,8 @@ export interface SourceRefreshOptions extends GitSourceRefreshOptions {
 }
 
 export interface SourceOperations {
+  /** Where the cache and the records that use it are; absent when nothing may be deleted from a cache. */
+  readonly sourceCache?: SourceCacheLocations;
   addGitSource(url: string): Promise<GitSource>;
   listSources(): Promise<readonly Source[]>;
   refreshSource(sourceId: string, options?: SourceRefreshOptions): Promise<GitSource>;
@@ -179,7 +183,18 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
     gitCachePath: options.gitCachePath ?? (gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined),
   });
 
+  // Deleting needs the cache and the records to come from one configuration. The resolved paths decide, because
+  // an injected store or adapter can still use its default path, which holds the real user's files.
+  const cachePath = gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined;
+  const recordsAreDefault = path.resolve(stateStore.path) === path.resolve(defaultSourceStatePath());
+  const sourceCache = cachePath !== undefined
+    && recordsAreDefault === (path.resolve(cachePath) === path.resolve(defaultGitSourceCachePath()))
+    && (options.gitCachePath === undefined || path.resolve(options.gitCachePath) === path.resolve(cachePath))
+    ? sourceCacheLocations(stateStore.path, cachePath)
+    : undefined;
+
   return {
+    ...(sourceCache === undefined ? {} : { sourceCache }),
     async addGitSource(url: string): Promise<GitSource> {
       const canonicalUrl = canonicalizeGitSourceUrl(url);
       const id = sourceIdForUrl(canonicalUrl);

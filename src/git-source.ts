@@ -3,7 +3,7 @@ import { link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, unlink, write
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { isLockContention } from "./atomic-file.js";
-import { assertNoSymlinkPath } from "./path-safety.js";
+import { assertContainedBelow, assertNoSymlinkPath } from "./path-safety.js";
 import { runProcess, type ProcessRunResult } from "./process-runner.js";
 import { decodeBatchBlobs, decodeBatchCheck, decodeSnapshotBatch, MAX_SOURCE_FILE_BYTES, assertListedBlobSizes, reuseSourceSnapshot, SOURCE_SNAPSHOT_LIMITS } from "./source-snapshot.js";
 
@@ -235,6 +235,11 @@ const PROMPTING_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 /** A reader outlasts both attempts of the download it waits for. */
 const DOWNLOAD_LOCK_TIMEOUT_MS = SILENT_DOWNLOAD_TIMEOUT_MS + PROMPTING_DOWNLOAD_TIMEOUT_MS + 60_000;
 const SOURCE_LOCK_OWNER_FILE = "owner.json";
+/** A deletion reports a held copy instead of waiting for its holder. */
+const COPY_DELETION_LOCK_TIMEOUT_MS = 1_000;
+/** A copy is the directory named by the hexadecimal digits of its Source id. */
+const SOURCE_COPY_NAME = /^[0-9a-f]{24}$/u;
+const MAX_COPY_CONFIG_BYTES = 64 * 1024;
 /** Present in a light copy; a cache without it is a full mirror made by an earlier version. */
 const LIGHT_COPY_MARKER = "agent-depot-light";
 /** The commits of a Source without trees or contents, kept apart because a light copy cannot hold them. */
@@ -1090,6 +1095,8 @@ interface SourceLock {
   release(): Promise<void>;
 }
 
+class SourceLockBusyError extends Error {}
+
 const LOCK_TAKEN_OVER_MESSAGE = "the Source cache lock was taken over by another process; this refresh stopped without touching the cache";
 
 /** Identifies a directory across its lifetime; a recreated path gets a new inode or birth time. */
@@ -1162,7 +1169,7 @@ async function acquireSourceLock(lockPath: string, hooks: SourceLockHooks, timeo
           : record.kind === "none"
             ? ` (held by an unknown process: it has no owner record and will be recovered once it is ${SOURCE_LOCK_OWNERLESS_MAX_AGE_MS / 60_000} minutes old)`
             : "";
-        throw new Error(
+        throw new SourceLockBusyError(
           `the Source cache lock directory is busy: ${lockPath}${holder}; another refresh or download might be active. Wait for it to finish before retrying`,
         );
       }
@@ -1330,6 +1337,80 @@ async function recoverOrphanedLock(lockPath: string, hooks: SourceLockHooks): Pr
     return true;
   } finally {
     await removeWhileOurs(mutexPath, ownsMutex, hooks);
+  }
+}
+
+/** The copies in the cache: real directories with a valid copy name. Links, files and other names are not copies. */
+export async function listSourceCopies(cachePath: string): Promise<readonly string[]> {
+  await assertNoSymlinkPath(cachePath, "cache path");
+  try {
+    const entries = await readdir(cachePath, { withFileTypes: true });
+    return entries.filter((entry) => entry.isDirectory() && SOURCE_COPY_NAME.test(entry.name)).map((entry) => entry.name).sort();
+  } catch (error) {
+    if (isMissing(error)) return [];
+    throw error;
+  }
+}
+
+/**
+ * The URL a copy's own Git configuration names, read without network, or undefined when it names none whose
+ * Source id is the copy's. A GitHub directory Source records the repository URL, so it has none.
+ */
+export async function readSourceCopyUrl(cachePath: string, name: string): Promise<string | undefined> {
+  const config = path.join(cachePath, name, "config");
+  try {
+    const information = await lstat(config);
+    if (!information.isFile() || information.size > MAX_COPY_CONFIG_BYTES) return undefined;
+    const output = await defaultSnapshotRunner.run("git", ["config", "--file", config, "--null", "--get", "remote.origin.url"],
+      copyOptions<GitSnapshotCommandRunnerOptions>({ maxOutputBytes: MAX_COPY_CONFIG_BYTES, timeoutMs: 10_000 }));
+    const url = canonicalizeGitSourceUrl(output.replace(/\0$/u, ""));
+    return sourceIdForUrl(url) === `git:${name}` ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The copy left the cache path, and this temporary directory could not be removed. */
+export class SourceCopyLeftoverError extends Error {
+  constructor(readonly leftover: string, reason: string) {
+    super(`${reason}; ${JSON.stringify(leftover)} remains, run \`agent-depot doctor --fix\` to delete it`);
+    this.name = "SourceCopyLeftoverError";
+  }
+}
+
+export type SourceCopyDeletion = "deleted" | "missing" | "in-use" | "busy";
+
+/**
+ * Deletes one copy under its Source lock, after `stillUnused` confirms it there. The copy first takes a
+ * temporary name, so an interrupted deletion leaves only what doctor reports and repairs.
+ */
+export async function deleteSourceCopy(cachePath: string, name: string, stillUnused: () => Promise<boolean>): Promise<SourceCopyDeletion> {
+  if (!SOURCE_COPY_NAME.test(name)) throw new Error(`${JSON.stringify(name)} is not a Source copy name`);
+  const destination = path.join(cachePath, name);
+  await assertNoSymlinkPath(cachePath, "cache path");
+  if ((await pathType(destination)) === "missing") return "missing";
+  let lock: SourceLock;
+  try {
+    lock = await acquireSourceLock(`${destination}.lock`, {}, COPY_DELETION_LOCK_TIMEOUT_MS);
+  } catch (error) {
+    if (error instanceof SourceLockBusyError) return "busy";
+    throw error;
+  }
+  try {
+    if (!(await stillUnused())) return "in-use";
+    if ((await pathType(destination)) !== "directory") throw new Error("the Source cache path is no longer a directory");
+    await assertContainedBelow(cachePath, destination);
+    await lock.assertHeld();
+    const doomed = `${destination}.${process.pid}.${randomUUID()}.deleted.tmp`;
+    await rename(destination, doomed);
+    try {
+      await rm(doomed, { recursive: true, force: true });
+    } catch (error) {
+      throw new SourceCopyLeftoverError(doomed, error instanceof Error ? error.message : String(error));
+    }
+    return "deleted";
+  } finally {
+    await lock.release();
   }
 }
 

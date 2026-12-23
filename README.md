@@ -175,6 +175,7 @@ agent-depot source refresh git:<source-id>
 agent-depot source refresh git:<source-id> --yes
 agent-depot source remove git:<source-id> --yes
 agent-depot source remove git:<source-id> --skill <id|path> --yes
+agent-depot source prune --yes
 agent-depot source migrate git:<old-source-id> git:<new-source-id> --skill <path> --yes
 agent-depot discover builtin:agent-depot git:<source-id>
 
@@ -326,8 +327,13 @@ candidate or install anything.
 
 #### Remove a Source
 
-Source removal is user-global only. It never reads project manifests and never deletes
-Source caches.
+Source removal is user-global only and never reads project manifests. It also deletes
+the Source's cached copy, unless something installed uses it: another user-global Skill
+you keep, a recorded Package selection or a managed Agent definition. The preview says
+whether the copy is deleted, with its size, or kept, and what uses it. Project
+manifests cannot be found, so a project that uses a deleted copy must refresh the
+Source again. If the copy cannot be deleted, the Source is still removed and the
+message says that the copy remains.
 
 1. The preview lists every user-global Skill that depends on the Source. By default
    every one of them stays tracked.
@@ -342,6 +348,21 @@ Before it changes the Source state or deletes any Skill, a preflight rejects uns
 paths, unexpected links, missing installations, overlapping targets and other
 inspection failures. A second preflight compares each target's content digest,
 adoption flag and modified status before the first deletion.
+
+#### Delete unused cached copies
+
+```sh
+agent-depot source prune
+agent-depot source prune --yes
+```
+
+`source prune` lists the cached copies that no registered Source, user-global Skill,
+Package selection or managed Agent definition uses, with their URL (or `unknown`) and
+size. It deletes them only with `--yes`, and checks again just before each deletion.
+It deletes nothing when one of the state files cannot be read, and keeps a copy that a
+refresh or download holds. Leftover `.lock` and `.tmp` entries belong to
+[`doctor`](#recovery-and-doctor). A project that uses a deleted copy must refresh the
+Source again.
 
 #### Replace a Source URL
 
@@ -725,7 +746,8 @@ independent:
 | `--cli` | Prints a package-manager handoff for removing the persistent CLI. |
 
 When you omit a flag, Agent Depot keeps what it covers: Skills and catalog data are
-preserved. Git Source caches are always retained. Agent Depot never runs or guesses a
+preserved. `uninstall` always retains Git Source caches; delete the unused ones with
+[`source prune`](#delete-unused-cached-copies). Agent Depot never runs or guesses a
 package manager: `uninstall --cli` prints the exact commands
 (`npm uninstall --global @iseoane/agent-depot`,
 `pnpm remove --global @iseoane/agent-depot`). Runs through `npx` or `pnpm dlx` need no

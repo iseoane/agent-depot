@@ -42,73 +42,23 @@ export class AgentStateStore {
 
   /** Records in file order. A missing file is an empty list. */
   async list(): Promise<readonly ManagedAgent[]> {
-    return this.locked(() => this.read());
+    return this.locked(() => readAgentStateFile(this.path));
   }
 
   /** Replaces the record of the same Host and destination, or appends. */
   async upsert(record: ManagedAgent): Promise<void> {
     await this.locked(async () => {
-      const others = (await this.read()).filter((entry) => !sameFile(entry, record.host, record.destination));
+      const others = (await readAgentStateFile(this.path)).filter((entry) => !sameFile(entry, record.host, record.destination));
       await this.write([...others, record]);
     });
   }
 
   async drop(host: AgentHost, destination: string): Promise<void> {
     await this.locked(async () => {
-      const current = await this.read();
+      const current = await readAgentStateFile(this.path);
       const remaining = current.filter((entry) => !sameFile(entry, host, destination));
       if (remaining.length !== current.length) await this.write(remaining);
     });
-  }
-
-  private async read(): Promise<readonly ManagedAgent[]> {
-    let contents: string;
-    try {
-      contents = await readFile(this.path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-    let value: unknown;
-    try {
-      value = JSON.parse(contents);
-    } catch (error) {
-      throw new AgentStateError(this.path, `malformed JSON (${error instanceof Error ? error.message : "unparseable"})`);
-    }
-    if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.agents)) {
-      throw new AgentStateError(this.path, "expected version 1 with an agents list");
-    }
-    return value.agents.map((entry, index) => this.parseRecord(entry, index));
-  }
-
-  private parseRecord(value: unknown, index: number): ManagedAgent {
-    const fail = (reason: string): never => {
-      throw new AgentStateError(this.path, `agents[${index}] ${reason}`);
-    };
-    if (!isRecord(value)) return fail("is not an object");
-    const text = (key: string): string => {
-      const field = value[key];
-      return typeof field === "string" && field !== "" ? field : fail(`has no ${key}`);
-    };
-    const host = text("host");
-    if (!HOSTS.includes(host)) fail(`has unsupported host ${JSON.stringify(host)}`);
-    const digest = text("digest");
-    if (!DIGEST.test(digest)) fail("has a malformed digest");
-    const destination = text("destination");
-    if (!path.isAbsolute(destination)) fail("has a relative destination");
-    const directories = value.createdDirectories;
-    if (!Array.isArray(directories) || !directories.every((entry) => typeof entry === "string" && path.isAbsolute(entry))) {
-      fail("has malformed createdDirectories");
-    }
-    return {
-      sourceId: text("sourceId"),
-      sourcePath: text("sourcePath"),
-      host: host as AgentHost,
-      name: text("name"),
-      destination,
-      digest,
-      createdDirectories: directories as string[],
-    };
   }
 
   private async write(records: readonly ManagedAgent[]): Promise<void> {
@@ -138,6 +88,57 @@ export class AgentStateStore {
       await rmdir(lockPath);
     }
   }
+}
+
+/** Reads and validates `agents.json` without taking the lock or creating anything; a missing file is an empty list. */
+export async function readAgentStateFile(statePath: string): Promise<readonly ManagedAgent[]> {
+  let contents: string;
+  try {
+    contents = await readFile(statePath, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(contents);
+  } catch (error) {
+    throw new AgentStateError(statePath, `malformed JSON (${error instanceof Error ? error.message : "unparseable"})`);
+  }
+  if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.agents)) {
+    throw new AgentStateError(statePath, "expected version 1 with an agents list");
+  }
+  return value.agents.map((entry, index) => parseRecord(entry, index, statePath));
+}
+
+function parseRecord(value: unknown, index: number, statePath: string): ManagedAgent {
+  const fail = (reason: string): never => {
+    throw new AgentStateError(statePath, `agents[${index}] ${reason}`);
+  };
+  if (!isRecord(value)) return fail("is not an object");
+  const text = (key: string): string => {
+    const field = value[key];
+    return typeof field === "string" && field !== "" ? field : fail(`has no ${key}`);
+  };
+  const host = text("host");
+  if (!HOSTS.includes(host)) fail(`has unsupported host ${JSON.stringify(host)}`);
+  const digest = text("digest");
+  if (!DIGEST.test(digest)) fail("has a malformed digest");
+  const destination = text("destination");
+  if (!path.isAbsolute(destination)) fail("has a relative destination");
+  const directories = value.createdDirectories;
+  if (!Array.isArray(directories) || !directories.every((entry) => typeof entry === "string" && path.isAbsolute(entry))) {
+    fail("has malformed createdDirectories");
+  }
+  return {
+    sourceId: text("sourceId"),
+    sourcePath: text("sourcePath"),
+    host: host as AgentHost,
+    name: text("name"),
+    destination,
+    digest,
+    createdDirectories: directories as string[],
+  };
 }
 
 function sameFile(entry: ManagedAgent, host: AgentHost, destination: string): boolean {

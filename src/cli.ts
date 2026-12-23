@@ -16,10 +16,20 @@ import { createPackageOperations, type PackageOperations } from "./package-flow.
 import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, runPackageCommand } from "./package-cli.js";
 import { formatPackageSelection, selectionKey, type PackageSelection, type PackageUpdateCheck } from "./package-model.js";
 import { EXPORT_USAGE, IMPORT_USAGE, runProfileExport, runProfileImport } from "./profile-cli.js";
+import { escapeControlText } from "./control-text.js";
 import { pathsOverlap } from "./path-safety.js";
 import { withChildOutput } from "./process-runner.js";
 import { createProgress, NO_PROGRESS, type Progress } from "./progress.js";
 import { skillTreeBaseline, type SkillCandidate, type SourceContentAccess } from "./skill-discovery.js";
+import {
+  applySourcePrune,
+  describeCopyRemovalPlan,
+  describePruneOutcome,
+  describeSourcePrunePlan,
+  planCopyRemoval,
+  planSourcePrune,
+  settleCopyRemoval,
+} from "./source-cache.js";
 import {
   BUILT_IN_SOURCE,
   BuiltInSourceError,
@@ -157,6 +167,7 @@ const USAGE = [
   "  agent-depot source refresh <id> [--yes]",
   "  agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]",
   "  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]",
+  "  agent-depot source prune [--yes] (deletes cached copies that nothing uses)",
   "  agent-depot discover <source-id> [source-id...]",
   "  agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
   "  agent-depot install --scope project --manifest --portable-v1 [--overwrite] [--yes] [--confirm-additional-host] [--project <path>]",
@@ -233,6 +244,7 @@ const SOURCE_SUBCOMMANDS = new Map<string, SourceSubcommandHandler>([
   }],
   ["refresh", runSourceRefresh],
   ["remove", (values, { operations, dependencies, output, progress }) => runSourceRemoval(values, operations, dependencies, output, progress)],
+  ["prune", runSourcePrune],
   ["migrate", (values, { operations, dependencies, output }) => runSourceMigration(values, operations, dependencies, output)],
 ]);
 
@@ -363,6 +375,26 @@ async function runSourceRefresh(
   output(`Refreshed Git Source: ${refreshed.id}\t${refreshed.url}`);
 }
 
+async function runSourcePrune(values: readonly string[], { operations, output, progress }: CommandContext): Promise<void> {
+  if (values.length > 1 || (values.length === 1 && values[0] !== "--yes")) {
+    throw new CliUsageError("Usage: agent-depot source prune [--yes]");
+  }
+  const locations = operations.sourceCache;
+  if (locations === undefined) {
+    throw new Error("source prune is not available: the configured Source operations do not name their Source cache");
+  }
+  const print = (line: string): void => output(escapeControlText(line));
+  const plan = await progress.run("Looking for unused Source copies", () => planSourcePrune(locations));
+  describeSourcePrunePlan(locations, plan).forEach(print);
+  if (plan.length === 0) return;
+  requireConfirmation(values[0] === "--yes", "Prune not confirmed; rerun with --yes after reviewing the copies");
+  const outcomes = await progress.run("Deleting unused Source copies", () => applySourcePrune(locations, plan));
+  outcomes.map(describePruneOutcome).forEach(print);
+  if (outcomes.some((outcome) => outcome.status === "busy" || outcome.status === "failed")) {
+    throw new Error("Some unused Source copies were not deleted");
+  }
+}
+
 /** Runs the CLI application and returns a process exit code. */
 export async function runCli(rawArgv: readonly string[] = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<number> {
   // A global flag, so every command's own option parser never sees it.
@@ -459,6 +491,9 @@ async function runSourceRemoval(
     }));
 
   assertNoOverlappingProjectSkillRemovalTargets(plan.inspections);
+  const locations = operations.sourceCache;
+  const copyPlan = locations === undefined ? undefined : await planCopyRemoval(locations, source.id, selected);
+  if (copyPlan !== undefined) describeCopyRemovalPlan(copyPlan).forEach((line) => output(escapeControlText(line)));
   requireConfirmation(options.confirmed, "Removal not confirmed; rerun with --yes after reviewing every Source and Skill preview");
   // Recheck every selected target before deleting the first one. A changed later
   // target must never result in a partially removed batch.
@@ -486,6 +521,11 @@ async function runSourceRemoval(
     const removed = selected.length - forgotten;
     if (removed > 0) output(`Removed ${removed} dependent user-global Skill${removed === 1 ? "" : "s"}; other dependent Skills remain tracked`);
     if (forgotten > 0) output(`Forgot ${forgotten} missing dependent Skill installation record${forgotten === 1 ? "" : "s"}; no files were removed`);
+  }
+  // Last, so that the records which would keep the copy are already saved.
+  if (locations !== undefined && copyPlan !== undefined) {
+    const result = await settleCopyRemoval(locations, copyPlan);
+    if (result !== undefined) output(escapeControlText(result));
   }
 }
 
