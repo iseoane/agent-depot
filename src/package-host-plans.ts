@@ -1,3 +1,4 @@
+import type { CommitAncestry } from "./git-source.js";
 import { createHash } from "node:crypto";
 
 import { compareAppVersions, sameAppVersion } from "./app-version.js";
@@ -212,13 +213,14 @@ export function packageApprovalDigest(declaration: PackageDeclaration): string {
  * through `sameAppVersion` and `compareAppVersions` for Pi. Claude's explicit
  * plugin version keys its cache: only a different version installs a new copy.
  * Unversioned bundles compare commits only with proven Source ancestry; when
- * the installed commit is not a proven ancestor the manifest versions decide.
+ * the installed commit is not a proven ancestor the manifest versions decide,
+ * and when the history that would tell is not available only they can prove an update.
  */
 export function classifyUpdate(...args: Parameters<typeof assessUpdate>): UpdateAssessment["status"] {
   return assessUpdate(...args).status;
 }
 
-/** Update status plus the caveat to show when the version fallback decided it. */
+/** Update status plus the caveat to show: why the version fallback decided it, or why it is unknown. */
 export interface UpdateAssessment {
   readonly status: "unknown" | "current" | "update available";
   readonly fallbackReason?: string;
@@ -231,7 +233,7 @@ export function assessUpdate(
   installed: InstalledBundleEvidence,
   available: PackageVersionEvidence | undefined,
   availableCommit?: string,
-  installedCommitIsAncestor?: boolean,
+  installedCommitIsAncestor?: CommitAncestry,
   host: PackageHost = "pi",
 ): UpdateAssessment {
   if (installed.kind !== "installed" || installed.reason !== undefined || available === undefined) {
@@ -246,11 +248,29 @@ export function assessUpdate(
     if (sourceCommit === undefined) return { status: "unknown" };
     if (normalizeCommit(installed.commit) === normalizeCommit(sourceCommit)) return { status: "current" };
     if (installedCommitIsAncestor === true) return { status: "update available" };
-    // The installed commit may be gone from the Source (rewritten history): the manifest versions are the remaining evidence.
     const status = classifyByVersion(installed, available);
-    return status === "unknown" ? { status } : { status, fallbackReason: VERSION_FALLBACK_REASON };
+    if (typeof installedCommitIsAncestor === "object") {
+      return status === "update available" ? { status } : { status: "unknown", fallbackReason: installedCommitIsAncestor.unavailable };
+    }
+    // The installed commit may be gone from the Source (rewritten history): the manifest versions are the remaining evidence.
+    return installedCommitIsAncestor === false && status !== "unknown" ? { status, fallbackReason: VERSION_FALLBACK_REASON } : { status };
   }
   return { status: classifyByVersion(installed, available) };
+}
+
+/** The two commits whose order would change the assessment, or undefined when history cannot change it. */
+export function commitsToOrder(
+  installed: InstalledBundleEvidence,
+  available: PackageVersionEvidence | undefined,
+  availableCommit: string | undefined,
+  host: PackageHost,
+): { readonly older: string; readonly newer: string } | undefined {
+  if (installed.kind !== "installed" || installed.reason !== undefined || installed.commit === undefined
+    || available === undefined || availableCommit === undefined
+    || (host === "claude" && available.kind === "manifest-version")
+    || normalizeCommit(installed.commit) === normalizeCommit(availableCommit)
+    || classifyByVersion(installed, available) === "update available") return undefined;
+  return { older: installed.commit, newer: availableCommit };
 }
 
 function classifyByVersion(
