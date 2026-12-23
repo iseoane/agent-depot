@@ -1301,7 +1301,7 @@ async function runUpdate(
   let packageUpdated = 0;
   for (const plan of packagePlans) {
     try {
-      const outcome = await progress.run(`Updating Package ${formatPackageSelection(plan.selection)}`, () => packages.executeLifecycle(plan, true), { mayPrompt: true });
+      const outcome = await progress.run(`Updating Package ${formatPackageSelection(plan.selection)}`, () => packages.executeLifecycle(plan, true));
       output(`Package ${formatPackageSelection(plan.selection)}: ${describePackageResult(outcome)}`);
       if (outcome.status === "updated") {
         packageUpdated++;
