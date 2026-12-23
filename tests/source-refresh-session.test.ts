@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { sourceIdForUrl, type GitSource } from "../src/git-source.js";
-import { createSourceRefreshSession, withRefreshSession } from "../src/source-refresh-session.js";
+import { createSourceRefreshSession, refreshConcurrently, withRefreshSession } from "../src/source-refresh-session.js";
 import { BUILT_IN_SOURCE, type SourceOperations, type SourceRefreshOptions } from "../src/sources.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -81,12 +81,12 @@ test("a registered and a project refresh of the same Source share one real refre
   const wrapped = withRefreshSession(operations, createSourceRefreshSession(operations));
 
   const registered = wrapped.refreshSource(skills.id);
-  const project = wrapped.refreshProjectSource!({ kind: "external", url: skills.url, ref: "refs/tags/v1" });
+  const project = wrapped.refreshProjectSource!({ kind: "external", url: skills.url });
   await settle();
   assert.equal(calls.length, 1);
   calls[0]!.resolve();
   assert.deepEqual(await registered, skills);
-  assert.deepEqual(await project, { ...skills, ref: "refs/tags/v1" });
+  assert.deepEqual(await project, skills);
 });
 
 test("a call that may prompt shares a promptless refresh that succeeds and runs its own after one that fails", { timeout: 5_000 }, async () => {
@@ -422,4 +422,43 @@ test("the wrapper's held reads keep the receiver of class-based Source operation
   assert.deepEqual(await wrapped.selectSources([]), []);
   assert.deepEqual(await wrapped.discoverSkills!([]), []);
   assert.deepEqual(await wrapped.listUserGlobalInstallations!(), []);
+});
+
+test("a refresh of one ref neither makes another ref of the URL fresh nor satisfies its call, and they never overlap", { timeout: 5_000 }, async () => {
+  const skills = gitSource("skills");
+  const tagged = { ...skills, ref: "refs/tags/v1" };
+  const { operations, calls } = deferredOperations([skills]);
+  const session = createSourceRefreshSession(operations);
+
+  const main = session.refresh(skills);
+  const tag = session.refresh(tagged);
+  await settle();
+  assert.equal(calls.length, 1, "one refresh of a Source at a time");
+  calls[0]!.resolve();
+  await main;
+  await settle();
+  assert.equal(calls.length, 2, "the other ref refreshes on its own");
+  calls[1]!.resolve();
+  await tag;
+  await Promise.all([session.refresh(skills), session.refresh(tagged)]);
+  assert.equal(calls.length, 2, "each ref is fresh for itself");
+});
+
+test("a promptless failure that will be retried stays shown as refreshing until the retry ends", { timeout: 5_000 }, async () => {
+  const skills = gitSource("skills");
+  const { operations, calls } = deferredOperations([skills]);
+  const session = createSourceRefreshSession(operations);
+  const wrapped = withRefreshSession(operations, session);
+  const statuses: string[] = [];
+  session.subscribe(() => statuses.push(session.snapshot().get(skills.id)!.status));
+
+  const outcomes = refreshConcurrently([skills], (source) => source.id,
+    (source, options) => wrapped.refreshSource(source.id, { force: true, ...options }));
+  await settle();
+  calls[0]!.reject(new Error("terminal prompts disabled"));
+  await settle();
+  assert.equal(calls.length, 2);
+  calls[1]!.reject(new Error("denied"));
+  assert.deepEqual((await outcomes).map((outcome) => outcome.ok), [false]);
+  assert.deepEqual(statuses, ["refreshing", "refreshing", "failed"]);
 });

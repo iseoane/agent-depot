@@ -274,7 +274,7 @@ Apps and Packages are user-global only. A version policy is `latest` or
 ### Sources
 
 A Source is a Git repository that holds Skills (or Packages). Register one, refresh its
-local mirror, then discover what it contains:
+local copy, then discover what it contains:
 
 ```sh
 agent-depot source list
@@ -289,7 +289,7 @@ agent-depot source refresh git:<source-id> --yes
 `http:`, `https:` or `ssh:`. GitHub directory URLs such as
 `https://github.com/cursor/plugins/tree/main/pstack` also work:
 
-- Agent Depot clones the repository, reads the URL's ref, and discovers Skills only
+- Agent Depot fetches the repository, reads the URL's ref, and discovers Skills only
   inside that directory. Skill paths stay repository-relative.
 - The full URL is the Source identity, so you can refresh an already registered
   directory URL.
@@ -300,14 +300,21 @@ agent-depot source refresh git:<source-id> --yes
 **Refresh.** A refresh needs network access. It first prints the registered URL as a
 preview. Without `--yes` it exits with an error before any network access and
 asks you to rerun with `--yes`. With `--yes`, Agent
-Depot runs Git with argument arrays and no shell. It creates or fetches a bare mirror,
-synchronizes all refs and prunes deleted refs. It does not check out files, install
+Depot runs Git with argument arrays and no shell. It keeps a light copy of the
+Source: the selected ref's latest commit, its file listing and the manifests discovery
+reads, without history or other file contents. Each other ref you use gets its own
+commit in the same copy. Reading or installing a Skill downloads that Skill's files the
+first time, which needs network access, and so does the first use of a ref that nothing
+has refreshed. Some servers cannot send a single commit (dumb HTTP, or an abbreviated
+commit SHA); for those the refresh downloads all refs with their history. A cache that an
+earlier version filled with a full mirror keeps working and is replaced by the next
+successful refresh. A refresh does not check out files, install
 Skills or choose Sources for you. The package-owned `builtin:agent-depot` Source is
 read-only and cannot be refreshed.
 
 **Discover.** `discover` needs one or more Source IDs on every invocation; use
-`source list` to find them. It reads the cached mirror's current HEAD without
-refreshing it, so run `source refresh <id> --yes` first when a mirror is missing or
+`source list` to find them. It reads the cached copy without
+refreshing it, so run `source refresh <id> --yes` first when a copy is missing or
 stale. It prints one tab-separated line per recognized Skill:
 
 ```text
@@ -1051,12 +1058,13 @@ reserve its Skills.
   lockfiles or other local files.
 - A manifest version is display evidence, not proof that the checkout matches the
   selected Source. Update assessment compares a clean checkout's commit with the
-  available Source commit, using ancestry in the cached Source history.
+  available Source commit. The cached copy holds no history, so when the two commits
+  differ it cannot order them and compares the manifest versions instead.
 
 ### Add a Source and discover its bundles
 
-Discovery reads the cached Git mirror and never refreshes it. The first discovery
-of a Source whose mirror is missing fails until you refresh that Source:
+Discovery reads the cached Git copy and never refreshes it. The first discovery
+of a Source whose copy is missing fails until you refresh that Source:
 
 ```sh
 agent-depot source add https://github.com/michael-denyer/pstack-claude.git
@@ -1398,8 +1406,9 @@ directory.
   Installations start with all groups collapsed. Use Enter or the right arrow to open a
   group. A Catalog filter automatically expands matching Sources.
 - The Catalog reports unavailable Sources individually and keeps the other Sources
-  browsable. To create a missing mirror, go to Sources (`1`) and refresh with `r`.
-  Opening the Catalog never starts network access.
+  browsable. To create a missing copy, go to Sources (`1`) and refresh with `r`.
+  Opening the Catalog never refreshes a Source. It uses the network only when a copy
+  exists but lacks the ref or a manifest it has to read.
 
 ### Views
 
@@ -1536,9 +1545,9 @@ in one state file:
 | Linux and other Unix | `$XDG_STATE_HOME/agent-depot/sources.json`, or `~/.local/state/agent-depot/sources.json` when `XDG_STATE_HOME` is unset. |
 | Windows | `%APPDATA%/Agent Depot/sources.json` (falling back to the user `AppData/Roaming` directory). |
 
-Git mirrors are cached separately from the catalog:
+Git copies are cached separately from the catalog:
 
-| Platform | Git mirror cache |
+| Platform | Git cache |
 | --- | --- |
 | Linux and other Unix | `$XDG_CACHE_HOME/agent-depot/git-sources`, or `~/.cache/agent-depot/git-sources`. |
 | Windows | `%LOCALAPPDATA%/Agent Depot/git-sources`. |
@@ -1584,7 +1593,7 @@ Each repair removes one path:
 
 - a stale Source or Package state lock;
 - an interrupted clone left in the Source cache;
-- a corrupt Source mirror (the next `source refresh` clones it again);
+- a corrupt Source copy (the next `source refresh` downloads it again);
 - a dangling Skill link in `~/.agents/skills` or `~/.claude/skills`;
 - an npm staging directory.
 
@@ -1623,7 +1632,8 @@ For an interrupted Skill replacement, see the recovery steps in
 - Skill removal and uninstall support user-global installations only. Agent Depot can
   list and update project installations but not remove them.
 - Sources must be Git repository URLs that use `git:`, `http:`, `https:` or `ssh:`, and
-  a confirmed refresh needs network access. See [Sources](#sources).
+  a confirmed refresh needs network access, as does the first download of a Skill's
+  files. See [Sources](#sources).
 - A Skill file can be at most 16 MiB and a Skill tree at most 32 MiB. Agent Depot refuses
   a Skill with a larger file and names the file, its size and the limit, and refuses a
   larger tree and states its total size and the limit. Agent Depot reads the sizes from

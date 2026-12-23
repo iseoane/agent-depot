@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A Git Source refresh now downloads a light copy instead of mirroring every ref with its history: one commit per selected ref, its file listing and the manifests discovery reads. A full mirror made by an earlier version is replaced by the next successful refresh and keeps answering until then. A server that cannot send a single commit (dumb HTTP, or an abbreviated commit SHA) still makes the refresh download all refs.
+- Reading or installing a Skill downloads its files on first use, so an install of a Skill not read before needs network access, as does the first read of a ref that nothing has refreshed. Leaving the TUI during such a download waits for it and opens no credential prompt.
+- A recent refresh is reused only for the same ref of a Source, and a refresh that the TUI will retry with a prompt is not shown as failed before the retry ends.
+- Until copies keep commit history again, a Pi Package update check whose installed commit differs from the Source commit compares the manifest versions, so a new commit with an unchanged version is reported as current.
 - Refreshing several Git Sources in the TUI (marked Sources and the Updates check) runs up to four repositories at once instead of one by one. Git cannot prompt in the terminal during that pass; each Source that fails in it is then retried once, one at a time, as a normal foreground refresh. A passphrase or password prompt opened by SSH itself is not suppressed.
 - The CLI enables Node's compile cache at startup, so the TUI loads slightly faster from the second run on. `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
 

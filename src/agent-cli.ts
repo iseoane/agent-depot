@@ -74,7 +74,7 @@ async function install(
   }
   if (source.kind === "git") {
     // The confirmed write acts on fresh Source content, so the plan is rebuilt after the refresh.
-    source = await progress.run("Refreshing Source", () => sources.refreshSource(sourceId));
+    source = await progress.run("Refreshing Source", () => sources.refreshSource(sourceId), { mayPrompt: true });
     plan = await agents.planInstall(source, requireCandidate(await agents.discover([source]), sourcePath, sourceId));
   }
   for (const line of describeAgentInstallPlan(plan)) show(line);

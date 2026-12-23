@@ -99,7 +99,7 @@ export interface SourceContentAccess {
    */
   readonly readSkillTreeIdentity?: (source: Source, skillPath: string) => Promise<string | undefined>;
   /** Reads trustworthy version evidence without replacing the immutable Source view. */
-  readonly readResolvedVersion?: (source: Source) => Promise<ResolvedVersionEvidence | undefined>;
+  readonly readResolvedVersion?: (source: Source, options?: { readonly download?: boolean }) => Promise<ResolvedVersionEvidence | undefined>;
   /** Proves commit ordering from cached Git history without refreshing or fetching. */
   readonly isCommitAncestor?: (source: Source, olderCommit: string, newerCommit: string) => Promise<boolean | undefined>;
 }
@@ -188,7 +188,7 @@ export class NodeSourceContentAccess implements SourceContentAccess {
     return this.gitSnapshots.isAncestor(source, olderCommit, newerCommit);
   }
 
-  async readResolvedVersion(source: Source): Promise<ResolvedVersionEvidence | undefined> {
+  async readResolvedVersion(source: Source, options?: { readonly download?: boolean }): Promise<ResolvedVersionEvidence | undefined> {
     if (source.kind === "builtin") {
       return AGENT_DEPOT_PACKAGE_VERSION === undefined
         ? undefined
@@ -196,7 +196,7 @@ export class NodeSourceContentAccess implements SourceContentAccess {
     }
     return Object.freeze({
       kind: "git-commit",
-      commit: await this.gitSnapshots.readResolvedCommit(source),
+      commit: await this.gitSnapshots.readResolvedCommit(source, options),
     });
   }
 }

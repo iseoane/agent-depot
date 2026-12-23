@@ -141,7 +141,7 @@ test("source refresh never animates, because git may ask for credentials on the 
   assert.deepEqual(recorder.prompting, [`Refreshing Git Source ${externalSource.id}`]);
 });
 
-test("a confirmed install of a non-built-in Source marks resolving as possibly prompting, and installing as not", async () => {
+test("a confirmed install of a non-built-in Source marks resolving and installing as possibly prompting", async () => {
   const recorder = recordingProgress();
   await observe(async ({ operations }, run) => {
     assert.equal(await run([
@@ -163,7 +163,7 @@ test("a confirmed install of a non-built-in Source marks resolving as possibly p
   });
 
   assert.deepEqual(recorder.labels, ["Resolving portable/demo", "Installing portable/demo"]);
-  assert.deepEqual(recorder.prompting, ["Resolving portable/demo"]);
+  assert.deepEqual(recorder.prompting, ["Resolving portable/demo", "Installing portable/demo"]);
 });
 
 test("source remove shows inspection, file removal and Source removal", async () => {
@@ -342,7 +342,7 @@ test("import --yes of a Git Source Skill never animates the apply step, because 
   await observe(scenario, recorder, overrides);
 
   assert.ok(refreshed >= 3, "the import refreshed the Git Source through git's entry point");
-  assert.deepEqual(recorder.prompting, ["Applying import"]);
+  assert.deepEqual(recorder.prompting, ["Building import preview", "Applying import"]);
   assert.ok(stream.writes.includes("· Applying import…\n"), "the apply step is one static line");
   assert.ok(!stream.writes.some((text) => text.includes("Applying import") && text.startsWith("\r")), "the apply step is never redrawn");
   assert.deepEqual(animated.stdout, quiet.stdout);

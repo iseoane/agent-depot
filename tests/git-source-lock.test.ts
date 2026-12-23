@@ -12,7 +12,10 @@ import {
   GitSourceAccessError,
   sourceIdForUrl,
   type GitCommandRunner,
+  type GitCommandRunnerOptions,
+  type GitSourceAccessOptions,
 } from "../src/git-source.js";
+import { emptyCommitRunner } from "./git-fakes.js";
 import { directoryLink } from "./link-helpers.js";
 
 const source = {
@@ -21,20 +24,26 @@ const source = {
   url: "https://github.com/example/skills.git",
 };
 
-/** Records the Git calls and the highest number of overlapping runs. */
+/** An adapter whose Git reads are fakes too. */
+function adapter(options: GitSourceAccessOptions): GitSourceAccessAdapter {
+  return new GitSourceAccessAdapter({ snapshotRunner: emptyCommitRunner, ...options });
+}
+
+/** Records which copies were created and fetched, and the highest number of overlapping runs. */
 class OverlapRunner implements GitCommandRunner {
   readonly commands: string[] = [];
   active = 0;
   maxActive = 0;
 
   async run(_command: string, args: readonly string[]): Promise<void> {
-    this.commands.push(args[0] ?? "");
+    const command = args[0] === "init" ? "init" : args.includes("fetch") ? "fetch" : undefined;
+    if (command !== undefined) this.commands.push(command);
     this.active += 1;
     this.maxActive = Math.max(this.maxActive, this.active);
     for (let turn = 0; turn < 5; turn += 1) {
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    if (args[0] === "clone") {
+    if (args[0] === "init") {
       await mkdir(args[args.length - 1] ?? "", { recursive: true });
     }
     this.active -= 1;
@@ -95,10 +104,10 @@ test("recovers a Source lock whose owner process on this host no longer exists",
     await writeOwner(lockPath, { pid: await deadPid(), hostname: hostname() });
     const runner = new OverlapRunner();
 
-    const [error] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
+    const [error] = await settleOnMockedClock(context, adapter({ cachePath, runner }).refresh(source));
 
     assert.equal(error, undefined);
-    assert.deepEqual(runner.commands, ["clone"]);
+    assert.deepEqual(runner.commands, ["init", "fetch"]);
     assert.equal(await exists(lockPath), false);
   });
 });
@@ -108,7 +117,7 @@ test("keeps waiting for a lock whose owner is alive and names the owner in the e
     await writeOwner(lockPath, { pid: process.pid, hostname: hostname() });
     const runner = new OverlapRunner();
 
-    const [error] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
+    const [error] = await settleOnMockedClock(context, adapter({ cachePath, runner }).refresh(source));
 
     assert.ok(error instanceof GitSourceAccessError);
     assert.match(error.message, /another refresh or download might be active/);
@@ -124,7 +133,7 @@ test("never recovers a lock owned by another host even when its pid does not exi
     await writeOwner(lockPath, { pid: await deadPid(), hostname: `${hostname()}-other` });
     const runner = new OverlapRunner();
 
-    const [error] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
+    const [error] = await settleOnMockedClock(context, adapter({ cachePath, runner }).refresh(source));
 
     assert.ok(error instanceof GitSourceAccessError);
     assert.deepEqual(runner.commands, []);
@@ -136,13 +145,13 @@ test("serializes two concurrent refreshes that find the same orphaned lock", asy
   await withSandbox(async (cachePath, lockPath) => {
     await writeOwner(lockPath, { pid: await deadPid(), hostname: hostname() });
     const runner = new OverlapRunner();
-    const first = new GitSourceAccessAdapter({ cachePath, runner }).refresh(source);
-    const second = new GitSourceAccessAdapter({ cachePath, runner }).refresh(source);
+    const first = adapter({ cachePath, runner }).refresh(source);
+    const second = adapter({ cachePath, runner }).refresh(source);
 
     // Real timers: a mocked clock advances per event-loop turn, which would age the waiter's 30 s deadline under load.
     await Promise.all([first, second]);
 
-    assert.equal(runner.commands.length, 2);
+    assert.deepEqual(runner.commands, ["init", "fetch", "fetch"]);
     assert.equal(runner.maxActive, 1);
     assert.equal(await exists(lockPath), false);
   });
@@ -155,7 +164,7 @@ test("recovers an old lock without an owner file but not a recent one", async (c
     await utimes(lockPath, recent, recent);
     const [recentError] = await settleOnMockedClock(
       context,
-      new GitSourceAccessAdapter({ cachePath, runner: new OverlapRunner() }).refresh(source),
+      adapter({ cachePath, runner: new OverlapRunner() }).refresh(source),
     );
     assert.ok(recentError instanceof GitSourceAccessError);
     assert.equal(await exists(lockPath), true);
@@ -164,10 +173,10 @@ test("recovers an old lock without an owner file but not a recent one", async (c
     const old = new Date(Date.now() - 11 * 60_000);
     await utimes(lockPath, old, old);
     const runner = new OverlapRunner();
-    const [oldError] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
+    const [oldError] = await settleOnMockedClock(context, adapter({ cachePath, runner }).refresh(source));
 
     assert.equal(oldError, undefined);
-    assert.deepEqual(runner.commands, ["clone"]);
+    assert.deepEqual(runner.commands, ["init", "fetch"]);
     assert.equal(await exists(lockPath), false);
   });
 });
@@ -182,7 +191,7 @@ test("recovering an orphaned lock does not follow links inside it", async (conte
 
     const [error] = await settleOnMockedClock(
       context,
-      new GitSourceAccessAdapter({ cachePath, runner: new OverlapRunner() }).refresh(source),
+      adapter({ cachePath, runner: new OverlapRunner() }).refresh(source),
     );
 
     assert.equal(error, undefined);
@@ -215,7 +224,7 @@ test("a recoverer holding a stale judgment does not remove or move a lock anothe
     await writeOwner(lockPath, { pid: await deadPid(), hostname: hostname() });
     const paused = gate();
     const resume = gate();
-    const slow = new GitSourceAccessAdapter({
+    const slow = adapter({
       cachePath,
       runner: new OverlapRunner(),
       lockHooks: {
@@ -228,7 +237,7 @@ test("a recoverer holding a stale judgment does not remove or move a lock anothe
     await paused.opened;
 
     const holderRunner = new GatedRunner();
-    const holder = new GitSourceAccessAdapter({ cachePath, runner: holderRunner }).refresh(source);
+    const holder = adapter({ cachePath, runner: holderRunner }).refresh(source);
     await holderRunner.running.opened;
     const liveOwner = await readFile(path.join(lockPath, "owner.json"), "utf8");
 
@@ -246,7 +255,7 @@ test("a failed owner write never deletes a lock another process holds", async ()
   await withSandbox(async (cachePath, lockPath) => {
     const otherHolder = path.join(lockPath, "owner.json");
     const runner = new OverlapRunner();
-    const refresh = new GitSourceAccessAdapter({
+    const refresh = adapter({
       cachePath,
       runner,
       lockHooks: {
@@ -275,7 +284,7 @@ test("a recent recovery mutex held by another process keeps an orphaned lock in 
     await utimes(`${lockPath}.recovering`, ahead, ahead);
     const runner = new OverlapRunner();
 
-    const [error] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
+    const [error] = await settleOnMockedClock(context, adapter({ cachePath, runner }).refresh(source));
 
     assert.ok(error instanceof GitSourceAccessError);
     assert.deepEqual(runner.commands, []);
@@ -291,10 +300,10 @@ test("reclaims an orphaned recovery mutex and then recovers the lock", async (co
     await utimes(`${lockPath}.recovering`, old, old);
     const runner = new OverlapRunner();
 
-    const [error] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
+    const [error] = await settleOnMockedClock(context, adapter({ cachePath, runner }).refresh(source));
 
     assert.equal(error, undefined);
-    assert.deepEqual(runner.commands, ["clone"]);
+    assert.deepEqual(runner.commands, ["init", "fetch"]);
     assert.equal(await exists(`${lockPath}.recovering`), false);
   });
 });
@@ -306,7 +315,7 @@ test("does not recover a lock whose owner record cannot be read", async (context
     await utimes(lockPath, old, old);
     const runner = new OverlapRunner();
 
-    const [error] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
+    const [error] = await settleOnMockedClock(context, adapter({ cachePath, runner }).refresh(source));
 
     assert.ok(error instanceof GitSourceAccessError);
     assert.deepEqual(runner.commands, []);
@@ -334,7 +343,7 @@ test("a holder that lost its lock before publishing its owner record leaves the 
     const paused = gate();
     const resume = gate();
     const staleRunner = new OverlapRunner();
-    const stale = new GitSourceAccessAdapter({
+    const stale = adapter({
       cachePath,
       runner: staleRunner,
       lockHooks: {
@@ -350,7 +359,7 @@ test("a holder that lost its lock before publishing its owner record leaves the 
     const old = new Date(Date.now() - 11 * 60_000);
     await utimes(lockPath, old, old);
     const successorRunner = new GatedRunner();
-    const successor = new GitSourceAccessAdapter({ cachePath, runner: successorRunner }).refresh(source);
+    const successor = adapter({ cachePath, runner: successorRunner }).refresh(source);
     await successorRunner.running.opened;
     const liveOwner = await readFile(path.join(lockPath, "owner.json"), "utf8");
 
@@ -371,7 +380,7 @@ test("a holder whose owner record was replaced before it runs Git stops without 
   await withSandbox(async (cachePath, lockPath) => {
     const runner = new OverlapRunner();
     const otherOwner = JSON.stringify({ pid: process.pid, hostname: hostname(), startedAt: new Date().toISOString(), id: "successor" });
-    const refresh = new GitSourceAccessAdapter({
+    const refresh = adapter({
       cachePath,
       runner,
       lockHooks: {
@@ -395,7 +404,7 @@ test("a recoverer whose mutex was reclaimed by another does not remove the lock 
     await writeOwner(lockPath, { pid: await deadPid(), hostname: hostname() });
     const paused = gate();
     const resume = gate();
-    const slow = new GitSourceAccessAdapter({
+    const slow = adapter({
       cachePath,
       runner: new OverlapRunner(),
       lockHooks: {
@@ -411,7 +420,7 @@ test("a recoverer whose mutex was reclaimed by another does not remove the lock 
     const old = new Date(Date.now() - 5 * 60_000);
     await utimes(`${lockPath}.recovering`, old, old);
     const successorRunner = new GatedRunner();
-    const successor = new GitSourceAccessAdapter({ cachePath, runner: successorRunner }).refresh(source);
+    const successor = adapter({ cachePath, runner: successorRunner }).refresh(source);
     await successorRunner.running.opened;
     const liveOwner = await readFile(path.join(lockPath, "owner.json"), "utf8");
 
@@ -453,7 +462,7 @@ test("retrying the release of a lock never removes a successor's lock", async ()
   await withSandbox(async (cachePath, lockPath) => {
     const interleaving = failFirstRemovalAfterSuccessorTakes(lockPath, "successor");
 
-    await new GitSourceAccessAdapter({
+    await adapter({
       cachePath,
       runner: new OverlapRunner(),
       lockHooks: { removeDirectory: interleaving.remove },
@@ -471,7 +480,7 @@ test("retrying the removal of an orphan never removes a lock a successor took", 
 
     await settleOnMockedClock(
       context,
-      new GitSourceAccessAdapter({ cachePath, runner, lockHooks: { removeDirectory: interleaving.remove } }).refresh(source),
+      adapter({ cachePath, runner, lockHooks: { removeDirectory: interleaving.remove } }).refresh(source),
     );
 
     assert.match(await readFile(path.join(lockPath, "owner.json"), "utf8"), /successor/);
@@ -482,7 +491,7 @@ test("retrying the removal of an orphan never removes a lock a successor took", 
 test("a holder whose lock vanished before it wrote its owner record reports the takeover", async () => {
   await withSandbox(async (cachePath, lockPath) => {
     const runner = new OverlapRunner();
-    const refresh = new GitSourceAccessAdapter({
+    const refresh = adapter({
       cachePath,
       runner,
       lockHooks: {
@@ -504,7 +513,7 @@ test("a removal that deleted the owner record and then failed is retried until t
   await withSandbox(async (cachePath, lockPath) => {
     let attempts = 0;
 
-    await new GitSourceAccessAdapter({
+    await adapter({
       cachePath,
       runner: new OverlapRunner(),
       lockHooks: {
@@ -531,7 +540,7 @@ test("a failed owner record write removes the empty lock this refresh created an
   }
   await withSandbox(async (cachePath, lockPath) => {
     const runner = new OverlapRunner();
-    const refresh = new GitSourceAccessAdapter({
+    const refresh = adapter({
       cachePath,
       runner,
       lockHooks: { afterLockCreated: async () => chmod(lockPath, 0o500) },
@@ -552,7 +561,7 @@ test("the busy message says when a lock has no owner record and when it will be 
 
     const [error] = await settleOnMockedClock(
       context,
-      new GitSourceAccessAdapter({ cachePath, runner: new OverlapRunner() }).refresh(source),
+      adapter({ cachePath, runner: new OverlapRunner() }).refresh(source),
     );
 
     assert.ok(error instanceof GitSourceAccessError);
@@ -562,17 +571,18 @@ test("the busy message says when a lock has no owner record and when it will be 
 
 test("a refresh that must not prompt disables Git's terminal prompt and sets no time limit", async () => {
   await withSandbox(async (cachePath) => {
-    const seen: unknown[] = [];
-    const runner = {
-      async run(_command: string, args: readonly string[], options?: unknown) {
-        seen.push(options);
-        await mkdir(args.at(-1)!, { recursive: true });
+    const seen: GitCommandRunnerOptions[] = [];
+    const runner: GitCommandRunner = {
+      async run(_command, args, options = {}) {
+        if (args.includes("fetch")) seen.push(options);
+        if (args[0] === "init") await mkdir(args.at(-1)!, { recursive: true });
       },
     };
     const promptless = { background: false, noPrompt: true };
 
-    await new GitSourceAccessAdapter({ cachePath, runner }).refresh(source, promptless);
+    await adapter({ cachePath, runner }).refresh(source, promptless);
 
-    assert.deepEqual(seen, [{ env: { GIT_TERMINAL_PROMPT: "0" } }]);
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every((options) => options.env?.GIT_TERMINAL_PROMPT === "0" && options.timeoutMs === undefined));
   });
 });
