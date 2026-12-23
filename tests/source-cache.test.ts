@@ -364,3 +364,17 @@ test("a failed deletion does not undo source remove and names source prune", { s
     await chmod(s.cache, 0o700);
   }
 });
+
+test("operations name a cache to delete from only when the cache and the records come from one configuration", () => {
+  // Constructing operations reads and writes nothing; these paths are never opened.
+  const statePath = path.join(tmpdir(), "agent-depot-never-opened", "sources.json");
+  const cachePath = path.join(tmpdir(), "agent-depot-never-opened", "cache");
+  const gitAccess = new GitSourceAccessAdapter({ cachePath });
+
+  assert.equal(createSourceOperations({ statePath }).sourceCache, undefined);
+  assert.equal(createSourceOperations({ homeDirectory: path.dirname(statePath) }).sourceCache, undefined);
+  assert.equal(createSourceOperations({ gitAccess }).sourceCache, undefined);
+  assert.equal(createSourceOperations({ statePath, gitAccess, gitCachePath: `${cachePath}-other` }).sourceCache, undefined);
+  assert.equal(createSourceOperations({ statePath, gitAccess }).sourceCache?.cachePath, cachePath);
+  assert.notEqual(createSourceOperations().sourceCache, undefined);
+});
