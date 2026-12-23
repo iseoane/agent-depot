@@ -336,6 +336,24 @@ test("a server that ignores the filter or refuses a SHA still gives a usable cop
   });
 });
 
+test("the refs of a copy have no longer paths than its pack files", async () => {
+  await withUpstream(async ({ cache, source, first }) => {
+    const refs = new Set<string>();
+    const runner = new FetchCounter();
+    const recording: GitCommandRunner = {
+      run(command, args, options) {
+        for (const ref of args.join(" ").match(/refs\/agent-depot[^\s:]*/gu) ?? []) refs.add(ref);
+        return runner.run(command, args, options);
+      },
+    };
+    await new GitSourceAccessAdapter({ cachePath: cache, runner: recording }).refresh({ ...source, ref: first });
+    assert.notEqual(refs.size, 0);
+    // Git for Windows refuses a path over 260 characters, and a pack file is the longest one a copy needs.
+    const longest = `objects/pack/pack-${"0".repeat(40)}.promisor`.length;
+    assert.deepEqual([...refs].filter((ref) => `${ref}.lock`.length > longest), []);
+  });
+});
+
 /** The whole test needs far fewer. */
 const MAX_DUMB_HTTP_REQUESTS = 100;
 
@@ -363,7 +381,8 @@ async function serveDumbHttp(served: string) {
       response.end();
       return;
     }
-    const file = path.join(served, path.normalize(new URL(request.url!, "http://host").pathname).replace(/^\/repo\.git/u, ""));
+    // The URL parser already resolves "..", and its path uses "/" on every platform.
+    const file = path.join(served, new URL(request.url!, "http://host").pathname.replace(/^\/repo\.git/u, ""));
     readFile(file).then((content) => response.end(content), () => { response.statusCode = 404; response.end(); });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
