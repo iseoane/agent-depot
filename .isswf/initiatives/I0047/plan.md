@@ -70,13 +70,13 @@ Integration: initiative-branch
 
 ## J004
 
-- Status: pending
+- Status: in-progress
 - Size: M (two update flows)
 - Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and a Pi Package still learns whether its commit is older than the Source's.
 - Depends on: J003
-- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief on the integrated J003.
+- Next step: Worker running.
 
 ### Acceptance
 
@@ -89,13 +89,13 @@ Integration: initiative-branch
 
 ## J005
 
-- Status: pending
+- Status: in-progress
 - Size: M (two related flows with a deletion risk)
 - Objective: Removing a Source also deletes its cached copy unless something installed still uses it, and agent-depot source prune previews and, with --yes, deletes cached copies that nothing uses.
 - Depends on: J003
-- Brief: [brief-r1.md](jobs/J005/brief-r1.md) (pending until prepared)
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief on the integrated J003.
+- Next step: Worker running.
 
 ### Acceptance
 
