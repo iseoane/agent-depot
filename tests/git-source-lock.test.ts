@@ -111,7 +111,7 @@ test("keeps waiting for a lock whose owner is alive and names the owner in the e
     const [error] = await settleOnMockedClock(context, new GitSourceAccessAdapter({ cachePath, runner }).refresh(source));
 
     assert.ok(error instanceof GitSourceAccessError);
-    assert.match(error.message, /another refresh might be active/);
+    assert.match(error.message, /another refresh or download might be active/);
     assert.ok(error.message.includes(String(process.pid)), error.message);
     assert.ok(error.message.includes(hostname()), error.message);
     assert.deepEqual(runner.commands, []);

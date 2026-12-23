@@ -216,8 +216,8 @@ const READ_ENV = Object.freeze({ GIT_NO_LAZY_FETCH: "1" });
 const SILENT_DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
 /** Leaves a person time to type credentials, and still ends an attempt nobody answers. */
 const PROMPTING_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
-/** A reader waits for another reader's download, which takes longer than a lock is otherwise held. */
-const DOWNLOAD_LOCK_TIMEOUT_MS = 5 * 60_000;
+/** A reader outlasts both attempts of the download it waits for. */
+const DOWNLOAD_LOCK_TIMEOUT_MS = SILENT_DOWNLOAD_TIMEOUT_MS + PROMPTING_DOWNLOAD_TIMEOUT_MS + 60_000;
 const SOURCE_LOCK_OWNER_FILE = "owner.json";
 const SOURCE_LOCK_OWNER_MAX_BYTES = 4096;
 const SOURCE_RECOVERY_MUTEX_ID_FILE = "id";
@@ -473,11 +473,11 @@ export class GitSourceSnapshotAccess {
     return entries;
   }
 
-  /** Identifies a Skill directory's files by path, mode and object id, without reading their contents. */
+  /** Identifies a Skill directory's files by path and object id, without reading their contents. The mode is left out, as in `skillTreeBaseline`. */
   async readSkillTreeIdentity(source: GitSource, skillPath: string): Promise<string> {
     const { relativeSkillPath, destination } = await this.requireSkillDirectory(source, skillPath);
     const entries = await this.listSkillTree(destination, await this.readResolvedCommit(source), relativeSkillPath);
-    return JSON.stringify(entries.map((entry) => [entry.relativePath.slice(relativeSkillPath.length + 1), entry.executable, entry.objectId]));
+    return JSON.stringify(entries.map((entry) => [entry.relativePath.slice(relativeSkillPath.length + 1), entry.objectId]));
   }
 
   /** Reads Skill bytes and the commit they came from as one immutable snapshot. */
@@ -806,7 +806,7 @@ async function acquireSourceLock(lockPath: string, hooks: SourceLockHooks, timeo
             ? ` (held by an unknown process: it has no owner record and will be recovered once it is ${SOURCE_LOCK_OWNERLESS_MAX_AGE_MS / 60_000} minutes old)`
             : "";
         throw new Error(
-          `the Source cache lock directory is busy: ${lockPath}${holder}; another refresh might be active. Wait for it to finish before retrying`,
+          `the Source cache lock directory is busy: ${lockPath}${holder}; another refresh or download might be active. Wait for it to finish before retrying`,
         );
       }
       await new Promise<void>((resolve) => setTimeout(resolve, SOURCE_LOCK_RETRY_MS));
