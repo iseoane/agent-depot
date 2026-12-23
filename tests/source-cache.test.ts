@@ -125,6 +125,7 @@ test("source prune --yes deletes a refreshed copy of a removed Source and keeps 
     const source = await s.operations.addGitSource(url);
     await s.operations.refreshSource(source.id);
   }
+  await mkdir(path.join(s.copy(URL_A), "agent-depot-history", "objects"), { recursive: true });
   await s.operations.removeGitSource!(sourceIdForUrl(URL_A));
 
   const { code, out } = await s.run(["source", "prune", "--yes"]);
