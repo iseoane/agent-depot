@@ -54,7 +54,7 @@ Integration: initiative-branch
 - Depends on: J001, J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Worker running.
+- Next step: Delta review V002 of the corrections after V001.
 
 ### Acceptance
 
@@ -71,7 +71,7 @@ Integration: initiative-branch
 
 - Status: pending
 - Size: M (two update flows)
-- Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and an unversioned Package still learns whether its commit is older than the Source's.
+- Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and a Pi Package still learns whether its commit is older than the Source's.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
 - Blocker: None.
@@ -80,7 +80,7 @@ Integration: initiative-branch
 ### Acceptance
 
 - Update checks report the same statuses on a light copy as on a full mirror for Skills and for versioned and unversioned Packages.
-- Commit history is downloaded only for a Source that has an installed unversioned Package needing it, without file contents.
+- Commit history is downloaded only by an update check, and only for an installed Package whose commit differs from the Source's and whose versions do not already prove an update; without file contents.
 
 ### Evidence
 
@@ -138,3 +138,4 @@ Integration: initiative-branch
 - 2026-12-23: Coordinator measurements on the operator's 10 Git Sources: cache 4.5 GB (12 mirrors, 2 of them not registered); latest version complete 224 MB; listing plus 408 manifests 3 MB. A refresh with nothing new takes 0.7-1 s per Source with either copy. `discover` over all Sources takes 0.46 s warm and 1.36 s on the first run. The compile cache saves about 36 ms of 472 ms when loading the TUI.
 - 2026-12-23: Operator asked "Antes de pr hacemos la retro?". Agreed: the retrospective runs once J004 and J005 are integrated and before the initiative pull request opens; findings of that CI run are added to it.
 - 2026-12-23: Coordinator measurements of J003 at 215ed8c92555d42488325f0631fe049a5cbca1ca, on a temporary cache with the operator's 10 Git Sources: 2.7 MB in total; first refresh, four at a time, 7.4 s; second refresh 4.1 s; `discover` over all Sources lists the same 266 lines as the old mirrors, in 0.52 s (old mirrors 0.47 s, 1.34 s on the first run).
+- 2026-12-23: Coordinator: J004's acceptance named only unversioned Packages, but a Pi Package whose new commit keeps its version needs the history too (`assessUpdate`); objective and acceptance corrected before the brief.
