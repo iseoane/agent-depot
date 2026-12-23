@@ -90,13 +90,13 @@ Integration: initiative-branch
 
 ## J005
 
-- Status: in-progress
+- Status: completed
 - Size: M (two related flows with a deletion risk)
 - Objective: Removing a Source also deletes its cached copy unless something installed still uses it, and agent-depot source prune previews and, with --yes, deletes cached copies that nothing uses.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Merged into initiative/I0047; close by hand after the initiative pull request is merged.
+- Next step: None.
 
 ### Acceptance
 
@@ -106,7 +106,8 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- review V003 passed after V001 and V002 were corrected; job tier passed at f56795fe258beeeebb0511ed5996105784a17093 (1897 passed, 0 failed, 8 skipped)
+- merge risk: medium (V003)
 
 ## J006
 
