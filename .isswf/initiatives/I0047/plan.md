@@ -1,0 +1,135 @@
+# I0047: Copias ligeras de Sources y refresco en paralelo
+
+Type: enhancement
+
+Integration: initiative-branch
+
+## J001
+
+- Status: in-progress
+- Size: M (two refresh flows plus one concurrency and credential-prompt risk)
+- Objective: Refreshing several Git Sources from the TUI (Sources view and Updates check) runs a bounded number of refreshes at once instead of one by one, without two repositories ever asking for credentials at the same time.
+- Depends on: None
+- Brief: [brief-r1.md](jobs/J001/brief-r1.md)
+- Blocker: None.
+- Next step: Worker running.
+
+### Acceptance
+
+- With a fake access whose refresh is held open, refreshing five Sources reaches 4 concurrent refreshes and never more, in both the Sources view and the Updates check; result lines keep the listed order and one failure never stops the others.
+- The concurrent pass cannot prompt in the terminal; each Source that fails in it is retried once, one at a time, in the normal foreground mode, and only the final outcome is reported.
+- Selections that share one cached repository are never refreshed at the same time.
+
+### Evidence
+
+- None.
+
+## J002
+
+- Status: in-progress
+- Size: M (one module, several read paths, one network and concurrency risk)
+- Objective: Every read of a cached Git Source works when the cache holds the file listing but not all file contents: missing contents are downloaded in one explicit batch, and reads never trigger Git's implicit one-by-one download.
+- Depends on: None
+- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Blocker: None.
+- Next step: Worker running.
+
+### Acceptance
+
+- On a cache without file contents, reading a Skill tree, a single file and the Source snapshot returns the same bytes as on a full mirror, each with at most one successful content download.
+- On a full mirror no read starts a download, and the size limits still refuse oversized files by name.
+- Detecting repeated identical Skills in discovery needs no file contents beyond the manifests.
+
+### Evidence
+
+- None.
+
+## J003
+
+- Status: pending
+- Size: M (one refresh flow, with migration of existing caches as its special risk)
+- Objective: A Source refresh stores only the latest commit's file listing and the manifests discovery reads, replaces an old full mirror with that light copy, and downloads a pinned version only when something selects it.
+- Depends on: J001, J002
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief on the integrated J001 and J002.
+
+### Acceptance
+
+- After a refresh, discover, agent discover, mcp discover and package discover give the same results as before and need no network.
+- Installing a Skill from the default branch, a tag, a branch, a full commit SHA and a pull-request ref works; a refresh of one ref never makes another ref count as refreshed.
+- An existing full mirror is replaced only after the light copy is complete; a failed refresh leaves the old copy usable.
+- A server without partial or shallow support still works with a larger copy.
+
+### Evidence
+
+- None.
+
+## J004
+
+- Status: pending
+- Size: M (two update flows)
+- Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and an unversioned Package still learns whether its commit is older than the Source's.
+- Depends on: J003
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief on the integrated J003.
+
+### Acceptance
+
+- Update checks report the same statuses on a light copy as on a full mirror for Skills and for versioned and unversioned Packages.
+- Commit history is downloaded only for a Source that has an installed unversioned Package needing it, without file contents.
+
+### Evidence
+
+- None.
+
+## J005
+
+- Status: pending
+- Size: M (two related flows with a deletion risk)
+- Objective: Removing a Source also deletes its cached copy unless something installed still uses it, and agent-depot source prune previews and, with --yes, deletes cached copies that nothing uses.
+- Depends on: J003
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief on the integrated J003.
+
+### Acceptance
+
+- Without --yes nothing is deleted; the preview lists each copy, its URL and its size, and says that projects that use it must refresh it again.
+- A copy used by a registered Source, a user-global Skill, a Package selection or a managed Agent definition is kept; unreadable state refuses the operation.
+- Only real directories with a valid cache name inside the cache are deleted, each rechecked under its lock just before removal.
+
+### Evidence
+
+- None.
+
+## J006
+
+- Status: pending
+- Size: XS (one line at the entry point plus a test)
+- Objective: The CLI enables Node's compile cache at startup so the TUI's modules load faster.
+- Depends on: None
+- Brief: [brief-r1.md](jobs/J006/brief-r1.md) (pending until prepared)
+- Blocker: None.
+- Next step: Prepare the brief; coordinator inline.
+
+### Acceptance
+
+- NODE_DISABLE_COMPILE_CACHE is respected, a failure to enable the cache never stops the CLI, and importing runCli in tests does not enable it.
+
+### Evidence
+
+- None.
+
+## Proposals
+
+- `install --manifest` refreshes the same Source once per selection (`src/cli.ts`, `resolveManifestSelections`); refreshing each Source once would save most of that time.
+
+## Decisions
+
+- 2026-12-23: Operator start: "vamos con las mejoras de rendimiento y espacio, todas no solo el refresco en paralelo", then "Si saca iniciativa nueva" to the plan described below. Showing agents and MCP servers better in the TUI is excluded ("Lo de la visibilidad ya lo hablaremos").
+- 2026-12-23: Operator: Sources and Catalog need only information about what a repository offers; files are downloaded at install time. This replaces the earlier proposal of trimming the full mirrors. Accepted consequences, shown before the answer: a preview may need network, update checks download the installed Skills' current files, servers without partial downloads use a larger copy.
+- 2026-12-23: Operator asked that uninstalling also cleans the cache. Agreed rule: removing a Source deletes its copy unless something installed uses it; removing one Skill keeps it while the Source is registered.
+- 2026-12-23: Coordinator: a refresh replaces an old full mirror with the light copy, so `source prune` only deletes unused copies. The cache can always be downloaded again.
+- 2026-12-23: Coordinator measurements on the operator's 10 Git Sources: cache 4.5 GB (12 mirrors, 2 of them not registered); latest version complete 224 MB; listing plus 408 manifests 3 MB. A refresh with nothing new takes 0.7-1 s per Source with either copy. `discover` over all Sources takes 0.46 s warm and 1.36 s on the first run. The compile cache saves about 36 ms of 472 ms when loading the TUI.
