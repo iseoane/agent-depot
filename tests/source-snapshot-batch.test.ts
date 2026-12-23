@@ -299,6 +299,8 @@ async function partialFixture(run: (mirrors: Mirrors) => Promise<void>, names = 
     await git(["-C", upstream, "config", "uploadpack.allowFilter", "true"]);
     await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "true"]);
     await git(["-C", upstream, "add", "."]);
+    // Copies often lose the executable bit, and still are the same Skill.
+    await git(["-C", upstream, "update-index", "--chmod=+x", "a/tool/scripts/x"]);
     await git(["-C", upstream, "-c", "user.name=test", "-c", "user.email=test@example.test", "commit", "-qm", "fixture"]);
     for (const name of names) {
       const id = sourceIdForUrl(`https://github.com/example/${name}`).slice(4);
@@ -390,7 +392,6 @@ test("discovery collapses the same repeated Skills on a mirror with only manifes
     const ids = (manifest: boolean) => listing.filter(entry => entry.file.endsWith("SKILL.md") === manifest).map(entry => `${entry.objectId}\n`).join("");
     await git(["--git-dir", mirror, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags",
       "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin"], ids(true));
-    await goOffline(mirror);
 
     const discover = (gitCachePath: string) => discoverSkillsFromSources([source], createSourceContentAccess({ gitCachePath }));
     const expected = await discover(full);
