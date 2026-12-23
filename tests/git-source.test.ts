@@ -276,7 +276,7 @@ test("reports the exact busy Source lock directory without treating it as stale"
     const error = await refresh;
     assert.ok(error instanceof GitSourceAccessError);
     assert.match(error.message, new RegExp(lockPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    assert.match(error.message, /another refresh might be active/);
+    assert.match(error.message, /another refresh or download might be active/);
     assert.doesNotMatch(error.message, /stale|delete/i);
   } finally {
     context.mock.timers.reset();
