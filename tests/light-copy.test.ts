@@ -266,12 +266,24 @@ test("a server that ignores the filter or refuses a SHA still gives a usable cop
   });
 });
 
-test("a server that refuses --depth (dumb HTTP) still gives a usable copy", async () => {
+/** The whole test needs far fewer. */
+const MAX_DUMB_HTTP_REQUESTS = 150;
+
+test("a server that refuses --depth (dumb HTTP) still gives a usable copy", { timeout: 60_000 }, async () => {
   await withUpstream(async ({ cache, root, upstream }) => {
     const served = path.join(root, "served.git");
     await git(["clone", "--quiet", "--bare", upstream, served]);
     await git(["--git-dir", served, "update-server-info"]);
+    // A Git that looks for missing objects while it fetches starts one nested fetch per object, without
+    // end. A server that stops answering makes that chain fail instead of exhausting the machine.
+    let requests = 0;
     const server = createServer((request, response) => {
+      requests += 1;
+      if (requests > MAX_DUMB_HTTP_REQUESTS) {
+        response.statusCode = 500;
+        response.end();
+        return;
+      }
       const file = path.join(served, path.normalize(new URL(request.url!, "http://host").pathname).replace(/^\/repo\.git/u, ""));
       readFile(file).then((content) => response.end(content), () => { response.statusCode = 404; response.end(); });
     });
@@ -283,6 +295,8 @@ test("a server that refuses --depth (dumb HTTP) still gives a usable copy", asyn
       assert.equal(await notes(cache, source), "second notes\n");
       await refresh(cache, { ...source, ref: "feature" });
       assert.equal(await notes(cache, { ...source, ref: "feature" }), "feature notes\n");
+      assert.equal(await notes(cache, { ...source, ref: "v1" }), "first notes\n", "downloaded by the read");
+      assert.ok(requests <= MAX_DUMB_HTTP_REQUESTS, `${requests} requests`);
     } finally {
       server.closeAllConnections();
       server.close();
