@@ -187,6 +187,7 @@ agent-depot source refresh git:<source-id>
 agent-depot source refresh git:<source-id> --yes
 agent-depot source remove git:<source-id> --yes
 agent-depot source remove git:<source-id> --skill <id|path> --yes
+agent-depot source prune --yes
 agent-depot source migrate git:<old-source-id> git:<new-source-id> --skill <path> --yes
 agent-depot discover builtin:agent-depot git:<source-id>
 
@@ -342,8 +343,14 @@ selecciona candidatos ni instala nada.
 
 #### Eliminar una Source
 
-La eliminación de una Source es solo global de usuario. Nunca lee manifiestos de
-proyecto y nunca borra cachés de Sources.
+La eliminación de una Source es solo global de usuario y nunca lee manifiestos de
+proyecto. También borra la copia en caché de la Source, salvo que algo instalado la
+use: otro Skill global de usuario que conserves, una selección de Package registrada o
+una Agent definition gestionada. La previsualización indica si la copia se borra, con
+su tamaño, o se conserva, y quién la usa. No es posible encontrar los manifiestos de
+proyecto, así que un proyecto que use una copia borrada tiene que refrescar la Source
+de nuevo. Si la copia no se puede borrar, la Source se elimina igualmente y el mensaje
+dice que la copia sigue ahí.
 
 1. La previsualización lista cada Skill global de usuario que depende de la Source. Por
    defecto, todos siguen bajo seguimiento.
@@ -359,6 +366,21 @@ previa rechaza rutas inseguras, enlaces inesperados, instalaciones ausentes, des
 solapados y otros fallos de inspección. Una segunda comprobación previa compara el
 digest del contenido de cada destino, el indicador de adopción y el estado de
 modificación antes del primer borrado.
+
+#### Borrar las copias en caché sin uso
+
+```sh
+agent-depot source prune
+agent-depot source prune --yes
+```
+
+`source prune` lista las copias en caché que no usa ninguna Source registrada, Skill
+global de usuario, selección de Package ni Agent definition gestionada, con su URL (o
+`unknown`) y su tamaño. Solo las borra con `--yes`, y vuelve a comprobarlo justo antes
+de cada borrado. No borra nada cuando no puede leer alguno de los archivos de estado, y
+conserva una copia que un refresco o una descarga está usando. Los restos `.lock` y
+`.tmp` son cosa de [`doctor`](#recuperación-y-doctor). Un proyecto que use una copia
+borrada tiene que refrescar la Source de nuevo.
 
 #### Reemplazar la URL de una Source
 
@@ -770,8 +792,9 @@ completa. Las opciones son independientes:
 | `--cli` | Imprime el traspaso al gestor de paquetes para eliminar la CLI persistente. |
 
 Cuando omites un indicador, Agent Depot conserva lo que cubre: los Skills y los datos del
-catálogo se preservan. Las cachés de Sources Git siempre se conservan. Agent Depot nunca
-ejecuta ni deduce un gestor de paquetes: `uninstall --cli` imprime los comandos exactos
+catálogo se preservan. `uninstall` siempre conserva las cachés de Sources Git; borra las
+que no se usen con [`source prune`](#borrar-las-copias-en-caché-sin-uso). Agent Depot
+nunca ejecuta ni deduce un gestor de paquetes: `uninstall --cli` imprime los comandos exactos
 (`npm uninstall --global @iseoane/agent-depot`,
 `pnpm remove --global @iseoane/agent-depot`). Las ejecuciones con `npx` o `pnpm dlx` no
 necesitan desinstalación, solo una entrada de caché.

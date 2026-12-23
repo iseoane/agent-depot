@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Removing a Source, in the CLI and the TUI, deletes its cached copy unless something installed uses it: a user-global Skill you keep, a Package selection or a managed Agent definition. The preview says whether the copy is deleted or kept. A project that uses a deleted copy must refresh the Source again.
+- `agent-depot source prune [--yes]` lists the cached copies that nothing uses, with their URL and size, and deletes them with `--yes`.
+
 ### Changed
 
 - A Git Source refresh now downloads a light copy instead of mirroring every ref with its history: one commit per selected ref, its file listing and the manifests discovery reads. A full mirror made by an earlier version is replaced by the next successful refresh and keeps answering until then. A server that cannot send a single commit (dumb HTTP, or an abbreviated commit SHA) still makes the refresh download all refs.
