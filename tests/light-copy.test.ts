@@ -15,6 +15,7 @@ import {
   type GitCommandRunnerOptions,
   type GitSnapshotCommandRunner,
   type GitSource,
+  type GitSourceAccessOptions,
 } from "../src/git-source.js";
 import { runProcess } from "../src/process-runner.js";
 
@@ -102,8 +103,8 @@ async function withUpstream(run: (fixture: Fixture) => Promise<void>): Promise<v
 const refresh = (cache: string, source: GitSource) => new GitSourceAccessAdapter({ cachePath: cache }).refresh(source);
 const reader = (cache: string) => new GitSourceSnapshotAccess({ cachePath: cache });
 
-async function notes(cache: string, source: GitSource): Promise<string> {
-  const files = await reader(cache).readSkillTree(source, "alpha");
+async function notes(cache: string, source: GitSource, runner?: GitSnapshotCommandRunner): Promise<string> {
+  const files = await new GitSourceSnapshotAccess({ cachePath: cache, runner }).readSkillTree(source, "alpha");
   return Buffer.from(files.find((file) => file.path === "alpha/notes.txt")!.content).toString("utf8");
 }
 
@@ -271,7 +272,19 @@ test("a server that ignores the filter or refuses a SHA still gives a usable cop
 /** The whole test needs far fewer. */
 const MAX_DUMB_HTTP_REQUESTS = 100;
 
-test("a server that refuses --depth (dumb HTTP) still gives a usable copy", { timeout: 60_000 }, async () => {
+/** A Git before 2.45 ignores GIT_NO_LAZY_FETCH; "0" gives the same behavior in a newer one. */
+const lazyGit: GitSnapshotCommandRunner = {
+  async run(command, args, options) {
+    return Buffer.from(await this.runBinary(command, args, options)).toString("utf8");
+  },
+  async runBinary(command, args, options = {}) {
+    const result = await runProcess(command, args, { ...options, captureStdout: true, env: { ...options.env, GIT_NO_LAZY_FETCH: "0" } });
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+    return result.stdout;
+  },
+};
+
+for (const [name, options] of [["", {} as GitSourceAccessOptions], [", also with a Git that ignores GIT_NO_LAZY_FETCH", { runner: { run: async (...args: Parameters<GitCommandRunner["run"]>) => { await lazyGit.run(...args); } }, snapshotRunner: lazyGit } as GitSourceAccessOptions]] as const) test(`a server that refuses --depth (dumb HTTP) still gives a usable copy${name}`, { timeout: 60_000 }, async () => {
   await withUpstream(async ({ cache, root, upstream }) => {
     const served = path.join(root, "served.git");
     await git(["clone", "--quiet", "--bare", upstream, served]);
@@ -293,11 +306,13 @@ test("a server that refuses --depth (dumb HTTP) still gives a usable copy", { ti
     try {
       const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/repo.git`;
       const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
-      await refresh(cache, source);
-      assert.equal(await notes(cache, source), "second notes\n");
-      await refresh(cache, { ...source, ref: "feature" });
-      assert.equal(await notes(cache, { ...source, ref: "feature" }), "feature notes\n");
-      assert.equal(await notes(cache, { ...source, ref: "v1" }), "first notes\n", "downloaded by the read");
+      const access = new GitSourceAccessAdapter({ cachePath: cache, ...options });
+      const read = (selected: GitSource) => notes(cache, selected, options.snapshotRunner);
+      await access.refresh(source);
+      assert.equal(await read(source), "second notes\n");
+      await access.refresh({ ...source, ref: "feature" });
+      assert.equal(await read({ ...source, ref: "feature" }), "feature notes\n");
+      assert.equal(await read({ ...source, ref: "v1" }), "first notes\n", "downloaded by the read");
       assert.ok(requests <= MAX_DUMB_HTTP_REQUESTS, `${requests} requests`);
     } finally {
       server.closeAllConnections();
