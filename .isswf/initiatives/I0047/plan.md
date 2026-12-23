@@ -6,13 +6,13 @@ Integration: initiative-branch
 
 ## J001
 
-- Status: in-progress
+- Status: completed
 - Size: M (two refresh flows plus one concurrency and credential-prompt risk)
 - Objective: Refreshing several Git Sources from the TUI (Sources view and Updates check) runs a bounded number of refreshes at once instead of one by one, without two repositories ever asking for credentials at the same time.
 - Depends on: None
 - Brief: [brief-r1.md](jobs/J001/brief-r1.md)
 - Blocker: None.
-- Next step: Worker running.
+- Next step: None.
 
 ### Acceptance
 
@@ -22,7 +22,8 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; review V001 passed; job tier passed at 21d28db00726717a2e198463bd7cfebb5d04e4e1 (1834 passed, 0 failed, 8 skipped)
+- merge risk: low (V001)
 
 ## J002
 
