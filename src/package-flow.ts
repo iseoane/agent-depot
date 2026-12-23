@@ -9,6 +9,7 @@ import {
   affectedBy,
   assessUpdate,
   claudeVersionUpdateNotice,
+  commitsToOrder,
   hostInstallId,
   packageApprovalDigest,
   planHostSteps,
@@ -286,7 +287,8 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     return await planFromBundle(selection, action, bundle, await readHostView());
   }
 
-  async function inspect(selection: PackageSelection): Promise<PackageInspection> {
+  /** Without `downloadHistory` the inspection stays offline and may not know whether the commits are ordered. */
+  async function inspect(selection: PackageSelection, { downloadHistory = false } = {}): Promise<PackageInspection> {
     let bundle: DerivedBundle | undefined;
     let drift: string | undefined;
     let approval: PackageApprovalStatus = "needs approval";
@@ -313,17 +315,21 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     const installed = bundle === undefined
       ? Object.freeze({ kind: "unknown" as const, reason: drift ?? "the bundle could not be resolved" })
       : findInstalledBundle(view, bundle.descriptor, selection);
-    const installedCommitIsAncestor = bundle?.resolvedCommit === undefined || installed.kind !== "installed" || installed.commit === undefined
+    const commits = commitsToOrder(installed, bundle?.available, bundle?.resolvedCommit, selection.host);
+    const installedCommitIsAncestor = bundle === undefined || commits === undefined
       ? undefined
-      : await contentAccess.isCommitAncestor?.(bundle.source, installed.commit, bundle.resolvedCommit).catch(() => undefined);
-    const updateReason = claudeVersionUpdateNotice(selection.host, installed, bundle?.available, bundle?.resolvedCommit);
+      : await contentAccess.isCommitAncestor?.(bundle.source, commits.older, commits.newer, { download: downloadHistory })
+        .catch((error: unknown) => ({ unavailable: reasonOf(error) }));
+    const updateReason = typeof installedCommitIsAncestor === "object"
+      ? `not checked; ${installedCommitIsAncestor.unavailable}`
+      : claudeVersionUpdateNotice(selection.host, installed, bundle?.available, bundle?.resolvedCommit);
     return Object.freeze({
       ...(updateReason === undefined ? {} : { updateReason }),
       ...(bundle === undefined ? {} : { descriptor: bundle.descriptor }),
       installed,
       ...(bundle?.available === undefined ? {} : { available: bundle.available }),
       ...(bundle?.resolvedCommit === undefined ? {} : { availableCommit: bundle.resolvedCommit }),
-      ...(installedCommitIsAncestor === true ? { installedCommitIsAncestor: true } : {}),
+      ...(installedCommitIsAncestor === undefined ? {} : { installedCommitIsAncestor }),
       approval,
       ...((drift ?? identityDrift) === undefined ? {} : { drift: drift ?? identityDrift }),
     });
@@ -331,7 +337,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
 
   async function checkOne(record: InstalledPackage): Promise<PackageUpdateCheck> {
     try {
-      const inspection = await inspect(record.selection);
+      const inspection = await inspect(record.selection, { downloadHistory: true });
       const { status, fallbackReason } = assessUpdate(
         inspection.installed,
         inspection.available,
@@ -346,7 +352,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
         ...(inspection.available === undefined ? {} : { available: inspection.available }),
         ...(inspection.availableCommit === undefined ? {} : { availableCommit: inspection.availableCommit }),
         ...(status === "unknown"
-          ? { reason: inspection.drift ?? describeEvidence(inspection.installed) }
+          ? { reason: fallbackReason ?? inspection.drift ?? describeEvidence(inspection.installed) }
           : (fallbackReason ?? inspection.updateReason) === undefined ? {} : { reason: fallbackReason ?? inspection.updateReason }),
       });
     } catch (error) {

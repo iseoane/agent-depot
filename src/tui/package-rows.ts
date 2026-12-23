@@ -68,7 +68,7 @@ export function installedVersionLabel({ installed, observed }: Pick<PackageUpdat
 }
 
 export type PackageRowStatus =
-  | { readonly kind: "unknown"; readonly reason: "local changes" | "unknown" }
+  | { readonly kind: "unknown"; readonly reason: "local changes" | "not checked" | "unknown" }
   | { readonly kind: "current" }
   | { readonly kind: "update available" };
 
@@ -116,7 +116,7 @@ function packageRowStatus(status: UpdateAssessment["status"], inspection: Packag
       kind: "unknown",
       reason: inspection.installed.kind === "installed" && /local modifications|local changes/iu.test(inspection.installed.reason ?? "")
         ? "local changes"
-        : "unknown",
+        : typeof inspection.installedCommitIsAncestor === "object" ? "not checked" : "unknown",
     };
   }
   return { kind: status };

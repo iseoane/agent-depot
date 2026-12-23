@@ -561,6 +561,9 @@ export function defaultProjectSkillTreeAccess(): ProjectSkillTreeAccess {
     ...(access.readSkillTreeSnapshot === undefined
       ? {}
       : { readSkillTreeSnapshot: (source: Source, skillPath: string) => access.readSkillTreeSnapshot!(source, skillPath) }),
+    ...(access.ensureSkillContents === undefined
+      ? {}
+      : { ensureSkillContents: (source: Source, skillPaths: readonly string[]) => access.ensureSkillContents!(source, skillPaths) }),
   };
 }
 

@@ -12,6 +12,7 @@ import {
   isSourceSnapshotFile,
   SKILL_TREE_LIMITS,
   validateSkillDirectoryPath,
+  type CommitAncestry,
   type GitSourceSkillTreeSnapshot,
 } from "./git-source.js";
 import {
@@ -93,6 +94,8 @@ export interface SourceContentAccess {
   readSnapshot(source: Source): Promise<readonly SourceContentFile[]>;
   readonly readSkillTree?: (source: Source, skillPath: string) => Promise<readonly SkillTreeFile[]>;
   readonly readSkillTreeSnapshot?: (source: Source, skillPath: string) => Promise<SourceSkillTreeSnapshot>;
+  /** Downloads in one batch the contents of several Skill directories; names the paths still missing them. */
+  readonly ensureSkillContents?: (source: Source, skillPaths: readonly string[]) => Promise<ReadonlyMap<string, Error>>;
   /**
    * Identifies a Skill directory's files without reading their contents. Equal values mean equal
    * trees; undefined means the access has no such identity for this Source.
@@ -100,8 +103,8 @@ export interface SourceContentAccess {
   readonly readSkillTreeIdentity?: (source: Source, skillPath: string) => Promise<string | undefined>;
   /** Reads trustworthy version evidence without replacing the immutable Source view. */
   readonly readResolvedVersion?: (source: Source, options?: { readonly download?: boolean }) => Promise<ResolvedVersionEvidence | undefined>;
-  /** Proves commit ordering from cached Git history without refreshing or fetching. */
-  readonly isCommitAncestor?: (source: Source, olderCommit: string, newerCommit: string) => Promise<boolean | undefined>;
+  /** Proves commit ordering from Git history, fetching it only with `download`. Undefined: the Source has no history. */
+  readonly isCommitAncestor?: (source: Source, olderCommit: string, newerCommit: string, options?: { readonly download?: boolean }) => Promise<CommitAncestry | undefined>;
 }
 
 export interface SourceContentAccessOptions {
@@ -178,14 +181,18 @@ export class NodeSourceContentAccess implements SourceContentAccess {
     });
   }
 
+  async ensureSkillContents(source: Source, skillPaths: readonly string[]): Promise<ReadonlyMap<string, Error>> {
+    return source.kind === "builtin" ? new Map() : this.gitSnapshots.ensureSkillContents(source, skillPaths);
+  }
+
   async readSkillTreeIdentity(source: Source, skillPath: string): Promise<string | undefined> {
     if (source.kind === "builtin") return undefined;
     return this.gitSnapshots.readSkillTreeIdentity(source, skillPath);
   }
 
-  async isCommitAncestor(source: Source, olderCommit: string, newerCommit: string): Promise<boolean | undefined> {
+  async isCommitAncestor(source: Source, olderCommit: string, newerCommit: string, options?: { readonly download?: boolean }): Promise<CommitAncestry | undefined> {
     if (source.kind === "builtin") return undefined;
-    return this.gitSnapshots.isAncestor(source, olderCommit, newerCommit);
+    return this.gitSnapshots.isAncestor(source, olderCommit, newerCommit, options);
   }
 
   async readResolvedVersion(source: Source, options?: { readonly download?: boolean }): Promise<ResolvedVersionEvidence | undefined> {

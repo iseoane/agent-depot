@@ -133,10 +133,16 @@ export class GitSourceAccessError extends Error {
   }
 }
 
-/** A read needed file contents that the cache does not hold and that could not be downloaded. */
+/**
+ * Whether one commit precedes another: true, false (it is not in that commit's history),
+ * or the reason the history that would tell is not available.
+ */
+export type CommitAncestry = boolean | { readonly unavailable: string };
+
+/** The cache lacks what an operation needs and it could not be downloaded. */
 export class GitSourceDownloadError extends Error {
-  constructor(source: GitSource, reason: string) {
-    super(`Unable to download files of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`);
+  constructor(source: GitSource, reason: string, what = "files") {
+    super(`Unable to download ${what} of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`);
     this.name = "GitSourceDownloadError";
   }
 }
@@ -236,6 +242,8 @@ const SOURCE_COPY_NAME = /^[0-9a-f]{24}$/u;
 const MAX_COPY_CONFIG_BYTES = 64 * 1024;
 /** Present in a light copy; a cache without it is a full mirror made by an earlier version. */
 const LIGHT_COPY_MARKER = "agent-depot-light";
+/** The commits of a Source without trees or contents, kept apart because a light copy cannot hold them. */
+const HISTORY_DIRECTORY = "agent-depot-history";
 const RETIRED_SUFFIX = ".old.tmp";
 /** Where a light copy keeps one commit per selection. */
 const SELECTION_REFS = "refs/agent-depot";
@@ -422,16 +430,21 @@ async function isLightCopy(destination: string): Promise<boolean> {
   return (await pathType(path.join(destination, LIGHT_COPY_MARKER))) === "file";
 }
 
-async function createLightCopy(source: GitSource, destination: string, run: GitRun, objectFormat: "sha1" | "sha256"): Promise<void> {
-  const location = gitSourceLocation(source.url);
+/** An empty bare repository whose fetches from `url` leave out what `filter` names. */
+async function createPartialRepository(url: string, destination: string, run: GitRun, objectFormat: "sha1" | "sha256", filter: "blob:none" | "tree:0"): Promise<void> {
   await run(["init", "--bare", "-q", `--object-format=${objectFormat}`, destination]);
   for (const [key, value] of [
-    ["remote.origin.url", location.repositoryUrl],
+    ["remote.origin.url", url],
     ["remote.origin.promisor", "true"],
-    ["remote.origin.partialclonefilter", "blob:none"],
+    ["remote.origin.partialclonefilter", filter],
   ] as const) {
     await run(["--git-dir", destination, "config", key, value]);
   }
+}
+
+async function createLightCopy(source: GitSource, destination: string, run: GitRun, objectFormat: "sha1" | "sha256"): Promise<void> {
+  const location = gitSourceLocation(source.url);
+  await createPartialRepository(location.repositoryUrl, destination, run, objectFormat, "blob:none");
   await run(["--git-dir", destination, "symbolic-ref", "HEAD", selectionRef(SELECTION_REFS, location.ref ?? "HEAD")]);
   await writeFile(path.join(destination, LIGHT_COPY_MARKER), "", { flag: "wx" });
 }
@@ -500,6 +513,7 @@ async function silentThenPrompting<T>(work: (attempt: GitCommandRunnerOptions) =
 export class GitSourceSnapshotAccess {
   private readonly cachePath: string;
   private readonly runner: GitSnapshotCommandRunner;
+  private readonly historyDownloads = new Map<string, Promise<void>>();
 
   constructor(options: { readonly cachePath?: string; readonly runner?: GitSnapshotCommandRunner } = {}) {
     this.cachePath = options.cachePath ?? defaultGitSourceCachePath();
@@ -550,7 +564,7 @@ export class GitSourceSnapshotAccess {
   }
 
   /** Runs one download under the Source lock and names the Source in its failure. */
-  private downloadLocked<T>(source: GitSource, destination: string, work: () => Promise<T>): Promise<T> {
+  private downloadLocked<T>(source: GitSource, destination: string, work: () => Promise<T>, what?: string): Promise<T> {
     return trackDownload((async () => {
       try {
         const lock = await acquireSourceLock(`${destination}.lock`, {}, DOWNLOAD_LOCK_TIMEOUT_MS);
@@ -561,7 +575,7 @@ export class GitSourceSnapshotAccess {
           await lock.release();
         }
       } catch (error) {
-        throw new GitSourceDownloadError(source, error instanceof Error ? error.message : "the Git command failed");
+        throw new GitSourceDownloadError(source, error instanceof Error ? error.message : "the Git command failed", what);
       }
     })());
   }
@@ -652,15 +666,17 @@ export class GitSourceSnapshotAccess {
     throw new Error(`the server has no ref or commit named ${JSON.stringify(selection)}`);
   }
 
+  /** Runs the Git commands that change a repository through the runner of the reads. */
+  private readonly change: GitRun = async (args, options) => {
+    await this.runner.runBinary("git", args, copyOptions(options));
+  };
+
   private async downloadSelection(source: GitSource, destination: string, selection: string): Promise<void> {
     await this.downloadLocked(source, destination, async () => {
       // Another reader may have downloaded it while this one waited for the lock.
       const held = await this.revParseCommit(source, destination, selectionRef(SELECTION_REFS, selection)).catch(() => undefined);
       if (held !== undefined) return;
-      const run: GitRun = async (args, options) => {
-        await this.runner.runBinary("git", args, copyOptions(options));
-      };
-      await silentThenPrompting((attempt) => this.updateSelection(source, destination, run, attempt));
+      await silentThenPrompting((attempt) => this.updateSelection(source, destination, this.change, attempt));
     });
   }
 
@@ -713,6 +729,40 @@ export class GitSourceSnapshotAccess {
     return JSON.stringify(entries.map((entry) => [entry.relativePath.slice(relativeSkillPath.length + 1), entry.objectId]));
   }
 
+  /**
+   * Downloads in one batch the contents of several Skill directories. The result names each path whose
+   * contents are still missing and why; a path that cannot be listed is left for its own read to report.
+   */
+  async ensureSkillContents(source: GitSource, skillPaths: readonly string[]): Promise<ReadonlyMap<string, Error>> {
+    const trees = new Map<string, readonly SkillTreeRecord[]>();
+    let destination: string;
+    let commit: string;
+    try {
+      destination = await this.requireMirror(source);
+      commit = await this.readResolvedCommit(source);
+    } catch (error) {
+      return new Map(skillPaths.map((skillPath) => [skillPath, asError(error)]));
+    }
+    for (const skillPath of skillPaths) {
+      try {
+        const { relativeSkillPath } = await this.requireSkillDirectory(source, skillPath);
+        trees.set(skillPath, await this.listSkillTree(destination, commit, relativeSkillPath));
+      } catch {
+        // The read of this Skill meets the same problem and names it.
+      }
+    }
+    try {
+      await this.withBlobSizes(source, destination, [...trees.values()].flat());
+      return new Map();
+    } catch (error) {
+      const objectIds = [...new Set([...trees.values()].flat().map((entry) => entry.objectId))];
+      const held = await this.localBlobSizes(destination, objectIds).catch(() => new Map<string, number>());
+      return new Map([...trees]
+        .filter(([, entries]) => entries.some((entry) => !held.has(entry.objectId)))
+        .map(([skillPath]) => [skillPath, asError(error)]));
+    }
+  }
+
   /** Reads Skill bytes and the commit they came from as one immutable snapshot. */
   async readSkillTreeSnapshot(source: GitSource, skillPath: string): Promise<GitSourceSkillTreeSnapshot> {
     const { relativeSkillPath, destination } = await this.requireSkillDirectory(source, skillPath);
@@ -747,25 +797,83 @@ export class GitSourceSnapshotAccess {
     });
   }
 
-  /** True only when the cached Source history proves `olderCommit` precedes `newerCommit`. */
-  async isAncestor(source: GitSource, olderCommit: string, newerCommit: string): Promise<boolean | undefined> {
+  /**
+   * Whether `olderCommit` precedes `newerCommit`, a commit of the copy. The answer comes from what the
+   * cache holds; only with `download` is missing history fetched from the Source.
+   */
+  async isAncestor(source: GitSource, olderCommit: string, newerCommit: string, options: { readonly download?: boolean } = {}): Promise<CommitAncestry> {
     if (![olderCommit, newerCommit].every((commit) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(commit))) {
-      return undefined;
+      return false;
     }
     try {
       const destination = await this.requireMirror(source);
-      await this.read([
-        "--git-dir",
-        destination,
-        "merge-base",
-        "--is-ancestor",
-        olderCommit,
-        newerCommit,
-      ]);
-      return true;
-    } catch {
-      return undefined;
+      const known = await this.localAncestry(destination, olderCommit, newerCommit);
+      if (known !== undefined) return known;
+      if (options.download !== true) return { unavailable: "the commit history is not in the cache; an update check downloads it" };
+      await this.downloadHistory(source, destination, olderCommit, newerCommit);
+      const fetched = await this.localAncestry(destination, olderCommit, newerCommit);
+      return fetched ?? { unavailable: `the Source no longer sends commit ${newerCommit}; refresh the Source` };
+    } catch (error) {
+      return { unavailable: asError(error).message };
     }
+  }
+
+  /** Checks that need the same history at the same time share one download, and so one failure and one prompt. */
+  private downloadHistory(source: GitSource, destination: string, olderCommit: string, newerCommit: string): Promise<void> {
+    const key = `${destination}\0${newerCommit}`;
+    const running = this.historyDownloads.get(key);
+    if (running !== undefined) return running;
+    const download = this.downloadLocked(source, destination, async () => {
+      // Another process may have downloaded it while this one waited for the lock.
+      if ((await this.localAncestry(destination, olderCommit, newerCommit)) !== undefined) return;
+      await this.fetchHistory(source, destination, newerCommit.length === 64 ? "sha256" : "sha1");
+    }, "the commit history").finally(() => this.historyDownloads.delete(key));
+    this.historyDownloads.set(key, download);
+    return download;
+  }
+
+  /** The answer the cache can give on its own, or undefined when it holds too little history to tell. */
+  private async localAncestry(destination: string, olderCommit: string, newerCommit: string): Promise<boolean | undefined> {
+    // Without a transport, a Git that ignores GIT_NO_LAZY_FETCH cannot download a missing commit either.
+    const ask = (repository: string, args: readonly string[]) =>
+      this.read(["-c", "protocol.allow=never", "--git-dir", repository, ...args], { env: { LC_ALL: "C" } });
+    const precedes = async (repository: string): Promise<boolean> => {
+      try {
+        await ask(repository, ["merge-base", "--is-ancestor", olderCommit, newerCommit]);
+        return true;
+      } catch (error) {
+        if (error instanceof Error && (/exited with code 1$/u.test(error.message) || error.message.includes(`Not a valid commit name ${olderCommit}`))) return false;
+        throw error;
+      }
+    };
+    if (await precedes(destination)) return true;
+    // A copy without shallow commits holds whole histories, so its refusal is final.
+    if ((await pathType(path.join(destination, "shallow"))) !== "file") return false;
+    const history = path.join(destination, HISTORY_DIRECTORY);
+    if ((await pathType(history)) !== "directory") return undefined;
+    const holdsNewer = await ask(history, ["cat-file", "-e", `${newerCommit}^{commit}`]).then(() => true, () => false);
+    return holdsNewer ? precedes(history) : undefined;
+  }
+
+  /** Brings the history of the selection up to date; the caller holds the Source lock. */
+  private async fetchHistory(source: GitSource, destination: string, objectFormat: "sha1" | "sha256"): Promise<void> {
+    const history = path.join(destination, HISTORY_DIRECTORY);
+    if ((await pathType(history)) === "missing") {
+      // Renamed into place once configured, so an interrupted creation is never taken for a repository.
+      const temporary = `${history}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await createPartialRepository(gitSourceLocation(source.url).repositoryUrl, temporary, this.change, objectFormat, "tree:0");
+        await rename(temporary, history);
+      } finally {
+        await rm(temporary, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+    await assertNoSymlinkPath(history, "cache path");
+    const selection = validateGitRef(gitSourceSelection(source));
+    await silentThenPrompting((attempt) => this.change([
+      "--git-dir", history, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+      "--filter=tree:0", "origin", `+${selection}:${selectionRef(SELECTION_REFS, selection)}`,
+    ], attempt));
   }
 
   private async revParseCommit(source: GitSource, destination: string, revision: string): Promise<string> {
@@ -1348,6 +1456,10 @@ function isSafeSourcePath(candidate: string): boolean {
   } catch {
     return false;
   }
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
 }
 
 function isMissing(error: unknown): boolean {

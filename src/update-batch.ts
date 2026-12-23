@@ -23,6 +23,8 @@ export type UpdateBatchAssessmentStatus = "updateable" | "current" | "unknown";
 export interface UpdateBatchSnapshotAccess {
   readonly readSkillTreeSnapshot?: (source: Source, skillPath: string) => Promise<SourceSkillTreeSnapshot>;
   readonly readSkillTree?: (source: Source, skillPath: string) => Promise<readonly SkillTreeFile[]>;
+  /** Downloads the contents of one Source's Skills at once; names the paths still missing them. */
+  readonly ensureSkillContents?: (source: Source, skillPaths: readonly string[]) => Promise<ReadonlyMap<string, Error>>;
 }
 
 export interface UpdateBatchAssessmentOptions {
@@ -47,6 +49,9 @@ export interface UpdateBatchAssessmentItem {
   /** Current trustworthy Source version captured from the same snapshot as the tree. */
   readonly currentVersion?: ResolvedVersionEvidence;
 }
+
+/** Each group downloads from one repository. */
+const CONCURRENT_DOWNLOAD_GROUPS = 4;
 
 const immutableAssessmentSnapshots = new WeakMap<UpdateBatchAssessmentItem, SourceSkillTreeSnapshot>();
 
@@ -83,12 +88,35 @@ export async function assessUpdateBatch(
     ? value
     : parseProjectManifest(value).skills;
   const resolveSource = options.resolveSource ?? resolveProjectSource;
-  const items = await Promise.all(rawSelections.map(async (rawSelection, index) => {
+  const { sourceAccess } = options;
+  const items: UpdateBatchAssessmentItem[] = [];
+  /** Git selections that share a repository and a ref, whose contents one download can bring. */
+  const groups = new Map<string, ResolvedSelection[]>();
+  await Promise.all(rawSelections.map(async (rawSelection, index) => {
     const parsed = parseRuntimeSelection(rawSelection);
     if (!parsed.selection) {
-      return malformedSelectionAssessment(rawSelection, index, parsed.reason);
+      items[index] = malformedSelectionAssessment(rawSelection, index, parsed.reason);
+      return;
     }
-    return assessSelection(parsed.selection, index, resolveSource, options.sourceAccess);
+    const resolved = await resolveSelection(parsed.selection, index, resolveSource);
+    if ("status" in resolved) {
+      items[index] = resolved;
+    } else if (resolved.source.kind === "git" && sourceAccess.ensureSkillContents) {
+      const key = JSON.stringify([resolved.source.id, resolved.source.ref ?? null]);
+      groups.set(key, [...(groups.get(key) ?? []), resolved]);
+    } else {
+      items[index] = await assessSelection(resolved, sourceAccess);
+    }
+  }));
+  const pending = [...groups.values()];
+  await Promise.all(Array.from({ length: Math.min(CONCURRENT_DOWNLOAD_GROUPS, pending.length) }, async () => {
+    for (let group = pending.shift(); group !== undefined; group = pending.shift()) {
+      const missing = await sourceAccess.ensureSkillContents!(group[0]!.source, group.map((entry) => entry.selection.path));
+      await Promise.all(group.map(async (entry) => {
+        const failure = missing.get(entry.selection.path);
+        items[entry.index] = failure === undefined ? await assessSelection(entry, sourceAccess) : unreadableAssessment(entry, failure);
+      }));
+    }
   }));
   const frozenItems = Object.freeze(items);
   return Object.freeze({
@@ -158,15 +186,24 @@ export function selectUpdateBatch(
 /** Alias that makes the assessment operation discoverable to embedders. */
 export const assessAvailableUpdates = assessUpdateBatch;
 
-async function assessSelection(
+interface ResolvedSelection {
+  readonly id: string;
+  readonly index: number;
+  readonly selection: ProjectSkillSelection;
+  readonly installation: NonNullable<ProjectSkillSelection["installation"]>;
+  readonly source: Source;
+}
+
+/** The selection with its Source, or the assessment of one that cannot be compared. */
+async function resolveSelection(
   selection: ProjectSkillSelection,
   index: number,
   resolveSource: (source: ProjectSource) => Source | Promise<Source>,
-  sourceAccess: UpdateBatchSnapshotAccess,
-): Promise<UpdateBatchAssessmentItem> {
+): Promise<ResolvedSelection | UpdateBatchAssessmentItem> {
   const id = updateBatchItemId(selection);
   const base = { id, index, selection };
-  if (!selection.installation) {
+  const { installation } = selection;
+  if (!installation) {
     return Object.freeze({
       ...base,
       status: "unknown" as const,
@@ -174,9 +211,8 @@ async function assessSelection(
     });
   }
 
-  let source: Source;
   try {
-    source = await resolveSource(selection.source);
+    return { ...base, installation, source: await resolveSource(selection.source) };
   } catch (error) {
     return Object.freeze({
       ...base,
@@ -184,14 +220,32 @@ async function assessSelection(
       reason: `The current Source could not be resolved: ${errorMessage(error)}`,
     });
   }
+}
 
+function unreadableAssessment({ id, index, selection, source }: ResolvedSelection, error: unknown): UpdateBatchAssessmentItem {
+  return Object.freeze({
+    id,
+    index,
+    selection,
+    source,
+    status: "unknown" as const,
+    reason: `The current Source snapshot could not be assessed: ${errorMessage(error)}`,
+  });
+}
+
+async function assessSelection(
+  resolved: ResolvedSelection,
+  sourceAccess: UpdateBatchSnapshotAccess,
+): Promise<UpdateBatchAssessmentItem> {
+  const { id, index, selection, installation, source } = resolved;
+  const base = { id, index, selection };
   let snapshot: SourceSkillTreeSnapshot;
   try {
     snapshot = await readCurrentSnapshot(sourceAccess, source, selection.path);
     assertValidSnapshot(snapshot);
     const currentBaseline = skillTreeBaseline(snapshot.files);
     const currentVersion = trustworthyVersion(source, snapshot.resolvedVersion);
-    const installedVersion = trustworthyVersionForSelection(source, selection.installation.resolvedVersion);
+    const installedVersion = trustworthyVersionForSelection(source, installation.resolvedVersion);
     const evidence = assessEvidence(selection, installedVersion, currentVersion, currentBaseline);
     const item = Object.freeze({
       ...base,
@@ -207,12 +261,7 @@ async function assessSelection(
     immutableAssessmentSnapshots.set(item, freezeSnapshot(snapshot));
     return item;
   } catch (error) {
-    return Object.freeze({
-      ...base,
-      source,
-      status: "unknown" as const,
-      reason: `The current Source snapshot could not be assessed: ${errorMessage(error)}`,
-    });
+    return unreadableAssessment(resolved, error);
   }
 }
 

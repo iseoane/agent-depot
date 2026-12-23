@@ -1150,9 +1150,14 @@ descriptor descubierto, por sí solo, no reserva sus Skills.
   Agent Depot no ignora archivos de bloqueo ni otros archivos locales.
 - La versión del manifiesto sirve para mostrar información, pero no demuestra que el
   checkout coincida con la Source seleccionada. La evaluación de actualizaciones compara
-  el commit de un checkout limpio con el commit disponible de la Source. La copia en caché
-  no guarda historial, así que cuando los dos commits difieren no puede ordenarlos y
-  compara las versiones de los manifiestos.
+  el commit de un checkout limpio con el commit disponible de la Source. Cuando difieren y
+  las versiones de los manifiestos no demuestran ya una actualización, la comprobación
+  necesita el historial de commits de la Source para ordenarlos. Descarga ese historial,
+  sin árboles ni contenido de archivos (un servidor sin filtros también los envía), en la
+  copia en caché, lo que necesita acceso a la red. Sin el historial el estado es
+  `cannot assess` con el motivo. Installations y `package inspect` nunca lo descargan:
+  indican que la actualización no se comprobó. Un Package de Claude con versión en el
+  manifiesto se rige solo por esa versión.
 
 ### Añadir una Source y descubrir sus bundles
 

@@ -70,13 +70,13 @@ Integration: initiative-branch
 
 ## J004
 
-- Status: in-progress
+- Status: completed
 - Size: M (two update flows)
 - Objective: Update checks work on light copies: installed Skills' current contents are downloaded in one batch per Source, and a Pi Package still learns whether its commit is older than the Source's.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Worker running.
+- Next step: None.
 
 ### Acceptance
 
@@ -85,7 +85,8 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; reviews V001 and V002 passed; job tier passed at 1b268b7ad48224e4c89d93f0fc179c3489621b4a (1873 passed, 0 failed, 8 skipped)
+- merge risk: medium (V002)
 
 ## J005
 
@@ -140,3 +141,4 @@ Integration: initiative-branch
 - 2026-12-23: Operator asked "Antes de pr hacemos la retro?". Agreed: the retrospective runs once J004 and J005 are integrated and before the initiative pull request opens; findings of that CI run are added to it.
 - 2026-12-23: Coordinator measurements of J003 at 215ed8c92555d42488325f0631fe049a5cbca1ca, on a temporary cache with the operator's 10 Git Sources: 2.7 MB in total; first refresh, four at a time, 7.4 s; second refresh 4.1 s; `discover` over all Sources lists the same 266 lines as the old mirrors, in 0.52 s (old mirrors 0.47 s, 1.34 s on the first run).
 - 2026-12-23: Coordinator: J004's acceptance named only unversioned Packages, but a Pi Package whose new commit keeps its version needs the history too (`assessUpdate`); objective and acceptance corrected before the brief.
+- 2026-12-23: Operator: "Después de integrar todo y las comprobaciónes saca release minor". This grants the 0.8.0 release (the next minor after 0.7.0) once the initiative pull request is merged and its checks are green, following `docs/releasing.md`. The retrospective still runs before that pull request.

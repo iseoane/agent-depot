@@ -1,3 +1,4 @@
+import type { CommitAncestry } from "./git-source.js";
 import type { ProjectHost, ProjectSource, VersionPolicy } from "./project-manifest.js";
 
 /** V1 bundle hosts. Codex and OpenCode packaging stays recognized but deferred. */
@@ -89,8 +90,11 @@ export interface PackageInspection {
   readonly installed: InstalledBundleEvidence;
   readonly available?: PackageVersionEvidence;
   readonly availableCommit?: string;
-  /** Proven from the Source's cached Git history, never inferred from different commit IDs. */
-  readonly installedCommitIsAncestor?: boolean;
+  /**
+   * Proven from the Source's Git history, never inferred from different commit IDs.
+   * Absent when the order of the two commits cannot change the assessment.
+   */
+  readonly installedCommitIsAncestor?: CommitAncestry;
   readonly approval: "approved" | "needs approval";
   readonly updateReason?: string;
   readonly drift?: string;

@@ -1080,8 +1080,13 @@ reserve its Skills.
   lockfiles or other local files.
 - A manifest version is display evidence, not proof that the checkout matches the
   selected Source. Update assessment compares a clean checkout's commit with the
-  available Source commit. The cached copy holds no history, so when the two commits
-  differ it cannot order them and compares the manifest versions instead.
+  available Source commit. When the two differ and the manifest versions do not already
+  prove an update, the update check needs the Source's commit history to order them. It
+  downloads that history, without trees or file contents (a server without filters sends
+  them too), into the cached copy, which needs network access. Without the history the
+  status is `cannot assess` with the reason. Installations and `package inspect` never
+  download it: they say that the update was not checked. A Claude Package with a
+  manifest version follows that version alone.
 
 ### Add a Source and discover its bundles
 
