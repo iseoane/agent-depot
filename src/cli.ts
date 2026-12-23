@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
+import { enableCompileCache } from "node:module";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -1956,6 +1957,8 @@ function isEntrypoint(): boolean {
 }
 
 if (isEntrypoint()) {
+  // Speeds up the modules loaded from here on, mainly the TUI; a failure is only a returned status.
+  enableCompileCache();
   runCli().then((exitCode) => {
     process.exitCode = exitCode;
   });
