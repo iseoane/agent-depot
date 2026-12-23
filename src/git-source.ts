@@ -421,9 +421,9 @@ export function gitSourceSelection(source: GitSource): string {
   return source.ref ?? gitSourceLocation(source.url).ref ?? "HEAD";
 }
 
-/** A digest, so any valid selection text makes a safe ref name. */
+/** A digest, so any valid selection text makes a safe ref name; 128 bits, because Windows limits the path length. */
 function selectionRef(namespace: string, selection: string): string {
-  return `${namespace}/${createHash("sha256").update(selection, "utf8").digest("hex")}`;
+  return `${namespace}/${createHash("sha256").update(selection, "utf8").digest("hex").slice(0, 32)}`;
 }
 
 async function isLightCopy(destination: string): Promise<boolean> {
