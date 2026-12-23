@@ -175,7 +175,7 @@ test("refresh failures use the titled error result panel", async () => {
   stdin.write("y");
   const result = await waitForFrame(lastFrame, /Source action · failed/);
   assert.match(result, /mirror locked/);
-  assert.deepEqual(h.calls, ["refresh failed"]);
+  assert.deepEqual(h.calls, ["refresh failed", "refresh failed"], "the failed Source is retried once");
   unmount();
 });
 
