@@ -17,7 +17,13 @@ import {
   type GitSource,
   type GitSourceAccessOptions,
 } from "../src/git-source.js";
+import { createPackageOperations, type PackageOperations } from "../src/package-flow.js";
+import type { PackageSelection } from "../src/package-model.js";
+import { PackageStateStore } from "../src/package-state.js";
 import { runProcess } from "../src/process-runner.js";
+import type { ProjectSkillSelection } from "../src/project-manifest.js";
+import { createSourceContentAccess, skillTreeBaseline } from "../src/skill-discovery.js";
+import { assessUpdateBatch } from "../src/update-batch.js";
 
 const URL_PREFIX = "https://github.com/example/";
 
@@ -422,5 +428,178 @@ test("a refresh still running when prompts are forbidden gives its later command
     } finally {
       allow?.();
     }
+  });
+});
+
+/** Runs `work` and returns the arguments of every `git fetch` any Git process started meanwhile. */
+async function traced<T>(root: string, work: () => Promise<T>): Promise<{ readonly result: T; readonly fetches: readonly (readonly string[])[] }> {
+  const trace = path.join(await mkdtemp(path.join(root, "trace-")), "events");
+  process.env.GIT_TRACE2_EVENT = trace;
+  let result: T;
+  try {
+    result = await work();
+  } finally {
+    delete process.env.GIT_TRACE2_EVENT;
+  }
+  const events = (await readFile(trace, "utf8").catch(() => "")).split("\n").filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as { event: string; argv?: string[] });
+  return { result, fetches: events.flatMap((entry) => entry.event === "start" && entry.argv!.includes("fetch") ? [entry.argv!] : []) };
+}
+
+const contentFetches = (fetches: readonly (readonly string[])[]) => fetches.filter((argv) => argv.includes("--stdin")).length;
+
+const skillFiles = (name: string) => ({
+  [`${name}/SKILL.md`]: `---\nname: ${name}\ndescription: Skill ${name}\n---\n`,
+  [`${name}/notes.txt`]: `notes of ${name}\n`,
+});
+
+/** Skills alpha, beta and gamma on main, alpha and beta on feature, both refs refreshed. */
+async function installedSkills(fixture: Fixture) {
+  const { cache, source, upstream, commit, root, first } = fixture;
+  await commit({ ...skillFiles("beta"), ...skillFiles("gamma") });
+  await git(["-C", upstream, "checkout", "-q", "feature"]);
+  await commit(skillFiles("beta"));
+  await git(["-C", upstream, "checkout", "-q", "main"]);
+  const head = await git(["-C", upstream, "rev-parse", "main"]);
+  await refresh(cache, source);
+  await refresh(cache, { ...source, ref: "feature" });
+
+  const full = path.join(root, "full");
+  await mirrorOf(fixture, full);
+  const gamma = skillTreeBaseline(await reader(full).readSkillTree(source, "gamma"));
+  const selection = (skill: string, ref?: string): ProjectSkillSelection => ({
+    source: { kind: "external", url: source.url, ...(ref === undefined ? {} : { ref }) },
+    path: skill,
+    version: { policy: "latest" },
+    hosts: ["pi"],
+    installation: {
+      path: `.agents/skills/${skill}`,
+      adopted: false,
+      resolvedVersion: { kind: "git-commit", commit: skill === "gamma" ? head : first },
+      baseline: gamma,
+    },
+  });
+  return {
+    full,
+    selections: [
+      selection("alpha"), selection("beta"), selection("gamma"), selection("absent"),
+      selection("alpha", "feature"), selection("beta", "feature"),
+    ],
+  };
+}
+
+const assess = async (cache: string, selections: readonly ProjectSkillSelection[]) => (await assessUpdateBatch(selections, {
+  sourceAccess: createSourceContentAccess({ gitCachePath: cache }),
+})).items;
+
+test("installed Skills of one Source and ref are assessed with one content download, with a full mirror's statuses", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, root } = fixture;
+    const { full, selections } = await installedSkills(fixture);
+    const expected = (await assess(full, selections)).map((item) => item.status);
+    assert.deepEqual(expected, ["updateable", "updateable", "current", "unknown", "updateable", "updateable"]);
+
+    const { result, fetches } = await traced(root, () => assess(cache, selections));
+    assert.equal(contentFetches(fetches), 2, "one download for each of the two refs");
+    assert.deepEqual(result.map((item) => item.status), expected);
+  });
+});
+
+test("an offline Skill check fails one download per group and still assesses the Skills held locally", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, root, source } = fixture;
+    const { selections } = await installedSkills(fixture);
+    await notes(cache, source);
+    fixture.offline();
+
+    const { result, fetches } = await traced(root, () => assess(cache, selections));
+    assert.equal(contentFetches(fetches), 4, "one silent and one prompting attempt for each of the two refs");
+    assert.deepEqual(result.map((item) => item.status), ["updateable", "unknown", "unknown", "unknown", "unknown", "unknown"]);
+    for (const index of [1, 2, 4, 5]) assert.match(result[index]!.reason, /Unable to download files of Git Source/u);
+    assert.match(result[3]!.reason, /does not contain absent\/SKILL\.md/u);
+  });
+});
+
+const PI_MANIFEST = (version?: string) => JSON.stringify({ name: "bundle", ...(version === undefined ? {} : { version }), pi: { skills: "skills" } });
+
+interface Installed {
+  readonly commit: string;
+  readonly version?: string;
+}
+
+/** Package operations over the fixture's copy, with one recorded Pi Package the host reports as `installed`. */
+async function piPackage(fixture: Fixture, installed: () => Installed): Promise<PackageOperations> {
+  const home = path.join(fixture.root, "home");
+  const stateDirectory = path.join(fixture.root, "state");
+  const selection: PackageSelection = { host: "pi", root: "", source: { kind: "external", url: fixture.source.url }, version: { policy: "latest" } };
+  await new PackageStateStore(stateDirectory).upsert({ selection, installId: "git:github.com/example/light" });
+  return createPackageOperations({
+    homeDirectory: home,
+    stateDirectory,
+    platform: "linux",
+    isWsl: false,
+    sourceContentAccess: createSourceContentAccess({ gitCachePath: fixture.cache }),
+    readHostStateFile: async (file) => {
+      if (file === path.join(home, ".pi", "agent", "settings.json")) return JSON.stringify({ packages: ["git:github.com/example/light"] });
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    },
+    readPiCheckout: async () => installed(),
+  });
+}
+
+/** Installs the first Package commit, then moves main and refreshes, so the copy holds both commits. */
+async function newPackageCommit(fixture: Fixture, before?: string, after = before): Promise<{ readonly older: string; readonly newer: string }> {
+  const { cache, source, commit } = fixture;
+  const older = await commit({ "package.json": PI_MANIFEST(before), "skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo\n---\n" });
+  await refresh(cache, source);
+  const newer = await commit({ "package.json": PI_MANIFEST(after), "skills/demo/notes.txt": "changed\n" });
+  await refresh(cache, source);
+  return { older, newer };
+}
+
+for (const version of ["1.0.0", undefined]) {
+  test(`a new Package commit ${version === undefined ? "without a manifest version" : "with an unchanged version"} is an available update`, async () => {
+    await withUpstream(async (fixture) => {
+      const { older } = await newPackageCommit(fixture, version);
+      const packages = await piPackage(fixture, () => ({ commit: older, ...(version === undefined ? {} : { version }) }));
+
+      const [check] = await packages.checkUpdates();
+      assert.equal(check!.status, "update available", check!.reason);
+    });
+  });
+}
+
+test("a rewritten history compares the manifest versions, and a second check downloads nothing", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, upstream, commit, root } = fixture;
+    const { older } = await newPackageCommit(fixture, "1.0.0");
+    await git(["-C", upstream, "reset", "-q", "--hard", `${older}~1`]);
+    await commit({ "package.json": PI_MANIFEST("1.0.0"), "skills/demo/SKILL.md": "---\nname: demo\ndescription: Again\n---\n" });
+    await refresh(cache, source);
+    const packages = await piPackage(fixture, () => ({ commit: older, version: "1.0.0" }));
+
+    const first = await traced(root, () => packages.checkUpdates());
+    assert.equal(first.fetches.length, 1, "the history");
+    const second = await traced(root, () => packages.checkUpdates());
+    assert.equal(second.fetches.length, 0);
+    for (const [check] of [first.result, second.result]) {
+      assert.equal(check!.status, "current");
+      assert.match(check!.reason ?? "", /not found in Source history.*manifest version/u);
+    }
+  });
+});
+
+test("without history and without network the status is unknown unless the versions prove an update", async () => {
+  await withUpstream(async (fixture) => {
+    const { older } = await newPackageCommit(fixture, "1.0.0");
+    let version = "1.0.0";
+    const packages = await piPackage(fixture, () => ({ commit: older, version }));
+    fixture.offline();
+
+    const [check] = await packages.checkUpdates();
+    assert.equal(check!.status, "unknown", check!.reason);
+    assert.match(check!.reason ?? "", /Unable to download the commit history of Git Source/u);
+    version = "0.9.0";
+    assert.equal((await packages.checkUpdates())[0]!.status, "update available");
   });
 });
