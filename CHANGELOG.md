@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
 ### Added
 
 - Removing a Source, in the CLI and the TUI, deletes its cached copy unless something installed uses it: a user-global Skill you keep, a Package selection or a managed Agent definition. The preview says whether the copy is deleted or kept. A project that uses a deleted copy must refresh the Source again.
