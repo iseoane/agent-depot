@@ -49,19 +49,24 @@ Integration: initiative-branch
 
 ## J003
 
-- Status: in-progress
+- Status: completed
 - Size: M (two related install flows, one of which runs a Host command)
 - Objective: Loose agents and MCP servers are installed from the Catalog with the same key, preview and confirmation as the rest.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Worker implements brief r1 on `feat/i0048-j003`.
+- Next step: None.
 
 ### Acceptance
 
 - Installing a loose agent or MCP server from the Catalog refreshes its Source, shows the preview and changes nothing without confirmation.
 - The result is the same as with `agent-depot agent install` and `agent-depot mcp install`, which keep working as today.
 - The agents view keeps listing and removing installed agents.
+
+### Evidence
+
+- V002 pass on fa9218eb6d41032081dfa4e1a4ef74148ea1cc4a (V001-F1 fixed; F2 not material); job tier passed at 02cab4437093f9dcef29b3ed0a0d1925020733c6; CI run 51578203586 green on initiative/I0048 at 88725fe71e4dbc3feb1dd3075831806350c80978
+- merge risk: low (V002)
 
 ## J004
 
@@ -84,6 +89,21 @@ Integration: initiative-branch
 - V002 pass on 3a7f764ce39a0f35527b284830b836fa1cc9428b (V001-F1 and F2 fixed; F3 and F4 not material); job tier passed at 89356737eb99f9dfd221134ffb3fce7f860fcb3f; Windows CI run 51576425798 green at 89356737eb99f9dfd221134ffb3fce7f860fcb3f
 - merge risk: medium (V002)
 
+## J005
+
+- Status: in-progress
+- Size: S (one rule applied to the Package lines of the CLI)
+- Objective: No text that a repository controls reaches the terminal raw in the Package output of the CLI, above all in the preview that the user approves.
+- Depends on: J004
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md)
+- Blocker: None.
+- Next step: The coordinator implements brief r1 on `feat/i0048-j005`.
+
+### Acceptance
+
+- A Package or plugin name with control, bidirectional or line-break characters appears escaped in `package discover`, `inspect`, every lifecycle preview and result, their error messages and the Package lines of `update`.
+- Ordinary names, and output that a Host prints on several lines, look as before.
+
 ## Decisions
 
 - 2026-12-24: Operator answered "ok dale!" to the proposal shown with drawings: (1) a Package's preview lists its agents and MCP servers; (2) the Catalog groups Packages, Skills, agents and MCP servers by repository; (3) those of a Package are visible with a "comes with Package X" note and are installed only with it. Files in any other folder stay hidden. The offer was to prepare the initiative, so this is recorded as approval of the scope and not as a start.
@@ -100,3 +120,6 @@ Integration: initiative-branch
 - 2026-12-24: Coordinator, after J002 review V001 (F1): the Catalog's note on an agent or MCP server names three Packages at most and counts the rest, so that it cannot push the list out of a small terminal. The brief asked for all of them.
 - 2026-12-24: Coordinator: the J003 writer starts on the integrated J002 while J004 is in review, because no J004 writer is active and both jobs change different source files.
 - 2026-12-24: Coordinator, after J004 A001: a plugin manifest that the snapshot leaves out (a link, or a plugin in an excluded directory) is also covered by the approval. For a plugin in an excluded directory, a file that only that manifest declares outside the default locations stays uncovered: an extreme case, dismissed.
+- 2026-12-24: Coordinator final measurement, on a temporary copy of the operator's cache with 11 Sources: Catalog discovery takes about 420 ms without and 465 ms with agents and MCP servers. Refreshing the 10 Git Sources with this version, four at a time, takes 3.5 s; the cache stays at 9.5 MB.
+- 2026-12-24: Coordinator: J001 is a sizing miss under `project-setup.md`, with two correction rounds. The second one corrected suggestions only, so the size M stays.
+- 2026-12-24: Question to the operator, from the retrospective ([I0048](../../retrospectives/I0048.md)): (T1) correct the unescaped Package names in the CLI preview in one more job before the pull request and release 0.8.1, or leave it for later? (T2) open an isSWF issue so that the record tools check finding resolutions alike? Evidence: T1 is reproduced and older than this initiative; T2 cost four extra commits in two initiatives. Answer, through the director session: "1. Si" and "2. si". T1 becomes J005, before the pull request and release 0.8.1; T2 authorizes one issue in `iseoane/isSWF`.
