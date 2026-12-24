@@ -27,13 +27,13 @@ Integration: initiative-branch
 
 ## J002
 
-- Status: in-progress
+- Status: completed
 - Size: M (one screen with two new groups)
 - Objective: The Catalog shows, under each Source, its Packages, Skills, agents and MCP servers, and says which ones come with a Package.
 - Depends on: J001
 - Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: None.
-- Next step: Review attempt A001.
+- Next step: None.
 
 ### Acceptance
 
@@ -42,15 +42,20 @@ Integration: initiative-branch
 - An agent offered both loose and by a Package appears once, as loose, and names the Package.
 - A failure reading agents or MCP servers never hides the Skills or the Packages.
 
+### Evidence
+
+- V002 pass on bb484b40152250110db939d594cc768ba1ff6c59 (V001-F1 fixed); job tier passed at e1b6da4da2c73172f4f791ca6ced7d1fbe535d44
+- merge risk: low (V002)
+
 ## J003
 
-- Status: pending
+- Status: in-progress
 - Size: M (two related install flows, one of which runs a Host command)
 - Objective: Loose agents and MCP servers are installed from the Catalog with the same key, preview and confirmation as the rest.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief on the integrated J002.
+- Next step: Worker implements brief r1 on `feat/i0048-j003`.
 
 ### Acceptance
 
@@ -87,3 +92,6 @@ Integration: initiative-branch
 - 2026-12-24: Operator, through the director session: "director, activa isswf en agent-depot, y apruebo el resto de jobs de la inicitativa que tiene en curso." This lifts the pause above and starts J002, J003 and J004. The retrospective, the merge on green CI and release 0.8.1 stay as decided earlier the same day.
 - 2026-12-24: Coordinator: agents and MCP servers of a Package the Host already has installed stay listed in the Catalog, as its Skills do. A name offered loose and by a Package is one row, as loose, for agents of Claude and for MCP servers.
 - 2026-12-24: Coordinator: J004 also covers the MCP and hook files that a manifest or marketplace entry declares elsewhere, and plugins without `plugin.json`; without them a change there would stay approved. Its size goes from S to M. Its writer starts while J002 is in review, because no J002 writer is active.
+- 2026-12-24: Coordinator, after J002 review V001 (F1): the Catalog's note on an agent or MCP server names three Packages at most and counts the rest, so that it cannot push the list out of a small terminal. The brief asked for all of them.
+- 2026-12-24: Coordinator: the J003 writer starts on the integrated J002 while J004 is in review, because no J004 writer is active and both jobs change different source files.
+- 2026-12-24: Coordinator, after J004 A001: a plugin manifest that the snapshot leaves out (a link, or a plugin in an excluded directory) is also covered by the approval. For a plugin in an excluded directory, a file that only that manifest declares outside the default locations stays uncovered: an extreme case, dismissed.
