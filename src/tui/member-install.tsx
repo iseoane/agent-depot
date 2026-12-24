@@ -4,6 +4,7 @@ import { describeAgentInstallPlan, type AgentInstallPlan, type AgentOperations }
 import { describeMcpPlan, type McpOperations } from "../mcp-flow.js";
 import type { Source, SourceOperations } from "../sources.js";
 import { errorText } from "./batch.js";
+import { singleLine } from "./catalog-tree.js";
 import { answerPaged } from "./mode-keys.js";
 import { PagedPreview } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./preview-window.js";
@@ -62,7 +63,7 @@ async function refreshed(operations: SourceOperations, source: Source): Promise<
 }
 
 function agentChrome(plan: AgentInstallPlan): PreviewChrome {
-  const { name } = plan.candidate;
+  const name = singleLine(plan.candidate.name);
   return plan.outcome === "conflict"
     ? { title: "Install Agent definition", action: `Overwrite the existing file with ${name}`, consequence: `Overwrite the existing file with ${name}? y/n` }
     : { title: "Install Agent definition", action: `Install ${name}`, consequence: `Install ${name}? y/n` };
@@ -75,24 +76,26 @@ export function startAgentInstall(
   source: Source,
   definition: { readonly name: string; readonly path: string },
 ): Promise<void> {
-  const { name, path } = definition;
+  const { path } = definition;
+  const name = singleLine(definition.name);
   return startInstall(host, `Refreshing the Source and preparing the install of ${name}…`, async () => {
     const current = await refreshed(operations, source);
     const candidate = (await agents.discover([current])).candidates.find((entry) => entry.path === path);
-    if (candidate === undefined) throw new Error(`${path} is no longer offered by Source ${current.id}`);
+    if (candidate === undefined) throw new Error(`${singleLine(path)} is no longer offered by Source ${current.id}`);
     const plan = await agents.planInstall(current, candidate);
     if (plan.outcome === "unchanged") return { result: { kind: "ok", text: `${name} is already installed and unchanged` } };
+    const planned = singleLine(plan.candidate.name);
     return {
       preview: {
         member: "agent",
         lines: describeAgentInstallPlan(plan),
         chrome: agentChrome(plan),
-        running: `Installing ${plan.candidate.name}…`,
+        running: `Installing ${planned}…`,
         confirm: async () => {
           const result = await agents.install(plan, { overwrite: plan.outcome === "conflict" });
           return result.status === "refused"
             ? { kind: "error", text: result.reason! }
-            : { kind: "ok", text: `Installed ${plan.candidate.name} (${plan.candidate.host}): ${plan.destination}` };
+            : { kind: "ok", text: `Installed ${planned} (${plan.candidate.host}): ${singleLine(plan.destination)}` };
         },
       },
     };
@@ -104,11 +107,12 @@ export function startMcpInstall(
   host: MemberInstallHost,
   { operations, mcp }: { readonly operations: SourceOperations; readonly mcp: McpOperations },
   source: Source,
-  name: string,
+  declaredName: string,
 ): Promise<void> {
+  const name = singleLine(declaredName);
   return startInstall(host, `Refreshing the Source and preparing the install of ${name}…`, async () => {
     const current = await refreshed(operations, source);
-    const plan = await mcp.planInstall(current.id, name, "claude");
+    const plan = await mcp.planInstall(current.id, declaredName, "claude");
     return {
       preview: {
         member: "mcp",
