@@ -60,13 +60,13 @@ Integration: initiative-branch
 
 ## J004
 
-- Status: pending
-- Size: S (one digest and its approval check)
+- Status: in-progress
+- Size: M (one approval check, with one well-bounded security risk)
 - Objective: When the separate MCP or hook file of a Claude Package changes, Agent Depot asks for approval again before running its Host commands.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief after J002; writers run one at a time.
+- Next step: Dispatch the worker on the job branch.
 
 ### Acceptance
 
@@ -86,3 +86,4 @@ Integration: initiative-branch
 - 2026-12-24: Operator: "antes de arrancara el resto de jobs para y avisame". After J001 is integrated, stop and tell the operator; J002, J003 and J004 start only on a new instruction.
 - 2026-12-24: Operator, through the director session: "director, activa isswf en agent-depot, y apruebo el resto de jobs de la inicitativa que tiene en curso." This lifts the pause above and starts J002, J003 and J004. The retrospective, the merge on green CI and release 0.8.1 stay as decided earlier the same day.
 - 2026-12-24: Coordinator: agents and MCP servers of a Package the Host already has installed stay listed in the Catalog, as its Skills do. A name offered loose and by a Package is one row, as loose, for agents of Claude and for MCP servers.
+- 2026-12-24: Coordinator: J004 also covers the MCP and hook files that a manifest or marketplace entry declares elsewhere, and plugins without `plugin.json`; without them a change there would stay approved. Its size goes from S to M. Its writer starts while J002 is in review, because no J002 writer is active.
