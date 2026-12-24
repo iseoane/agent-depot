@@ -1,6 +1,7 @@
 import type { Key } from "ink";
 
 import { describeAgentInstallPlan, type AgentInstallPlan, type AgentOperations } from "../agent-flow.js";
+import { describeMcpPlan, type McpOperations } from "../mcp-flow.js";
 import type { Source, SourceOperations } from "../sources.js";
 import { errorText } from "./batch.js";
 import { answerPaged } from "./mode-keys.js";
@@ -9,9 +10,10 @@ import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./
 import type { ViewMessage } from "./view-state.js";
 import { busy, type Busy } from "./working-model.js";
 
-/** The preview of one agent install; `confirm` is the only thing that writes. */
+/** The preview of one agent or MCP server install; `confirm` is the only thing that writes or runs a Host command. */
 export interface MemberPreviewMode {
   readonly kind: "member-preview";
+  readonly member: "agent" | "mcp";
   readonly lines: readonly string[];
   readonly chrome: PreviewChrome;
   readonly cursor: number;
@@ -82,6 +84,7 @@ export function startAgentInstall(
     if (plan.outcome === "unchanged") return { result: { kind: "ok", text: `${name} is already installed and unchanged` } };
     return {
       preview: {
+        member: "agent",
         lines: describeAgentInstallPlan(plan),
         chrome: agentChrome(plan),
         running: `Installing ${plan.candidate.name}…`,
@@ -90,6 +93,33 @@ export function startAgentInstall(
           return result.status === "refused"
             ? { kind: "error", text: result.reason! }
             : { kind: "ok", text: `Installed ${plan.candidate.name} (${plan.candidate.host}): ${plan.destination}` };
+        },
+      },
+    };
+  });
+}
+
+/** Adds the server `name` of `source` to Claude Code, the only Host with a documented MCP CLI. */
+export function startMcpInstall(
+  host: MemberInstallHost,
+  { operations, mcp }: { readonly operations: SourceOperations; readonly mcp: McpOperations },
+  source: Source,
+  name: string,
+): Promise<void> {
+  return startInstall(host, `Refreshing the Source and preparing the install of ${name}…`, async () => {
+    const current = await refreshed(operations, source);
+    const plan = await mcp.planInstall(current.id, name, "claude");
+    return {
+      preview: {
+        member: "mcp",
+        lines: describeMcpPlan(plan),
+        chrome: { title: "Install MCP server", action: `Install ${name}`, consequence: `Install ${name} on claude? y/n` },
+        running: `Adding ${name} to Claude Code…`,
+        confirm: async () => {
+          const result = await mcp.execute(plan, true);
+          return result.status === "failed"
+            ? { kind: "error", text: `MCP server ${name}: failed: ${result.reason}` }
+            : { kind: "ok", text: `MCP server ${name}: ${result.status}` };
         },
       },
     };

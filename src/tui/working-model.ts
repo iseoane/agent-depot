@@ -33,6 +33,8 @@ export interface Busy {
   readonly kind: "busy";
   readonly label: string;
   readonly startedAt: number;
+  /** Panel title, where the view's usual one would name the wrong flow. */
+  readonly title?: string;
   /** Result lines of the items of a batch finished so far. */
   readonly done?: readonly string[];
 }

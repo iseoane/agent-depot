@@ -2,6 +2,7 @@ import { PROJECT_HOSTS, type ProjectHost } from "../project-manifest.js";
 import type { SkillCandidate } from "../skill-discovery.js";
 import { installName } from "../project-installation.js";
 import { skillKey } from "./catalog-tree.js";
+import type { MemberPreviewMode } from "./member-install.js";
 import type { PackageMode } from "./package-actions.js";
 import type { PreviewChrome } from "./preview-window.js";
 import type { Busy } from "./working-model.js";
@@ -102,6 +103,8 @@ export type ActionMode =
   | { readonly kind: "confirm-exposure"; readonly items: readonly BatchItem[]; readonly decisions: readonly CollisionChoice[] }
   /** A Package bundle action reuses the shared Package modes and preview. */
   | PackageMode
+  /** A loose agent or MCP server install waiting for `y`. */
+  | MemberPreviewMode
   /** A step is running (refreshing, installing); keys are ignored until it ends. */
   | Busy;
 
