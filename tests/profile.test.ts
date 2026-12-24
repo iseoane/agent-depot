@@ -293,6 +293,23 @@ test("the CLI export preview escapes the control characters of a Package name an
   assert.deepEqual(parseProfile(JSON.parse(stdout.join("\n"))).packages, [hostile]);
 });
 
+test("the CLI import preview escapes the control characters of a Package name", async t => {
+  const home = await mkdtemp(path.join(tmpdir(), "ad-profile-import-hostile-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, "profile.json");
+  await writeFile(file, JSON.stringify({ ...profile, sources: [], skills: [], apps: [],
+    packages: [{ ...claudeDeclaration, pluginName: "good\u202eevil\u009bx" }] }));
+  const { operations: packageOperations, evidence } = fakePackageOperations();
+  const stdout: string[] = [];
+  assert.equal(await runCli(["import", file], { homeDirectory: home, packageOperations,
+    operations: createSourceOperations({ homeDirectory: home, statePath: path.join(home, "sources.json") }),
+    appOperations: createAppOperations({ recipesDirectory: path.join(home, "apps") }),
+    stdout: line => stdout.push(line), stderr: () => undefined }), 0);
+  assert.deepEqual(stdout.filter(line => line.startsWith("add: ")),
+    [String.raw`add: Package claude good\u202eevil\x9bx@plugins/demo from Agent Depot (built-in Source) (fixed:0.3.0; saved selection)`]);
+  assert.deepEqual(evidence.executions, []);
+});
+
 test("CLI Package filters parse on export and import and need Package operations to select", async t => {
   const home = await mkdtemp(path.join(tmpdir(), "ad-profile-package-cli-"));
   t.after(() => rm(home, { recursive: true, force: true }));
