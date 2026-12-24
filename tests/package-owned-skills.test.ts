@@ -484,3 +484,12 @@ test("a CLI install shows the refusal with each control character of the Package
     assert.equal(dependencies.errors.join("\n"), `Error: Package-owned Skill "${BUNDLE_OWNED_PATH}" ${SHOWN_REFUSAL}`);
   });
 });
+
+test("a CLI usage error that quotes a path escapes its control characters", async () => {
+  await withFixture("ad-pkg-owned-cli-usage-", async ({ home, access, operations }) => {
+    const dependencies = cliDependencies(home, operations, access);
+    const skill = "/tmp/a\u202eb";
+    assert.equal(await runCli(["uninstall", "--unmanaged-skill", skill, "--unmanaged-skill", skill], dependencies), 1);
+    assert.equal(dependencies.errors.join("\n"), String.raw`Error: Duplicate --unmanaged-skill path "/tmp/a\u202eb"`);
+  });
+});
