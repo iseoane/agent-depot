@@ -165,8 +165,8 @@ export type CommitAncestry = boolean | { readonly unavailable: string };
 
 /** The cache lacks what an operation needs and it could not be downloaded. */
 export class GitSourceDownloadError extends Error {
-  constructor(source: GitSource, reason: string, what = "files") {
-    super(`Unable to download ${what} of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`);
+  constructor(source: GitSource, reason: string, what = "files", options?: ErrorOptions) {
+    super(`Unable to download ${what} of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`, options);
     this.name = "GitSourceDownloadError";
   }
 }
@@ -183,6 +183,8 @@ function gitFailureDetail(result: ProcessRunResult): string {
 const MINIMUM_GIT = { major: 2, minor: 29 } as const;
 /** Git's exit code for a usage error, such as an option it does not know. */
 const GIT_USAGE_ERROR = 129;
+/** How the error of a Git command that ran out of time starts. */
+const GIT_TIMED_OUT = "git command timed out";
 
 /** The error of a failed Git command; an option that Git refuses is explained when its version is too old. */
 async function gitCommandError(command: string, result: ProcessRunResult): Promise<Error> {
@@ -205,7 +207,7 @@ class NodeGitCommandRunner implements GitCommandRunner {
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     if (result.timedOut) {
-      throw new Error(`git command timed out after ${Math.round((options.timeoutMs ?? 0) / 1000)} s`);
+      throw new Error(`${GIT_TIMED_OUT} after ${Math.round((options.timeoutMs ?? 0) / 1000)} s`);
     }
     if (result.code !== 0) {
       throw await gitCommandError(command, result);
@@ -229,7 +231,7 @@ class NodeGitSnapshotCommandRunner implements GitSnapshotCommandRunner {
     if (result.outputTooLarge) {
       throw new RefusedListingError("git command output exceeds the safe size limit");
     }
-    if (result.timedOut) throw new Error("git command timed out");
+    if (result.timedOut) throw new Error(GIT_TIMED_OUT);
     if (result.code !== 0) {
       throw await gitCommandError(command, result);
     }
@@ -276,6 +278,9 @@ const SILENT_DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
 const PROMPTING_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 /** A reader outlasts both attempts of the download it waits for. */
 const DOWNLOAD_LOCK_TIMEOUT_MS = SILENT_DOWNLOAD_TIMEOUT_MS + PROMPTING_DOWNLOAD_TIMEOUT_MS + 60_000;
+/** Reading a Source waits at most this long for the lock, and as long again for the download, of files it can do without. */
+const OPTIONAL_DOWNLOAD_TIMEOUT_MS = 10_000;
+const OPTIONAL_DOWNLOAD_PAUSE_MS = 5 * 60_000;
 const SOURCE_LOCK_OWNER_FILE = "owner.json";
 /** A deletion reports a held copy instead of waiting for its holder. */
 const COPY_DELETION_LOCK_TIMEOUT_MS = 1_000;
@@ -303,6 +308,8 @@ const SOURCE_RECOVERY_MUTEX_MAX_AGE_MS = 60_000;
 const SOURCE_LOCK_OWNERLESS_MAX_AGE_MS = 10 * 60_000;
 
 const contentDownloads = new Set<Promise<unknown>>();
+/** Until when each runner skips the downloads of optional files; an injected runner has its own network. */
+const optionalDownloadsPausedUntil = new WeakMap<GitSnapshotCommandRunner, number>();
 let credentialPromptsForbidden = false;
 
 /**
@@ -586,8 +593,8 @@ export class GitSourceSnapshotAccess {
   }
 
   /** Sizes of the requested blobs that the mirror holds; a missing one has no entry. */
-  private async localBlobSizes(destination: string, objectIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
-    const output = await this.readBinary(["--no-replace-objects", "--git-dir", destination, "cat-file", "--batch-check"], {
+  private async localBlobSizes(destination: string, objectIds: readonly string[], gitOptions: readonly string[] = []): Promise<ReadonlyMap<string, number>> {
+    const output = await this.readBinary([...gitOptions, "--no-replace-objects", "--git-dir", destination, "cat-file", "--batch-check"], {
       stdin: Buffer.from(objectIds.map((objectId) => `${objectId}\n`).join("")),
       maxOutputBytes: objectIds.length * 130,
     });
@@ -612,10 +619,10 @@ export class GitSourceSnapshotAccess {
   }
 
   /** Runs one download under the Source lock and names the Source in its failure. */
-  private downloadLocked<T>(source: GitSource, destination: string, work: () => Promise<T>, what?: string): Promise<T> {
+  private downloadLocked<T>(source: GitSource, destination: string, work: () => Promise<T>, what?: string, lockTimeoutMs = DOWNLOAD_LOCK_TIMEOUT_MS): Promise<T> {
     return trackDownload((async () => {
       try {
-        const lock = await acquireSourceLock(`${destination}.lock`, {}, DOWNLOAD_LOCK_TIMEOUT_MS);
+        const lock = await acquireSourceLock(`${destination}.lock`, {}, lockTimeoutMs);
         try {
           await lock.assertHeld();
           return await work();
@@ -623,7 +630,7 @@ export class GitSourceSnapshotAccess {
           await lock.release();
         }
       } catch (error) {
-        throw new GitSourceDownloadError(source, error instanceof Error ? error.message : "the Git command failed", what);
+        throw new GitSourceDownloadError(source, error instanceof Error ? error.message : "the Git command failed", what, { cause: error });
       }
     })());
   }
@@ -992,29 +999,42 @@ export class GitSourceSnapshotAccess {
     return listed;
   }
 
-  /**
-   * The listed entries whose contents the copy holds, with their sizes, after downloading the ones it
-   * lacks. A download of optional files never prompts, and its failure leaves them out.
-   */
+  /** The listed entries whose contents the copy holds, with their sizes, after downloading the ones it lacks. */
   private async heldSnapshotEntries(source: GitSource, destination: string, listed: readonly SnapshotEntry[]) {
     const required = await this.withBlobSizes(source, destination, listed.filter((entry) => !entry.optional));
     const optional = listed.filter((entry) => entry.optional);
     if (optional.length === 0) return required;
-    const objectIds = [...new Set(optional.map((entry) => entry.objectId))];
-    let sizes = await this.localBlobSizes(destination, objectIds);
-    if (sizes.size < objectIds.length) {
-      const attempt = { ...NO_PROMPT_REFRESH_OPTIONS, timeoutMs: SILENT_DOWNLOAD_TIMEOUT_MS };
-      try {
-        await this.downloadLocked(source, destination, () => this.ensureBlobs(destination, objectIds, attempt));
-      } catch (error) {
-        if (!(error instanceof GitSourceDownloadError)) throw error;
-      }
-      sizes = await this.localBlobSizes(destination, objectIds);
-    }
+    const sizes = await this.optionalBlobSizes(source, destination, [...new Set(optional.map((entry) => entry.objectId))]);
     return [...required, ...optional.flatMap((entry) => {
       const size = sizes.get(entry.objectId);
       return size === undefined ? [] : [{ ...entry, size }];
     })];
+  }
+
+  /**
+   * Sizes of the blobs of optional files that the copy holds after one brief download of the ones it lacks.
+   * It never prompts or fails. After one that ran out of time, no Source tries again for a while, because
+   * the network that hangs is the same for all of them; a refresh still downloads the files.
+   */
+  private async optionalBlobSizes(source: GitSource, destination: string, objectIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    let held: ReadonlyMap<string, number> = new Map();
+    try {
+      // Without a transport, a Git that ignores GIT_NO_LAZY_FETCH cannot download a missing blob here.
+      held = await this.localBlobSizes(destination, objectIds, ["-c", "protocol.allow=never"]);
+    } catch {
+      // Such a Git fails on the first missing blob, so the copy lacks at least one.
+    }
+    if (held.size === objectIds.length || Date.now() < (optionalDownloadsPausedUntil.get(this.runner) ?? 0)) return held;
+    const attempt = { ...NO_PROMPT_REFRESH_OPTIONS, timeoutMs: OPTIONAL_DOWNLOAD_TIMEOUT_MS };
+    try {
+      return await this.downloadLocked(source, destination, () => this.ensureBlobs(destination, objectIds, attempt), undefined, OPTIONAL_DOWNLOAD_TIMEOUT_MS);
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (cause instanceof SourceLockBusyError || (cause instanceof Error && cause.message.startsWith(GIT_TIMED_OUT))) {
+        optionalDownloadsPausedUntil.set(this.runner, Date.now() + OPTIONAL_DOWNLOAD_PAUSE_MS);
+      }
+      return held;
+    }
   }
 
   async readSnapshot(source: GitSource): Promise<readonly GitSourceSnapshotFile[]> {

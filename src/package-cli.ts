@@ -422,7 +422,7 @@ export function describeLifecyclePlan(
     output("  host state already satisfies this action; execution will run no host command");
   }
   for (const warning of plan.warnings) {
-    output(`  warning: ${warning}`);
+    output(`  warning: ${escapeControlText(warning)}`);
   }
 }
 

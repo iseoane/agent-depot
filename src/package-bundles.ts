@@ -671,7 +671,7 @@ function normalizeComponentPath(entry: string): string {
   if (trimmed === "" || trimmed.includes("\\")) {
     return "";
   }
-  const normalized = path.posix.normalize(trimmed.replace(/^\.\//u, ""));
+  const normalized = path.posix.normalize(trimmed.replace(/^\.\//u, "")).replace(/\/$/u, "");
   if (normalized === "." || normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/")) {
     return "";
   }

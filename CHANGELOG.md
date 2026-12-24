@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Git Source refresh also downloads the agent files, `.mcp.json` and `hooks/hooks.json` of each Claude plugin.
 - `package discover`, `package inspect` and lifecycle previews print control characters in a Package description and its components as visible escapes.
 
+### Fixed
+
+- A Package component folder declared with a trailing slash, such as `./skills/`, is recognized: its Skills are named and belong to the Package.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added
