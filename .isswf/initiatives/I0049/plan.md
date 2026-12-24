@@ -12,7 +12,7 @@ Integration: per-job-pr
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Implement, review, open the pull request and merge it on green CI.
+- Next step: Merge the pull request on green CI and close.
 
 ### Acceptance
 
