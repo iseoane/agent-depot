@@ -6,17 +6,17 @@ Integration: initiative-branch
 
 ## J001
 
-- Status: pending
+- Status: in-progress
 - Size: M (one core inventory with its preview, plus one offline risk for existing copies)
-- Objective: The preview and inspection of a Claude Package name the agents and MCP servers it brings, also when they sit in the plugin's default locations or inline in its manifest.
+- Objective: The preview and inspection of a Claude Package name the agents, MCP servers and hooks it brings, also when they sit in the plugin's default locations or inline in its manifest.
 - Depends on: None
-- Brief: [brief-r1.md](jobs/J001/brief-r1.md)
+- Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Wait for the operator's start instruction and the answer about hooks.
+- Next step: Dispatch the worker with brief r2.
 
 ### Acceptance
 
-- The preview of a Claude Package lists its agents and MCP servers by name, in the CLI and the TUI.
+- The preview of a Claude Package lists its agents and MCP servers by name and its hooks by event, in the CLI and the TUI.
 - A copy made by 0.8.0 still gives its Skills and Packages without network.
 - No agent or MCP server of a Package becomes installable on its own.
 
@@ -53,14 +53,25 @@ Integration: initiative-branch
 - The result is the same as with `agent-depot agent install` and `agent-depot mcp install`, which keep working as today.
 - The agents view keeps listing and removing installed agents.
 
-## Proposals
+## J004
 
-- P1: Also show the hooks a Claude Package brings. They run on their own on the user's computer and today the preview does not mention them (observed in `impeccable` and `pstack-claude`, which have a hooks folder). Same reading and same preview as J001. Recommended: yes, inside J001.
-- P2: The approval of a Package covers its manifests only (`src/package-model.ts:59`), so a change in a separate `.mcp.json` does not ask for approval again. Including it would make users approve some Packages once more.
+- Status: pending
+- Size: S (one digest and its approval check)
+- Objective: When the separate MCP or hook file of a Claude Package changes, Agent Depot asks for approval again before running its Host commands.
+- Depends on: J001
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
+- Blocker: None.
+- Next step: Prepare the brief on the integrated J001.
+
+### Acceptance
+
+- A change in a plugin's MCP or hook file invalidates its approval; a change in any other file does not.
+- A Package without those files keeps its current approval.
+- When those files cannot be read, the approval does not count as given, and the message says why.
 
 ## Decisions
 
 - 2026-12-24: Operator answered "ok dale!" to the proposal shown with drawings: (1) a Package's preview lists its agents and MCP servers; (2) the Catalog groups Packages, Skills, agents and MCP servers by repository; (3) those of a Package are visible with a "comes with Package X" note and are installed only with it. Files in any other folder stay hidden. The offer was to prepare the initiative, so this is recorded as approval of the scope and not as a start.
 - 2026-12-24: Coordinator, observed in the operator's cached copies: `isSWF` declares an MCP server inline in its plugin manifest, `pstack-claude` has 4 agents in its plugin, and `impeccable` offers the same 5 agent names loose and in its plugin (4 files identical, 1 different).
 - 2026-12-24: Coordinator, from the Claude Code plugin reference: a plugin's agents are in `agents/`, recursively, and a manifest `agents` value replaces that folder; its MCP servers are in `.mcp.json`, and what the manifest declares is added to it, as a path, an inline object or a list of both.
-- 2026-12-24: Question for the operator: start the whole initiative, and include P1 (hooks) in J001? Recommended: yes to both.
+- 2026-12-24: Question to the operator: start the whole initiative, include hooks in J001 (P1), and leave out the approval change (P2)? Answer: "1 si 2 ok incluyelos! y la mejora incluyela tambien!". This starts every job of the initiative, adds hooks to J001 and adds the approval change as J004. Accepted consequence, shown before the answer: some Packages must be approved once more. Publishing a version is not included.
