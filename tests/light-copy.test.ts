@@ -416,6 +416,52 @@ for (const [name, options] of [["", {} as GitSourceAccessOptions], [", also with
   });
 });
 
+/** Puts a `git` first on PATH that refuses every command with `code` and answers `--version`; returns the version questions. */
+async function withRefusingGit(root: string, version: string, code: number, run: () => Promise<void>): Promise<number> {
+  const directory = await mkdtemp(path.join(root, "git-"));
+  const questions = path.join(directory, "questions");
+  await writeFile(path.join(directory, "git"), [
+    "#!/bin/sh",
+    `if [ "$1" = --version ]; then echo asked >> '${questions}'; echo '${version}'; exit 0; fi`,
+    `echo 'error: unknown option' >&2; exit ${code}`,
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${directory}${path.delimiter}${before}`;
+  try {
+    await run();
+  } finally {
+    process.env.PATH = before;
+  }
+  return (await readFile(questions, "utf8").catch(() => "")).split("\n").length - 1;
+}
+
+test("a Git too old for the options in use is named with the version that is needed", { skip: process.platform === "win32" && "the stand-in Git is a shell script" }, async () => {
+  await withUpstream(async ({ root, cache, source }) => {
+    await new GitSourceAccessAdapter({ cachePath: cache }).refresh(source);
+    const refresh = () => new GitSourceAccessAdapter({ cachePath: path.join(root, "other-cache") }).refresh(source);
+    const read = () => new GitSourceSnapshotAccess({ cachePath: cache }).readResolvedCommit(source);
+    for (const [version, shown] of [["git version 2.28.0", "2.28.0"], ["git version 1.8.3.1", "1.8.3"], ["git version 2.24.3 (Apple Git-128)", "2.24.3"]] as const) {
+      for (const operation of [refresh, read]) {
+        await withRefusingGit(root, version, 129, () => assert.rejects(operation(), (error: Error) => {
+          assert.ok(error.message.includes(`Git ${shown} is too old: Agent Depot needs Git 2.29 or later`), error.message);
+          assert.ok(error.message.includes("error: unknown option"), error.message);
+          return true;
+        }));
+      }
+    }
+    for (const version of ["git version 2.29.0", "git version 3.0.1.windows.1", "something else"]) {
+      await withRefusingGit(root, version, 129, () => assert.rejects(refresh(), (error: Error) => {
+        assert.match(error.message, /git command failed: error: unknown option/u);
+        assert.doesNotMatch(error.message, /too old/u);
+        return true;
+      }));
+    }
+    const questions = await withRefusingGit(root, "git version 2.28.0", 128, () => assert.rejects(refresh(), (error: Error) => !error.message.includes("too old")));
+    assert.equal(questions, 0, "a failure that is not about options asks for no version");
+  });
+});
+
 test("a missing branch and an offline server fail without a second download", async () => {
   await withUpstream(async (fixture) => {
     const { cache, source } = fixture;
