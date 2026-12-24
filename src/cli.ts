@@ -13,7 +13,7 @@ import { appThenLines, describeAppResult, describeManualCompletion, runAppComman
 import { runMcpCommand } from "./mcp-cli.js";
 import { createMcpOperations, type McpOperations } from "./mcp-flow.js";
 import { createPackageOperations, type PackageOperations } from "./package-flow.js";
-import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, runPackageCommand } from "./package-cli.js";
+import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, printPackageLine, printPackageText, runPackageCommand } from "./package-cli.js";
 import { formatPackageSelection, selectionKey, type PackageSelection, type PackageUpdateCheck } from "./package-model.js";
 import { EXPORT_USAGE, IMPORT_USAGE, runProfileExport, runProfileImport } from "./profile-cli.js";
 import { escapeControlText } from "./control-text.js";
@@ -1202,7 +1202,7 @@ async function runUpdate(
         () => packages.checkUpdates(requestedPackages.length === 0 ? undefined : requestedPackages), { mayPrompt: true });
     } catch (error) {
       packageCheckFailed = true;
-      output(`Error (Packages): ${error instanceof Error ? error.message : String(error)}`);
+      printPackageText(`Error (Packages): ${error instanceof Error ? error.message : String(error)}`, output);
     }
   }
   let loaded: Awaited<ReturnType<typeof loadUpdates>> | undefined;
@@ -1232,7 +1232,7 @@ async function runUpdate(
     output(`App ${item.entry.recipe?.name ?? item.entry.file}: ${item.status}; installed ${item.installedVersion ?? "unknown"}; latest ${item.latestVersion ?? "unknown"}${item.reason ? `; ${item.reason}` : ""}`);
   }
   for (const item of packageUpdates) {
-    output(describePackageUpdateCheck(item));
+    printPackageLine(item.installed.selection, describePackageUpdateCheck(item), output);
   }
   if (!loaded) return 1;
   if (options.action === "check") {
@@ -1276,11 +1276,11 @@ async function runUpdate(
         packagePlans.push(plan);
       } else {
         packageFailed++;
-        output(`Package ${formatPackageSelection(item.installed.selection)}: needs approval for update`);
+        printPackageLine(item.installed.selection, "needs approval for update", output);
       }
     } catch (error) {
       packageFailed++;
-      output(`Package ${formatPackageSelection(item.installed.selection)}: preview failed: ${error instanceof Error ? error.message : String(error)}`);
+      printPackageLine(item.installed.selection, `preview failed: ${error instanceof Error ? error.message : String(error)}`, output);
     }
   }
 
@@ -1344,7 +1344,7 @@ async function runUpdate(
   for (const plan of packagePlans) {
     try {
       const outcome = await progress.run(`Updating Package ${formatPackageSelection(plan.selection)}`, () => packages.executeLifecycle(plan, true));
-      output(`Package ${formatPackageSelection(plan.selection)}: ${describePackageResult(outcome)}`);
+      printPackageLine(plan.selection, describePackageResult(outcome), output);
       if (outcome.status === "updated") {
         packageUpdated++;
       } else {
@@ -1352,7 +1352,7 @@ async function runUpdate(
       }
     } catch (error) {
       packageFailed++;
-      output(`Package ${formatPackageSelection(plan.selection)}: failed: ${error instanceof Error ? error.message : String(error)}`);
+      printPackageLine(plan.selection, `failed: ${error instanceof Error ? error.message : String(error)}`, output);
     }
   }
   output(`Update summary: ${result.updated.length + appUpdated + packageUpdated} updated, ${result.failed.length + appFailed + packageFailed} failed`);

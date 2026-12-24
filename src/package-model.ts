@@ -1,4 +1,5 @@
 import type { CommitAncestry } from "./git-source.js";
+import { quoteText } from "./preview-model.js";
 import type { ProjectHost, ProjectSource, VersionPolicy } from "./project-manifest.js";
 
 /** V1 bundle hosts. Codex and OpenCode packaging stays recognized but deferred. */
@@ -218,9 +219,22 @@ export function describeBundleInSource(coordinates: PackageCoordinates): string 
     : `claude ${coordinates.pluginName}${coordinates.marketplaceRoot === "" ? "" : `@${coordinates.marketplaceRoot}`}`;
 }
 
+/** `text` with a line break written as `\n`: a name inside text that may span lines must not start one. */
+export function onOneLine(text: string): string {
+  return text.replace(/\r?\n/gu, "\\n");
+}
+
+/**
+ * `text` in double quotes on one line, for a message or an argv. Other control characters stay raw for the view that prints it, which
+ * escapes them once; `JSON.stringify` would write them out here and the view would then show them as typed text.
+ */
+export function quoteName(text: string): string {
+  return onOneLine(quoteText(text));
+}
+
 /** Host, root and Source in prose. Unlike `formatPackageSelection` it cannot be mistaken for a CLI token. */
 export function describePackageInSource(selection: PackageSelection): string {
-  return `${describeBundleInSource(selection)} from ${sourceToken(selection.source)}`;
+  return onOneLine(`${describeBundleInSource(selection)} from ${sourceToken(selection.source)}`);
 }
 
 /** The token the CLI prints for a Source: the built-in id, the URL or the local path. */

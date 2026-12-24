@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { PackageComponent, PackageComponentKind } from "./package-model.js";
+import { quoteName } from "./package-model.js";
 import { parseFrontmatterValues, type SourceContentFile } from "./skill-discovery.js";
 
 export interface PluginMemberSet {
@@ -101,7 +102,7 @@ function agentName(plugin: Plugin, filePath: string): string {
   if (file === undefined || file.unavailable) return fileName;
   const values = nameValues(file.content);
   if (values === undefined) {
-    plugin.warnings.push(`agent file ${JSON.stringify(filePath)} has no readable frontmatter; it is named from its file`);
+    plugin.warnings.push(`agent file ${quoteName(filePath)} has no readable frontmatter; it is named from its file`);
     return fileName;
   }
   const name = values.get("name");
@@ -145,7 +146,7 @@ function namesInFile(plugin: Plugin, kind: NamedFileKind, file: SourceContentFil
   }
   const names = isRecord(parsed) ? kind.inFile(parsed) : undefined;
   if (names === undefined) {
-    plugin.warnings.push(`plugin file ${JSON.stringify(file.path)} is not valid; its ${kind.label} are not listed`);
+    plugin.warnings.push(`plugin file ${quoteName(file.path)} is not valid; its ${kind.label} are not listed`);
   }
   return names;
 }
