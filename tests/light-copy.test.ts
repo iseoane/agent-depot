@@ -1129,6 +1129,8 @@ const UNREADABLE: readonly (readonly [string, (fixture: Fixture) => Promise<void
     /MCP or hook file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
   ["a default file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/.mcp.json", "scripts/run.sh"),
     /MCP or hook file "plugins\/p\/\.mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
+  ["the plugin manifest is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/.claude-plugin/plugin.json", "../manifest.json"),
+    /MCP or hook file "plugins\/p\/\.claude-plugin\/plugin\.json" of Package "p" cannot be read: it is not a regular file/u],
   ["a directory above a file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/hooks", "config"),
     /MCP or hook file "plugins\/p\/hooks\/hooks\.json" of Package "p" cannot be read: "plugins\/p\/hooks" is a symbolic link/u],
   ["a declared path is a directory", (fixture) => publish(fixture, { "plugins/p/config/mcp.json": undefined })
@@ -1160,6 +1162,21 @@ for (const [label, change, reason] of UNREADABLE) {
     });
   });
 }
+
+test("a plugin manifest that the snapshot leaves out is covered by the approval", async () => {
+  await withUpstream(async (fixture) => {
+    const manifest = "deprecated/p/.claude-plugin/plugin.json";
+    await publish(fixture, {
+      ".claude-plugin/marketplace.json": JSON.stringify({ name: "market", plugins: [{ name: "p", source: "./deprecated/p" }] }),
+      [manifest]: JSON.stringify({ name: "p", mcpServers: { a: { command: "one" } } }),
+    });
+    const packages = claudeOperations(fixture);
+    const selection = claudePackage(fixture, "p");
+    await approveAll(packages, selection);
+    await publish(fixture, { [manifest]: JSON.stringify({ name: "p", mcpServers: { a: { command: "two" } } }) });
+    assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL);
+  });
+});
 
 const SNAPSHOT_MANIFESTS = [
   ".claude-plugin/marketplace.json", ".claude-plugin/plugin.json", ".claude/agents/helper.md", ".mcp.json",
