@@ -65,19 +65,24 @@ Integration: initiative-branch
 
 ## J004
 
-- Status: in-progress
+- Status: completed
 - Size: M (one approval check, with one well-bounded security risk)
 - Objective: When the separate MCP or hook file of a Claude Package changes, Agent Depot asks for approval again before running its Host commands.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Dispatch the worker on the job branch.
+- Next step: None.
 
 ### Acceptance
 
 - A change in a plugin's MCP or hook file invalidates its approval; a change in any other file does not.
 - A Package without those files keeps its current approval.
 - When those files cannot be read, the approval does not count as given, and the message says why.
+
+### Evidence
+
+- V002 pass on 3a7f764ce39a0f35527b284830b836fa1cc9428b (V001-F1 and F2 fixed; F3 and F4 not material); job tier passed at 89356737eb99f9dfd221134ffb3fce7f860fcb3f; Windows CI run 51576425798 green at 89356737eb99f9dfd221134ffb3fce7f860fcb3f
+- merge risk: medium (V002)
 
 ## Decisions
 
