@@ -44,11 +44,17 @@ export async function runPackageCommand(
   print: (line: string) => void,
   progress: Progress = NO_PROGRESS,
 ): Promise<number> {
+  return withEscapedErrors(() => dispatchPackageCommand(values, packages, sources, print, progress));
+}
+
+/** Runs `command` and escapes the message of an error that leaves it, one line at a time. A usage error stays a usage error. */
+export async function withEscapedErrors<T>(command: () => Promise<T>): Promise<T> {
   try {
-    return await dispatchPackageCommand(values, packages, sources, print, progress);
+    return await command();
   } catch (error) {
-    if (error instanceof CliUsageError || !(error instanceof Error)) throw error;
-    throw new Error(escapedLines(error.message).join("\n"), { cause: error });
+    if (!(error instanceof Error)) throw error;
+    const message = escapedLines(error.message).join("\n");
+    throw error instanceof CliUsageError ? new CliUsageError(message) : new Error(message, { cause: error });
   }
 }
 

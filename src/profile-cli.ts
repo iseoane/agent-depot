@@ -23,7 +23,8 @@ export async function runProfileExport(values: readonly string[], operations: So
     homeDirectory,
     ...(packageOperations === undefined ? {} : { packageOperations }),
   }));
-  for (const line of plan.preview) diagnostic(line);
+  // Sources and Hosts write these texts; the exported JSON keeps them as they are.
+  for (const line of plan.preview) diagnostic(escapeControlText(line));
   requireProfileExportSelection(plan.profile);
   const content = serializeProfile(plan.profile);
   if (out === undefined) output(content.trimEnd());

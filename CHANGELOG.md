@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The preview of `export`, and the errors of `install` and `uninstall`, such as the refusal of a Skill that a Package provides, print control characters as visible escapes. The exported JSON keeps the original text.
+
 ## [0.8.1] - 2026-12-24
 
 ### Added

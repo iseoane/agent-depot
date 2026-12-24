@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -37,6 +37,17 @@ import { directoryLink } from "./link-helpers.js";
 const PSTACK_FIXTURE = path.resolve("tests", "fixtures", "packages", "pstack");
 const BUNDLE_OWNED_PATH = "plugins/pstack/skills/poteto-mode";
 const LOOSE_PATH = "loose/loose-skill";
+
+/** A Package name that reorders the line, opens a CSI, clears the screen and adds a line of its own. */
+const HOSTILE_PACKAGE_NAME = "good\u202eevil\u009bx\u001b[2J\nInstalled";
+/** The end of the refusal, with one visible escape for each of those characters. */
+const SHOWN_REFUSAL = String.raw`is provided by the pi Package "good\u202eevil\x9bx\x1b[2J\nInstalled"; it cannot be installed, adopted, or removed as a loose Skill, and no path was changed`;
+
+/** Renames the Pi bundle at the fixture's Source root. */
+async function renamePiBundle(root: string, name: string): Promise<void> {
+  const file = path.join(root, "package.json");
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")) as object, name }));
+}
 
 /** No Source content: the state before the bundle exists. */
 const emptyAccess: SourceContentAccess = { readSnapshot: async () => [] };
@@ -366,6 +377,7 @@ test("removing a bundle-owned unmanaged Skill or link is refused and changes not
 test("the CLI uninstall refuses a bundle-owned unmanaged path through the registered Source", async () => {
   await withFixture("ad-pkg-owned-uninstall-", async ({ home, root, files }) => {
     const url = "https://github.com/example/pstack.git";
+    await renamePiBundle(root, HOSTILE_PACKAGE_NAME);
     await git(["init", "--initial-branch=main", root]);
     await git(["-C", root, "add", "."]);
     await git(["-C", root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "fixture"]);
@@ -386,14 +398,14 @@ test("the CLI uninstall refuses a bundle-owned unmanaged path through the regist
       }).refresh(source);
       const operations = createSourceOperations({ homeDirectory: home, statePath: path.join(fixtureStateDirectory(home), "sources.json") });
       await operations.addGitSource(url);
-      await recordSelections(home, selectionsFor(files, source));
+      await recordSelections(home, selectionsFor(files, source).filter((selection) => selection.host === "pi"));
       const skill = path.join(home, ".agents", "skills", "poteto-mode");
       await writeSkill(skill, "poteto-mode");
 
       const errors: string[] = [];
       const dependencies = { homeDirectory: home, operations, stdout: () => undefined, stderr: (line: string) => errors.push(line) };
       assert.equal(await runCli(["uninstall", "--unmanaged-skill", skill, "--yes"], dependencies), 1);
-      assert.match(errors.join("\n"), /Package-owned Skill "poteto-mode"/);
+      assert.equal(errors.join("\n"), `Error: Package-owned Skill "poteto-mode" ${SHOWN_REFUSAL}`);
       assert.equal((await lstat(skill)).isDirectory(), true);
     } finally {
       if (previousCacheHome === undefined) delete process.env.XDG_CACHE_HOME;
@@ -459,5 +471,25 @@ test("a selected Package discovered after the install preview blocks execution a
     );
     assert.equal(persisted, false);
     await assert.rejects(lstat(path.join(home, ".agents", "skills", "poteto-mode")), /ENOENT/);
+  });
+});
+
+test("a CLI install shows the refusal with each control character of the Package name escaped once", async () => {
+  await withFixture("ad-pkg-owned-cli-hostile-", async ({ home, root, access, operations, files }) => {
+    await renamePiBundle(root, HOSTILE_PACKAGE_NAME);
+    await recordSelections(home, selectionsFor(files).filter((selection) => selection.host === "pi"));
+    const dependencies = cliDependencies(home, operations, access);
+
+    assert.equal(await cliInstall(dependencies, BUNDLE_OWNED_PATH), 1);
+    assert.equal(dependencies.errors.join("\n"), `Error: Package-owned Skill "${BUNDLE_OWNED_PATH}" ${SHOWN_REFUSAL}`);
+  });
+});
+
+test("a CLI usage error that quotes a path escapes its control characters", async () => {
+  await withFixture("ad-pkg-owned-cli-usage-", async ({ home, access, operations }) => {
+    const dependencies = cliDependencies(home, operations, access);
+    const skill = "/tmp/a\u202eb";
+    assert.equal(await runCli(["uninstall", "--unmanaged-skill", skill, "--unmanaged-skill", skill], dependencies), 1);
+    assert.equal(dependencies.errors.join("\n"), String.raw`Error: Duplicate --unmanaged-skill path "/tmp/a\u202eb"`);
   });
 });
