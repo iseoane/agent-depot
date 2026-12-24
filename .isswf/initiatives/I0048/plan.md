@@ -12,7 +12,7 @@ Integration: initiative-branch
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Integrate after review V001 passes and the Windows CI job is green.
+- Next step: Integrate; review V003 passed, waiting for the Windows CI job on the exact head.
 
 ### Acceptance
 
