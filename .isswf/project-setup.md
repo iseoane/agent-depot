@@ -31,6 +31,7 @@ in the selection file only for an explicit `--agent pi` dispatch.
 - Cleanup after merge: delete the merged branch on `origin` and locally, and remove its worktree if any. Before deleting, confirm the PR is MERGED and the branch content is in `main` (`git cherry`/`--merged`).
 - Review budget: up to 3 review rounds per functional unit with up to 2 correction cycles (ceiling, not mandatory rounds); beyond that, stop for an explicit extension.
 - Checks: `pnpm typecheck`, `pnpm lint`, `pnpm test`; CI `.github/workflows/ci.yml` on the PR head.
+- Windows before integration (operator 2026-12-24, retrospective I0047 S4): when a job changes how paths or files are built, named, moved or deleted, in the product or in its tests, run `gh workflow run ci.yml --ref <job branch>` and require its `windows` job green before integrating the job. Local checks run on Linux only.
 
 ## Worktrees
 

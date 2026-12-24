@@ -130,13 +130,13 @@ Integration: initiative-branch
 
 ## J007
 
-- Status: in-progress
+- Status: completed
 - Size: S (one name format and one test server, both for Windows)
 - Objective: The light copies work on Windows: Git no longer refuses their ref names as too long, and the tests that serve a repository over dumb HTTP run there.
 - Depends on: J005
 - Brief: [brief-r1.md](jobs/J007/brief-r1.md)
 - Blocker: None.
-- Next step: Integrate; review V001 passed.
+- Next step: None.
 
 ### Acceptance
 
@@ -145,11 +145,32 @@ Integration: initiative-branch
 
 ### Evidence
 
+- Merged into initiative/I0047; review V001 passed; job tier passed at 3210856f7c7277bec237bc085ae79b9e548efa0c (1898 passed, 0 failed, 8 skipped)
+- CI run 51462865418 of the initiative branch at 3bd3cfae27ba6581106cee595bdad03f88474ec9 passed every job, Windows included
+
+## J008
+
+- Status: in-progress
+- Size: M (two small related flows of Git Sources: the failure with an old Git and the manifest install)
+- Objective: A Git too old for the light copies is named with the version Agent Depot needs, and a manifest install refreshes each Source once instead of once per Skill.
+- Depends on: J007
+- Brief: [brief-r1.md](jobs/J008/brief-r1.md)
+- Blocker: None.
+- Next step: Implement in the job worktree, then review.
+
+### Acceptance
+
+- When Git refuses an option Agent Depot uses and its version is older than 2.29, the error names the installed version and the one needed; other failures keep their message and start no extra process.
+- Both READMEs state that Git 2.29 or later is required for Git Sources.
+- `install --manifest --yes` refreshes each Source and ref once, however many Skills use it; two refs of one Source are still refreshed separately, and a failed refresh still stops the install.
+
+### Evidence
+
 - None.
 
 ## Proposals
 
-- `install --manifest` refreshes the same Source once per selection (`src/cli.ts`, `resolveManifestSelections`); refreshing each Source once would save most of that time.
+- `install --manifest` refreshes the same Source once per selection (`src/cli.ts`, `resolveManifestSelections`); refreshing each Source once would save most of that time. Accepted 2026-12-24 by the operator; I0047 J008: "ok a lo del manifest", "Y hazlas ya".
 
 ## Decisions
 
@@ -163,3 +184,5 @@ Integration: initiative-branch
 - 2026-12-23: Coordinator: J004's acceptance named only unversioned Packages, but a Pi Package whose new commit keeps its version needs the history too (`assessUpdate`); objective and acceptance corrected before the brief.
 - 2026-12-23: Operator: "Después de integrar todo y las comprobaciónes saca release minor". This grants the 0.8.0 release (the next minor after 0.7.0) once the initiative pull request is merged and its checks are green, following `docs/releasing.md`. The retrospective still runs before that pull request.
 - 2026-12-24: Coordinator: a manual CI run of `initiative/I0047` at 01c9dde69db9b03aa918935f3cdc67ceced9b075 (run 51460108113), before opening the pull request, passed every job except Windows, where 21 tests failed. Two causes: ref names that make a path longer than Windows accepts (product, J003) and a test server that builds file paths from `\`-normalized URLs (tests, J003 and J004). J007 corrects both under the initiative start.
+- Operator 2026-12-24: retrospective accepted. Record .isswf/retrospectives/I0047.md; asked which proposals to apply and what to do with the `install --manifest` item. Answer: "La 3 deberían estar resueltas, admito todas las demás, y ok a lo del manifest", then "Y hazlas ya". S1, S2, the manifest item and the coordinator's proposal S4 (Windows CI before integrating jobs that touch paths or files) are done now, before the pull request; S3 is discarded because isSWF#85 and #88 are closed as completed since 2026-12-20.
+- 2026-12-24: Coordinator: the minimum is Git 2.29. Git's documentation at tag v2.28.0 has no `fetch --stdin` and no `--no-write-fetch-head`, and at v2.29.0 has both; every light copy refresh uses them. Newer versions that ignore `GIT_NO_LAZY_FETCH` (before 2.45, except security backports) stay supported: J003 and J004 already handle them.
