@@ -1,5 +1,5 @@
 import { escapeControlText } from "./control-text.js";
-import { MCP_HOSTS, type McpHost, type McpOperations, type McpPlan } from "./mcp-flow.js";
+import { describeMcpPlan, MCP_HOSTS, type McpHost, type McpOperations, type McpPlan } from "./mcp-flow.js";
 import { commandLine } from "./preview-model.js";
 import { CliUsageError } from "./usage-error.js";
 
@@ -53,25 +53,13 @@ export async function runMcpCommand(
 }
 
 async function confirmAndRun(plan: McpPlan, confirmed: boolean, mcp: McpOperations, output: (line: string) => void): Promise<number> {
-  describePlan(plan, output);
+  describeMcpPlan(plan).forEach((line) => output(line));
   if (!confirmed) {
     throw new Error(`MCP server ${plan.action} not confirmed; rerun with --yes after reviewing the preview`);
   }
   const result = await mcp.execute(plan, true);
   output(`MCP server ${plan.name}: ${result.status === "failed" ? `failed: ${result.reason}` : result.status}`);
   return result.status === "failed" ? 1 : 0;
-}
-
-/** Names the server, Host and variable names; never a variable value. */
-function describePlan(plan: McpPlan, output: (line: string) => void): void {
-  output(`MCP server ${plan.action} preview: ${plan.name}`);
-  output(`  Host: ${plan.host} (user scope)`);
-  if (plan.action === "install") {
-    output(`  Source: ${plan.sourceId}`);
-    output(`  ${plan.server.transport === "stdio" ? "Command" : "URL"}: ${plan.server.target}`);
-    output(`  Variables: ${plan.server.variables.length === 0 ? "none" : plan.server.variables.join(", ")}`);
-  }
-  output("  Risk: executable: the Host starts this MCP server and sends it what the agent passes; review its command or URL");
 }
 
 function parseArgs(args: readonly string[], positionalCount: number, allowConfirmation: boolean): ParsedArgs {

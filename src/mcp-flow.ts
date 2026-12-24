@@ -51,6 +51,20 @@ export interface McpOperations {
   status(name: string, host: McpHost): Promise<McpInstalledState>;
 }
 
+/** Preview lines, shared by the CLI and the TUI. Names the server, Host and variable names; never a variable value. */
+export function describeMcpPlan(plan: McpPlan): readonly string[] {
+  return [
+    `MCP server ${plan.action} preview: ${plan.name}`,
+    `  Host: ${plan.host} (user scope)`,
+    ...(plan.action === "install" ? [
+      `  Source: ${plan.sourceId}`,
+      `  ${plan.server.transport === "stdio" ? "Command" : "URL"}: ${plan.server.target}`,
+      `  Variables: ${plan.server.variables.length === 0 ? "none" : plan.server.variables.join(", ")}`,
+    ] : []),
+    "  Risk: executable: the Host starts this MCP server and sends it what the agent passes; review its command or URL",
+  ];
+}
+
 export function createMcpOperations(environment: McpEnvironment = {}): McpOperations {
   const runner = environment.runner ?? runProcess;
   const contentAccess = environment.sourceContentAccess ?? createSourceContentAccess();
