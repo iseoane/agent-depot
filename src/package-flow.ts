@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { sameAppVersion } from "./app-version.js";
+import { escapeControlText } from "./control-text.js";
 import { createPortableExecutableResolver } from "./executable-resolution.js";
 import { readMcpHookFiles, type McpHookFiles } from "./package-approval-files.js";
 import { claudeMarketplaceName, discoverBundlesInSnapshot } from "./package-bundles.js";
@@ -119,6 +120,8 @@ interface DerivedPlan {
   readonly digest: string;
   readonly bundle: DerivedBundle;
   readonly available?: PackageVersionEvidence;
+  /** Why this plan must be neither approved nor run. */
+  readonly refusal?: string;
 }
 
 interface OutcomeContext {
@@ -219,7 +222,11 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
         .map((argv) => toCommand(argv, action)),
     );
     // Only Host commands install MCP servers and hooks.
-    const mcpHooks = commands.length === 0 ? undefined : await readBundleMcpHookFiles(bundle, brief);
+    const read = commands.length === 0 ? undefined : await readBundleMcpHookFiles(bundle, brief);
+    const mcpHooks = read === undefined || "unreadable" in read ? undefined : read;
+    const refusal = read !== undefined && "unreadable" in read
+      ? unreadableReason(bundle.descriptor, read.unreadable)
+      : undefined;
     const origin: PackagePlanOrigin = Object.freeze({
       manifestDigest: bundle.descriptor.manifestDigest,
       installId: hostInstallId(bundle.descriptor, selection, view, bundle.marketplace),
@@ -247,6 +254,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       digest: packageApprovalDigest(declaration),
       bundle,
       ...(bundle.available === undefined ? {} : { available: bundle.available }),
+      ...(refusal === undefined ? {} : { refusal }),
     });
   }
 
@@ -299,7 +307,11 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     const source = refresh ? await refreshSourceFor(selection) : await resolveSourceFor(selection.source);
     const bundle = await deriveBundle(selection, source);
     await assertNoPortableSkillConflicts(bundle.descriptor, selection.source, action);
-    return await planFromBundle(selection, action, bundle, await readHostView());
+    const derived = await planFromBundle(selection, action, bundle, await readHostView());
+    if (derived.refusal !== undefined) {
+      throw new PackagePlanError(`${derived.refusal}. Nothing was approved or run.`);
+    }
+    return derived;
   }
 
   /** Without `downloadHistory` the inspection stays offline and may not know whether the commits are ordered. */
@@ -308,6 +320,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     let drift: string | undefined;
     let approval: PackageApprovalStatus = "needs approval";
     let installId: string | undefined;
+    let approvalReason: string | undefined;
     const view = await readHostView();
     try {
       bundle = await deriveBundle(selection, await resolveSourceFor(selection.source));
@@ -317,7 +330,9 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     if (bundle !== undefined) {
       try {
         const derived = await planFromBundle(selection, "install", bundle, view, { brief: true });
-        approval = await state.approvalStatus(derived.digest);
+        approvalReason = derived.refusal;
+        // An earlier receipt says nothing about files that cannot be read now.
+        if (approvalReason === undefined) approval = await state.approvalStatus(derived.digest);
         installId = derived.plan.origin.installId;
       } catch (error) {
         drift ??= reasonOf(error);
@@ -346,6 +361,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       ...(bundle?.resolvedCommit === undefined ? {} : { availableCommit: bundle.resolvedCommit }),
       ...(installedCommitIsAncestor === undefined ? {} : { installedCommitIsAncestor }),
       approval,
+      ...(approvalReason === undefined ? {} : { approvalReason }),
       ...((drift ?? identityDrift) === undefined ? {} : { drift: drift ?? identityDrift }),
     });
   }
@@ -663,6 +679,16 @@ function marketplaceResolution(
   }
   const name = claudeMarketplaceName(raw);
   return Object.freeze(name === undefined ? {} : { marketplaceName: name });
+}
+
+/** One line with control characters escaped: the path, the name and the failure come from the Source or Git. */
+function unreadableReason(
+  descriptor: BundleDescriptor,
+  unreadable: { readonly path: string; readonly reason: string },
+): string {
+  return escapeControlText(
+    `The MCP or hook file ${JSON.stringify(unreadable.path)} of Package ${JSON.stringify(descriptor.name)} cannot be read: ${unreadable.reason.replace(/\s+/gu, " ").trim()}`,
+  );
 }
 
 function declarationFor(

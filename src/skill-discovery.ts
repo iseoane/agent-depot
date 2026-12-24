@@ -714,6 +714,7 @@ async function readDirectorySnapshot(
   return Object.freeze(files);
 }
 
+/** `readFileBytes` over a directory, with the outcomes of a Git Source. */
 async function readDirectoryFileBytes(
   root: string,
   relativePath: string,
@@ -723,8 +724,19 @@ async function readDirectoryFileBytes(
   let current = root;
   for (const [index, segment] of segments.entries()) {
     current = path.join(current, segment);
-    const kind = await safePathKind(current);
-    if (kind !== (index === segments.length - 1 ? "file" : "directory")) return undefined;
+    const information = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (information === undefined) return undefined;
+    if (index < segments.length - 1) {
+      if (information.isSymbolicLink()) throw new Error(`${JSON.stringify(segments.slice(0, index + 1).join("/"))} is a symbolic link`);
+      if (!information.isDirectory()) return undefined;
+    } else if (!information.isFile()) {
+      throw new Error("it is not a regular file");
+    } else if (information.size > SKILL_TREE_LIMITS.maxFileBytes) {
+      throw new Error(oversizedFileMessage("Source file", relativePath, information.size, SKILL_TREE_LIMITS.maxFileBytes));
+    }
   }
   return readBinaryFile(current);
 }

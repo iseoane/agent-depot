@@ -1110,18 +1110,35 @@ export class GitSourceSnapshotAccess {
   }
 
   /**
-   * One file's exact bytes at `path`, or undefined when the commit has no such file. With `brief` a missing
-   * content is downloaded without a prompt and with a short wait.
+   * One file's exact bytes at `path`, or undefined when the commit has no such file. Fails for a path that
+   * exists but is no regular file or reaches through a link or submodule, and for contents it cannot get.
+   * With `brief` a missing content is downloaded without a prompt and with a short wait.
    */
   async readFileBytes(source: GitSource, path: string, { brief = false } = {}): Promise<Uint8Array | undefined> {
     const safePath = validateSkillDirectoryPath(path);
     const destination = await this.requireMirror(source);
     const commit = await this.readResolvedCommit(source);
-    const entry = await this.treeEntry(destination, commit, safePath);
-    if (entry === undefined || !isRegularFile(entry)) return undefined;
-    const size = brief
-      ? (await this.optionalBlobSizes(source, destination, [entry.objectId])).get(entry.objectId)
-      : (await this.withBlobSizes(source, destination, [entry]))[0]!.size;
+    const segments = safePath.split("/");
+    let entry: TreeEntry | undefined;
+    for (let depth = 1; depth <= segments.length; depth += 1) {
+      const prefix = segments.slice(0, depth).join("/");
+      entry = await this.treeEntry(destination, commit, prefix);
+      if (entry === undefined) return undefined;
+      if (depth === segments.length) break;
+      // A Host follows a link or fills a submodule, so what lies below is unknown here.
+      if (entry.mode === "120000") throw new Error(`${JSON.stringify(prefix)} is a symbolic link`);
+      if (entry.type === "commit") throw new Error(`${JSON.stringify(prefix)} is a submodule`);
+      if (entry.type !== "tree") return undefined;
+    }
+    if (entry === undefined || !isRegularFile(entry)) throw new Error("it is not a regular file");
+    let size: number | undefined;
+    try {
+      size = brief
+        ? (await this.optionalBlobSizes(source, destination, [entry.objectId])).get(entry.objectId)
+        : (await this.withBlobSizes(source, destination, [entry]))[0]!.size;
+    } catch (error) {
+      throw new Error(`its contents could not be downloaded (${asError(error).message})`, { cause: error });
+    }
     if (size === undefined) throw new Error("its contents could not be downloaded");
     assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
     return await this.readBinary([

@@ -112,6 +112,8 @@ export interface PackageInspection {
    */
   readonly installedCommitIsAncestor?: CommitAncestry;
   readonly approval: "approved" | "needs approval";
+  /** Why the current declaration cannot be approved. */
+  readonly approvalReason?: string;
   readonly updateReason?: string;
   readonly drift?: string;
 }
