@@ -84,7 +84,6 @@ export interface PackageRow {
   readonly updateReason?: string;
   readonly status: PackageRowStatus;
   readonly drift?: string;
-  /** Already escaped. */
   readonly approvalReason?: string;
 }
 

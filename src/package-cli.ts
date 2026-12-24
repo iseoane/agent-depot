@@ -1,6 +1,6 @@
 import { sourceIdForUrl } from "./git-source.js";
 import { escapeControlText } from "./control-text.js";
-import { PACKAGE_HOSTS, bundleRoot, describeCoordinates, describeSelectionCoordinate, displayRoot, formatPackageSelection, selectionKey, sourceToken, componentMemberList, type BundleDescriptor, type InstalledBundleEvidence, type InstalledPackage, type PackageAction, type PackageComponent, type PackageComponentEffect, type PackageHost, type PackageInspection, type PackageLifecyclePlan, type PackageLifecycleResult, type PackageSelection, type PackageUpdateCheck, type PackageVersionEvidence } from "./package-model.js";
+import { PACKAGE_HOSTS, bundleRoot, describeCoordinates, describeSelectionCoordinate, displayRoot, formatPackageSelection, onOneLine, quoteName, selectionKey, sourceToken, componentMemberList, type BundleDescriptor, type InstalledBundleEvidence, type InstalledPackage, type PackageAction, type PackageComponent, type PackageComponentEffect, type PackageHost, type PackageInspection, type PackageLifecyclePlan, type PackageLifecycleResult, type PackageSelection, type PackageUpdateCheck, type PackageVersionEvidence } from "./package-model.js";
 import type { PackageOperations } from "./package-flow.js";
 import { NO_PROGRESS, type Progress } from "./progress.js";
 import type { ProjectSource } from "./project-manifest.js";
@@ -33,18 +33,54 @@ interface ResolvedSource {
   readonly projectSource: ProjectSource;
 }
 
+/**
+ * Names, paths, versions and messages come from a Source or a Host, so what leaves this command is escaped here, once: each line,
+ * and the message of an error. The functions below hand over plain text.
+ */
 export async function runPackageCommand(
   values: readonly string[],
   packages: PackageOperations,
   sources: SourceOperations,
-  output: (line: string) => void,
+  print: (line: string) => void,
   progress: Progress = NO_PROGRESS,
 ): Promise<number> {
+  try {
+    return await dispatchPackageCommand(values, packages, sources, print, progress);
+  } catch (error) {
+    if (error instanceof CliUsageError || !(error instanceof Error)) throw error;
+    throw new Error(escapedLines(error.message).join("\n"), { cause: error });
+  }
+}
+
+/** Text that may span lines, such as Host or Git output, one escaped line at a time. A selection in it goes through `onOneLine`. */
+function escapedLines(text: string): string[] {
+  return text.split(/\r?\n/u).map((line) => escapeControlText(line.replaceAll("\t", "  ")));
+}
+
+/** Prints text from a Source or a Host escaped, on as many lines as it has. */
+export function printEscapedText(text: string, print: (line: string) => void): void {
+  escapedLines(text).forEach((line) => print(line));
+}
+
+/** `Package <selection>: <text>`, where the text may span lines. */
+export function printPackageLine(selection: PackageSelection, text: string, print: (line: string) => void): void {
+  printEscapedText(`Package ${onOneLine(formatPackageSelection(selection))}: ${text}`, print);
+}
+
+async function dispatchPackageCommand(
+  values: readonly string[],
+  packages: PackageOperations,
+  sources: SourceOperations,
+  print: (line: string) => void,
+  progress: Progress,
+): Promise<number> {
+  const output = (line: string): void => print(escapeControlText(line));
   const [command, ...args] = values;
   if (command === "list") {
     requireNoArgs(args, "package list");
     for (const record of await packages.list()) {
-      output(formatPackageRecord(record));
+      // The tabs between the fields are ours.
+      print(formatPackageRecord(record).map(escapeControlText).join("\t"));
     }
     return 0;
   }
@@ -72,7 +108,7 @@ export async function runPackageCommand(
     }
     const selection = await resolveSelection(parsed, packages, sources);
     const plan = await planWithRefresh(packages, selection, action, progress);
-    describeLifecyclePlan(plan, await packages.approvalStatus(selection, action), output);
+    describeLifecyclePlan(plan, await packages.approvalStatus(selection, action), print);
     await packages.approve(selection, action);
     output(`Approved Package ${action}: ${formatPackageSelection(selection)}`);
     return 0;
@@ -82,15 +118,15 @@ export async function runPackageCommand(
     const selection = await resolveSelection(parsed, packages, sources);
     const plan = await planWithRefresh(packages, selection, command, progress);
     const approval = await packages.approvalStatus(selection, command);
-    describeLifecyclePlan(plan, approval, output);
+    describeLifecyclePlan(plan, approval, print);
     if (approval !== "approved") {
-      throw new Error(`Package ${command} needs approval; run package approve ${formatPackageSelection(selection)} --host ${selection.host} --action ${command} after reviewing the preview`);
+      throw new Error(`Package ${command} needs approval; run package approve ${onOneLine(formatPackageSelection(selection))} --host ${selection.host} --action ${command} after reviewing the preview`);
     }
     if (!parsed.confirmed) {
       throw new Error(`Package ${command} not confirmed; rerun with --yes after reviewing the preview`);
     }
     const result = await progress.run(`${command === "install" ? "Installing" : command === "update" ? "Updating" : "Uninstalling"} Package ${formatPackageSelection(selection)}`, () => packages.executeLifecycle(plan, true));
-    output(`Package ${formatPackageSelection(selection)}: ${describePackageResult(result)}`);
+    printPackageLine(selection, describePackageResult(result), print);
     return packageResultSucceeded(result) ? 0 : 1;
   }
   if (command === "forget") {
@@ -134,7 +170,7 @@ export function describePackageUpdateCheck(check: PackageUpdateCheck): string {
   const reason = check.reason === undefined ? "" : `; ${check.reason}`;
   const installed = check.observed === undefined ? "unknown (host evidence unavailable)" : describeEvidence(check.observed);
   const commit = check.available?.kind === "manifest-version" && check.availableCommit !== undefined ? `; commit ${check.availableCommit}` : "";
-  return `Package ${formatPackageSelection(check.installed.selection)}: ${check.status}; available ${available}${commit}${reason}; host ${installed}`;
+  return `${check.status}; available ${available}${commit}${reason}; host ${installed}`;
 }
 
 export function describePackageResult(result: PackageLifecycleResult): string {
@@ -373,9 +409,9 @@ function formatDescriptorSelection(sourceId: string, descriptor: BundleDescripto
   return `${sourceId}::${describeSelectionCoordinate(descriptor.coordinates)}`;
 }
 
-function formatPackageRecord(record: InstalledPackage): string {
+function formatPackageRecord(record: InstalledPackage): string[] {
   const verified = record.verified === undefined ? "unknown" : describeVersion(record.verified);
-  return `Package ${formatPackageSelection(record.selection)}\tinstallId=${record.installId}\tverified=${verified}\tverifiedAt=${record.verifiedAt}`;
+  return [`Package ${formatPackageSelection(record.selection)}`, `installId=${record.installId}`, `verified=${verified}`, `verifiedAt=${record.verifiedAt}`];
 }
 
 function describeInspection(
@@ -387,7 +423,6 @@ function describeInspection(
   output(`  installed: ${describeEvidence(inspection.installed)}`);
   output(`  available: ${inspection.available === undefined ? "unknown" : describeVersion(inspection.available)}${inspection.availableCommit === undefined || inspection.available?.kind === "git-commit" ? "" : `; commit ${inspection.availableCommit}`}`);
   if (inspection.updateReason !== undefined) output(`  update: ${inspection.updateReason}`);
-  // The reason arrives escaped.
   output(`  approval: ${inspection.approval}${inspection.approvalReason === undefined ? "" : ` (${inspection.approvalReason})`}`);
   if (inspection.drift !== undefined) {
     output(`  drift: ${inspection.drift}`);
@@ -397,25 +432,27 @@ function describeInspection(
   }
 }
 
+/** Prints the preview the user approves, each line escaped. */
 export function describeLifecyclePlan(
   plan: PackageLifecyclePlan,
   approval: "approved" | "needs approval",
-  output: (line: string) => void,
+  print: (line: string) => void,
 ): void {
+  const output = (line: string): void => print(escapeControlText(line));
   output(`Package ${plan.action} preview: ${formatPackageSelection(plan.selection)}`);
   output(`  approval: ${approval}`);
   output(`  origin: installId=${plan.origin.installId}; manifest=${plan.origin.manifestDigest}; commit=${plan.origin.resolvedCommit ?? "unknown"}`);
   describeDescriptor(plan.descriptor, output, "  ");
   if (plan.mcpHookFiles !== undefined) {
     output(`  other files the approval covers (${plan.mcpHookFiles.length}):`);
-    for (const file of plan.mcpHookFiles) output(`    ${escapeControlText(file)}`);
+    for (const file of plan.mcpHookFiles) output(`    ${file}`);
   }
   output(`  host commands (${plan.commands.length}):`);
   if (plan.commands.length === 0) {
     output("    none");
   }
   for (const [index, command] of plan.commands.entries()) {
-    output(`    [${index}] purpose=${command.purpose}; argv=${JSON.stringify([command.executable, ...command.args])}; resolved=${command.resolvedPath ?? "unresolved"}; summary=${command.summary}`);
+    output(`    [${index}] purpose=${command.purpose}; argv=[${[command.executable, ...command.args].map(quoteName).join(",")}]; resolved=${command.resolvedPath ?? "unresolved"}; summary=${command.summary}`);
   }
   output(`  affects (${plan.affects.length}):`);
   for (const coordinate of plan.affects) {
@@ -427,17 +464,15 @@ export function describeLifecyclePlan(
     output("  host state already satisfies this action; execution will run no host command");
   }
   for (const warning of plan.warnings) {
-    output(`  warning: ${escapeControlText(warning)}`);
+    output(`  warning: ${warning}`);
   }
 }
 
 function describeDescriptor(
   descriptor: BundleDescriptor,
-  print: (line: string) => void,
+  output: (line: string) => void,
   indent: string,
 ): void {
-  // Names, paths and warnings come from the Source.
-  const output = (line: string): void => print(escapeControlText(line));
   output(`${indent}descriptor: ${descriptor.name}; host=${descriptor.host}; coordinates=${describeCoordinates(descriptor.coordinates)}`);
   output(`${indent}version: ${descriptor.version === undefined ? "unknown" : describeVersion(descriptor.version)}`);
   output(`${indent}manifest digest: ${descriptor.manifestDigest}`);
@@ -470,7 +505,7 @@ function describeComponent(component: PackageComponent): string {
 
 function describeVersion(version: PackageVersionEvidence): string {
   return version.kind === "manifest-version"
-    ? `${version.version} (${version.declaredBy})`
+    ? `${onOneLine(version.version)} (${version.declaredBy})`
     : `commit ${version.commit}`;
 }
 
@@ -479,7 +514,7 @@ function describeEvidence(evidence: InstalledBundleEvidence): string {
     case "installed": {
       if (evidence.version !== undefined) {
         const qualifier = evidence.reason === undefined ? "" : " (HEAD; local changes)";
-        return `installed ${evidence.version}${evidence.commit === undefined ? "" : ` (commit ${evidence.commit})`}${qualifier}`;
+        return `installed ${onOneLine(evidence.version)}${evidence.commit === undefined ? "" : ` (commit ${evidence.commit})`}${qualifier}`;
       }
       if (evidence.commit !== undefined) {
         return `installed commit ${evidence.commit}`;

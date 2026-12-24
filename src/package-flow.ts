@@ -2,7 +2,6 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { sameAppVersion } from "./app-version.js";
-import { escapeControlText } from "./control-text.js";
 import { createPortableExecutableResolver } from "./executable-resolution.js";
 import { readMcpHookFiles, type McpHookFiles } from "./package-approval-files.js";
 import { claudeMarketplaceName, discoverBundlesInSnapshot } from "./package-bundles.js";
@@ -43,6 +42,7 @@ import {
   type PackageSelection,
   type PackageUpdateCheck,
   type PackageVersionEvidence,
+  quoteName,
 } from "./package-model.js";
 import {
   defaultPackageStateDirectory,
@@ -293,8 +293,8 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       return;
     }
     throw new PackagePlanError(
-      `The ${descriptor.host} Package ${JSON.stringify(descriptor.name)} would duplicate ${conflicts.length === 1 ? "a Skill" : "Skills"} ` +
-      `already managed as portable installations (${conflicts.map(conflict => JSON.stringify(conflict.path)).join(", ")}); ` +
+      `The ${descriptor.host} Package ${quoteName(descriptor.name)} would duplicate ${conflicts.length === 1 ? "a Skill" : "Skills"} ` +
+      `already managed as portable installations (${conflicts.map(conflict => quoteName(conflict.path)).join(", ")}); ` +
       "forget those installations first. No path was changed.",
     );
   }
@@ -681,14 +681,12 @@ function marketplaceResolution(
   return Object.freeze(name === undefined ? {} : { marketplaceName: name });
 }
 
-/** One line with control characters escaped: the path, the name and the failure come from the Source or Git. */
+/** One line of plain text: the path, the name and the failure come from the Source or Git, and the view that shows it escapes it. */
 function unreadableReason(
   descriptor: BundleDescriptor,
   unreadable: { readonly path: string; readonly reason: string },
 ): string {
-  return escapeControlText(
-    `The file ${JSON.stringify(unreadable.path)} of Package ${JSON.stringify(descriptor.name)} cannot be read: ${unreadable.reason.replace(/\s+/gu, " ").trim()}`,
-  );
+  return `The file ${quoteName(unreadable.path)} of Package ${quoteName(descriptor.name)} cannot be read: ${unreadable.reason.replace(/\s+/gu, " ").trim()}`;
 }
 
 function declarationFor(

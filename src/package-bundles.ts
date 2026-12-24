@@ -9,6 +9,7 @@ import {
   type PackageComponentOwnership,
   type PackageHost,
   type PackageVersionEvidence,
+  quoteName,
 } from "./package-model.js";
 import { pluginRootForPath } from "./git-source.js";
 import { pluginMembers } from "./package-plugin-members.js";
@@ -197,7 +198,7 @@ export function discoverBundlesInSnapshot(
     }
     const descriptor = parseClaudePluginManifest(raw, pluginRoot, files);
     descriptors.push({ ...withWarnings(descriptor, [
-      `Claude plugin ${JSON.stringify(pluginRoot)} has no in-repo marketplace binding; it is not installable`,
+      `Claude plugin ${quoteName(pluginRoot)} has no in-repo marketplace binding; it is not installable`,
     ]), installable: false });
   }
 
@@ -397,14 +398,14 @@ function buildMarketplaceDescriptor(
   if (resolution.kind === "command") {
     return marketplaceOnlyDescriptor({
       entry, entryName, marketplaceRoot, marketplaceRaw,
-      warnings: [`marketplace entry ${JSON.stringify(entryName)} uses a command source, which Agent Depot will not run; it is not installable`],
+      warnings: [`marketplace entry ${quoteName(entryName)} uses a command source, which Agent Depot will not run; it is not installable`],
       installable: false,
     });
   }
   if (resolution.kind === "external") {
     return marketplaceOnlyDescriptor({
       entry, entryName, marketplaceRoot, marketplaceRaw,
-      warnings: [`marketplace entry ${JSON.stringify(entryName)} points outside the registered repository; it is not installable`],
+      warnings: [`marketplace entry ${quoteName(entryName)} points outside the registered repository; it is not installable`],
       installable: false,
     });
   }
@@ -414,7 +415,7 @@ function buildMarketplaceDescriptor(
   if (pluginRaw === undefined) {
     return marketplaceOnlyDescriptor({
       entry, entryName, marketplaceRoot, marketplaceRaw,
-      warnings: [`marketplace entry ${JSON.stringify(entryName)} has no plugin manifest at ${manifestPathFor(pluginRoot, ".claude-plugin/plugin.json")}`],
+      warnings: [`marketplace entry ${quoteName(entryName)} has no plugin manifest at ${manifestPathFor(pluginRoot, ".claude-plugin/plugin.json")}`],
       installable: true,
       // The snapshot leaves out a manifest that is a link or lies in an excluded directory; the Host still reads it.
       mcpHookFileCandidates: [
@@ -427,7 +428,7 @@ function buildMarketplaceDescriptor(
   const plugin = parseClaudePluginManifest(pluginRaw, pluginRoot, files);
   const warnings: string[] = [...plugin.warnings];
   if (plugin.name !== entryName) {
-    warnings.push(`marketplace entry name ${JSON.stringify(entryName)} differs from plugin manifest name ${JSON.stringify(plugin.name)}`);
+    warnings.push(`marketplace entry name ${quoteName(entryName)} differs from plugin manifest name ${quoteName(plugin.name)}`);
   }
   const entryVersion = manifestVersionEvidence(entry.version, "marketplace-entry");
   const version = plugin.version ?? entryVersion;
