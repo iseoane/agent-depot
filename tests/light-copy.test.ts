@@ -969,3 +969,129 @@ test("a Git that fails when asked for contents the copy lacks does not hide the 
     assert.deepEqual(files.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
   });
 });
+
+const APPROVAL_FILES: Readonly<Record<string, string>> = {
+  ".claude-plugin/marketplace.json": JSON.stringify({
+    name: "market",
+    plugins: [
+      { name: "p", source: "./plugins/p", mcpServers: "./config/entry-mcp.json" },
+      { name: "bare", source: "./plugins/bare", hooks: ["./config/hooks.json"] },
+    ],
+  }),
+  "plugins/p/.claude-plugin/plugin.json": JSON.stringify({
+    name: "p",
+    version: "1.0.0",
+    hooks: ["./config/hooks.json"],
+    mcpServers: ["./config/mcp.json", "https://example.test/remote.mcpb", "../outside.json"],
+  }),
+  "plugins/p/.mcp.json": "{\"mcpServers\":{\"a\":{\"command\":\"run\"}}}\n",
+  "plugins/p/hooks/hooks.json": "{\"hooks\":{\"Stop\":[]}}\n",
+  "plugins/p/config/mcp.json": "{\"mcpServers\":{\"b\":{\"command\":\"run\"}}}\n",
+  "plugins/p/config/entry-mcp.json": "{\"mcpServers\":{}}\n",
+  "plugins/p/config/hooks.json": "{\"hooks\":{}}\n",
+  "plugins/p/scripts/run.sh": "echo one\n",
+  "plugins/bare/.mcp.json": "{\"mcpServers\":{}}\n",
+  "plugins/bare/config/hooks.json": "{\"hooks\":{}}\n",
+  "plugins/outside.json": "{}\n",
+};
+
+const HOST_ACTIONS = ["install", "update", "uninstall"] as const;
+
+function claudePackage(fixture: Fixture, pluginName: string): PackageSelection {
+  return { host: "claude", marketplaceRoot: "", pluginName, source: { kind: "external", url: fixture.source.url }, version: { policy: "latest" } };
+}
+
+/** Package operations over the fixture's copy with no Claude plugin installed; `commands` keeps what they would run. */
+function claudeOperations(fixture: Fixture, commands: string[] = []): PackageOperations {
+  const unused = async (): Promise<never> => { throw new Error("unused"); };
+  return createPackageOperations({
+    homeDirectory: path.join(fixture.root, "home"),
+    stateDirectory: path.join(fixture.root, "state"),
+    platform: "linux",
+    isWsl: false,
+    sourceContentAccess: createSourceContentAccess({ gitCachePath: fixture.cache }),
+    sourceOperations: {
+      addGitSource: unused, listSources: unused, refreshSource: unused, selectSources: unused,
+      resolveProjectSource: async () => fixture.source,
+      refreshProjectSource: async () => {
+        await refresh(fixture.cache, fixture.source);
+        return fixture.source;
+      },
+    },
+    resolveExecutable: async (name) => `/usr/bin/${name}`,
+    runner: async (command, args) => {
+      commands.push([command, ...args].join(" "));
+      return { code: 0, signal: null, stdout: Buffer.alloc(0), stderr: "", outputTooLarge: false };
+    },
+    readHostStateFile: async () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); },
+  });
+}
+
+async function approvals(packages: PackageOperations, selection: PackageSelection): Promise<string[]> {
+  const statuses: string[] = [];
+  for (const action of HOST_ACTIONS) statuses.push(await packages.approvalStatus(selection, action));
+  return statuses;
+}
+
+async function approveAll(packages: PackageOperations, selection: PackageSelection): Promise<void> {
+  for (const action of HOST_ACTIONS) await packages.approve(selection, action);
+}
+
+/** Commits `files`, removing those given as undefined, and refreshes the copy. */
+async function publish(fixture: Fixture, files: Readonly<Record<string, string | undefined>>): Promise<void> {
+  const written = Object.fromEntries(Object.entries(files).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const removed = Object.keys(files).filter((file) => files[file] === undefined);
+  if (removed.length > 0) await git(["-C", fixture.upstream, "rm", "-q", "--", ...removed]);
+  await fixture.commit(written);
+  await refresh(fixture.cache, fixture.source);
+}
+
+const APPROVED = ["approved", "approved", "approved"];
+const NEEDS_APPROVAL = ["needs approval", "needs approval", "needs approval"];
+
+for (const [pluginName, covered] of [
+  ["p", [".mcp.json", "hooks/hooks.json", "config/mcp.json", "config/entry-mcp.json", "config/hooks.json"]],
+  ["bare", [".mcp.json", "config/hooks.json"]],
+] as const) {
+  test(`changing, removing or adding an MCP or hook file of the ${pluginName} Claude Package asks for approval again`, async () => {
+    await withUpstream(async (fixture) => {
+      await publish(fixture, APPROVAL_FILES);
+      const packages = claudeOperations(fixture);
+      const selection = claudePackage(fixture, pluginName);
+      await approveAll(packages, selection);
+      for (const name of covered) {
+        const file = `plugins/${pluginName}/${name}`;
+        for (const content of [`${APPROVAL_FILES[file]} \n`, undefined]) {
+          await publish(fixture, { [file]: content });
+          assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL, `${file} ${content === undefined ? "removed" : "changed"}`);
+          await publish(fixture, { [file]: APPROVAL_FILES[file]! });
+          assert.deepEqual(await approvals(packages, selection), APPROVED, `${file} restored`);
+        }
+      }
+      // The bare plugin has no default hook file yet.
+      if (pluginName === "bare") {
+        await publish(fixture, { "plugins/bare/hooks/hooks.json": "{\"hooks\":{}}\n" });
+        assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL);
+        await publish(fixture, { "plugins/bare/hooks/hooks.json": undefined });
+      }
+      await publish(fixture, { "plugins/p/scripts/run.sh": "echo two\n", "plugins/outside.json": "{\"changed\":true}\n", "plugins/bare/notes.txt": "new\n" });
+      assert.deepEqual(await approvals(packages, selection), APPROVED);
+    });
+  });
+}
+
+test("an MCP file changed between preview and execution makes the plan stale and runs nothing", async () => {
+  await withUpstream(async (fixture) => {
+    await publish(fixture, APPROVAL_FILES);
+    const commands: string[] = [];
+    const packages = claudeOperations(fixture, commands);
+    const selection = claudePackage(fixture, "p");
+    const plan = await packages.planLifecycle(selection, "install");
+    await packages.approve(selection, "install");
+    await publish(fixture, { "plugins/p/config/mcp.json": "{}\n" });
+
+    const result = await packages.executeLifecycle(plan, true);
+    assert.deepEqual(result, { status: "stale plan", reason: "The MCP or hook files changed since the plan was shown" });
+    assert.deepEqual(commands, []);
+  });
+});
