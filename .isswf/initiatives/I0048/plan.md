@@ -12,7 +12,7 @@ Integration: initiative-branch
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Dispatch the worker with brief r2.
+- Next step: Integrate after review V001 passes and the Windows CI job is green.
 
 ### Acceptance
 
@@ -75,3 +75,4 @@ Integration: initiative-branch
 - 2026-12-24: Coordinator, observed in the operator's cached copies: `isSWF` declares an MCP server inline in its plugin manifest, `pstack-claude` has 4 agents in its plugin, and `impeccable` offers the same 5 agent names loose and in its plugin (4 files identical, 1 different).
 - 2026-12-24: Coordinator, from the Claude Code plugin reference: a plugin's agents are in `agents/`, recursively, and a manifest `agents` value replaces that folder; its MCP servers are in `.mcp.json`, and what the manifest declares is added to it, as a path, an inline object or a list of both.
 - 2026-12-24: Question to the operator: start the whole initiative, include hooks in J001 (P1), and leave out the approval change (P2)? Answer: "1 si 2 ok incluyelos! y la mejora incluyela tambien!". This starts every job of the initiative, adds hooks to J001 and adds the approval change as J004. Accepted consequence, shown before the answer: some Packages must be approved once more. Publishing a version is not included.
+- 2026-12-24: Operator: "cuando este todo ok, saca patch release" and "y haces retro". Order: the four jobs, the retrospective before the initiative PR (as in I0047), merge on green CI, close, then release 0.8.1. This accepts the retrospective and authorizes that publication; adopting each retrospective proposal is still the operator's decision.
