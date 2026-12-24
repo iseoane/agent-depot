@@ -211,10 +211,10 @@ test("a loose agent a Package also brings is one row, a Codex agent of that name
   assert.match(all, /example\/one \(3\)/u);
   const reviewers = rowsNamed(all, "reviewer");
   assert.equal(reviewers.length, 2, all);
-  assert.match(reviewers[0]!, /reviewer \[claude:kit\] {2}claude {2}reviewer agent/u);
+  assert.match(reviewers[0]!, /reviewer {2}\[claude:kit\] {2}claude {2}reviewer agent/u);
   assert.match(reviewers[1]!, /reviewer {2}codex {2}reviewer agent/u);
-  assert.match(all, /docs \[claude:kit\] {2}stdio/u);
-  await highlight(f, /reviewer \[claude:kit\]/u);
+  assert.match(all, /docs {2}\[claude:kit\] {2}stdio/u);
+  await highlight(f, /reviewer {2}\[claude:kit\]/u);
   assert.match(f.view.lastFrame()!, /Also comes with the claude Package kit\./u);
   f.view.stdin.write("i");
   await waitForFrame(f.view.lastFrame, /Install this agent from the Agents view \(6\)\./u);
@@ -258,7 +258,7 @@ test("a name with control characters and a line break stays on one row, escaped"
   const f = await open(t, { agents: [agent(one, hostile)], bundles: { [one.id]: [plugin("kit\u001B[2J\nx", [hostile])] } });
   await expandAll(f);
   const frame = await highlight(f, /evil/u);
-  assert.match(selectedLine(frame), /evil\\x1b\]0;owned\\x07 next \[claude:kit\\x1b\[2J x\]/u);
+  assert.match(selectedLine(frame), /evil\\x1b\]0;owned\\x07 next {2}\[claude:kit\\x1b\[2J x\]/u);
   assert.ok(!f.view.frames.join("").includes("\u001B]0;"));
   assert.ok(!f.view.frames.join("").includes("\u001B[2J"));
 });
