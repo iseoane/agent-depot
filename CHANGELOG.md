@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Package update check that must order the installed and the Source commit downloads the Source's commit history, without trees or file contents, so a new commit with an unchanged or absent manifest version is an available update. Without that history the status is unknown with the reason, unless the manifest versions prove an update. Installations and `package inspect` never download it and say that the update was not checked.
 - The Skill update check downloads the files of all installed Skills of one Source and ref in one request, for up to four repositories at once, and reports a failed download on each Skill that still lacks files.
 - Refreshing several Git Sources in the TUI (marked Sources and the Updates check) runs up to four repositories at once instead of one by one. Git cannot prompt in the terminal during that pass; each Source that fails in it is then retried once, one at a time, as a normal foreground refresh. A passphrase or password prompt opened by SSH itself is not suppressed.
+- Git Sources need Git 2.29 or later. When an older Git refuses an option, the error names the installed version and the one needed.
+- `install --manifest` refreshes each Source and ref once instead of once per Skill, so all its Skills are read from the same commit.
 - The CLI enables Node's compile cache at startup, so the TUI loads slightly faster from the second run on. `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
 
 ## [0.7.0] - 2026-12-20
