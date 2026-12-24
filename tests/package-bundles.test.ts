@@ -417,3 +417,9 @@ test("the built-in Source reader carries the plugin files of plugin roots only",
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a hooks file that only lists modules declares no events and is not malformed", () => {
+  const descriptor = pluginWith({}, { "hooks/hooks.json": "{\"modules\":[\"./register.tsx\"]}", "agents/a.md": agentFile("a") });
+  assert.equal(componentOf(descriptor, "hooks"), undefined);
+  assert.deepEqual(descriptor.warnings.filter((warning) => warning.includes("hooks")), []);
+});
