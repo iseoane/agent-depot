@@ -150,13 +150,13 @@ Integration: initiative-branch
 
 ## J008
 
-- Status: in-progress
+- Status: completed
 - Size: M (two small related flows of Git Sources: the failure with an old Git and the manifest install)
 - Objective: A Git too old for the light copies is named with the version Agent Depot needs, and a manifest install refreshes each Source once instead of once per Skill.
 - Depends on: J007
 - Brief: [brief-r1.md](jobs/J008/brief-r1.md)
 - Blocker: None.
-- Next step: Implement in the job worktree, then review.
+- Next step: None.
 
 ### Acceptance
 
@@ -166,7 +166,10 @@ Integration: initiative-branch
 
 ### Evidence
 
-- None.
+- Merged into initiative/I0047; review V001 passed without findings; job tier passed at 70dfe52285e23b839cfa22e64d6c9f9e8f2ee401 (1900 passed, 0 failed, 8 skipped)
+- merge risk: low (V001)
+- Initiative pull request #21 merged as 130906613b9974bbc461fabc8bc48fb62f85ea75 with green CI at 01870eedb668991b022310172761c98138340469; local initiative tier passed at that commit, script tests and skills included
+- Full CI run on main: https://github.com/iseoane/agent-depot/actions/runs/51538108110, every job passed, Windows, end-to-end, package and audits included
 
 ## Proposals
 
@@ -186,3 +189,4 @@ Integration: initiative-branch
 - 2026-12-24: Coordinator: a manual CI run of `initiative/I0047` at 01c9dde69db9b03aa918935f3cdc67ceced9b075 (run 51460108113), before opening the pull request, passed every job except Windows, where 21 tests failed. Two causes: ref names that make a path longer than Windows accepts (product, J003) and a test server that builds file paths from `\`-normalized URLs (tests, J003 and J004). J007 corrects both under the initiative start.
 - Operator 2026-12-24: retrospective accepted. Record .isswf/retrospectives/I0047.md; asked which proposals to apply and what to do with the `install --manifest` item. Answer: "La 3 deberían estar resueltas, admito todas las demás, y ok a lo del manifest", then "Y hazlas ya". S1, S2, the manifest item and the coordinator's proposal S4 (Windows CI before integrating jobs that touch paths or files) are done now, before the pull request; S3 is discarded because isSWF#85 and #88 are closed as completed since 2026-12-20.
 - 2026-12-24: Coordinator: the minimum is Git 2.29. Git's documentation at tag v2.28.0 has no `fetch --stdin` and no `--no-write-fetch-head`, and at v2.29.0 has both; every light copy refresh uses them. Newer versions that ignore `GIT_NO_LAZY_FETCH` (before 2.45, except security backports) stay supported: J003 and J004 already handle them.
+- 2026-12-24: Coordinator final measurement of the finished initiative, on a temporary cache with the operator's 10 Git Sources: 2.7 MB in total; first refresh, four at a time, 5.0 s; second refresh 2.8 s; `discover` over all Sources lists the same 266 lines as the old mirrors in 0.42 s (old mirrors 0.45 s).

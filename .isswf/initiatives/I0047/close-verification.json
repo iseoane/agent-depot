@@ -1,0 +1,39 @@
+{
+  "schema": "isswf.close-verification",
+  "schemaVersion": 1,
+  "source": "ci",
+  "initiative": "I0047",
+  "head": "130906613b9974bbc461fabc8bc48fb62f85ea75",
+  "runUrl": "https://github.com/iseoane/agent-depot/actions/runs/51538108110",
+  "verificationSha256": "2780b87f48994611bf9b974258814f84c456fd8a0f82b2f41d32fda4afe0ffb9",
+  "checks": [
+    {
+      "id": "typecheck",
+      "status": "passed"
+    },
+    {
+      "id": "lint",
+      "status": "passed"
+    },
+    {
+      "id": "test",
+      "status": "passed"
+    },
+    {
+      "id": "script-tests",
+      "status": "passed"
+    },
+    {
+      "id": "skills",
+      "status": "passed"
+    },
+    {
+      "id": "e2e",
+      "status": "passed"
+    },
+    {
+      "id": "pack",
+      "status": "passed"
+    }
+  ]
+}
