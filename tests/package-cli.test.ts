@@ -187,7 +187,7 @@ test("package inspect names plugin members and prints their control characters e
   for (const label of ["agents", "servers", "events"]) {
     assert.ok(text.includes(`${label}=bad\\x1b[2J\\u202ename`), label);
   }
-  assert.doesNotMatch(text, /[\u001b\u202e]/u);
+  assert.ok(!text.includes("\u001b") && !text.includes("\u202e"));
 });
 
 test("package discover requires exactly one Source id", async () => {

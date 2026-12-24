@@ -1110,8 +1110,22 @@ Package git:<source-id>::claude:.#pstack: pstack
 ```
 
 Each component line names a kind, an ownership (`skill-category` or `host-only`),
-an effect and the declared paths. Agent definitions and MCP servers appear as
-`host-only`: Agent Depot reports them and leaves them to the Host.
+an effect and the paths. Agents, MCP servers and hooks appear as `host-only`: Agent
+Depot reports them and leaves them to the Host.
+
+For a Claude plugin, the same lines, in the CLI and the TUI, name what the plugin brings:
+
+- **Agents** (`agents=`): the `.md` files of the plugin's `agents/` folder and its
+  subfolders, or only what the manifest's `agents` key declares. An agent is named by its
+  frontmatter `name`, or else by its file name.
+- **MCP servers** (`servers=`): the names in the plugin's `.mcp.json` and in the
+  manifest's `mcpServers`. Commands, arguments, headers and variable values are not shown.
+- **Hooks** (`events=`): the event names of `hooks/hooks.json` and of the manifest's
+  `hooks`. Their commands are not shown.
+
+A declared file that lies elsewhere is shown by its path. A cached copy made by an
+earlier version lacks these files until it can download them again: meanwhile agents
+are named by their files, and MCP servers and hooks by their file paths.
 
 ### Select, approve and run a lifecycle action
 

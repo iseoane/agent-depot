@@ -313,9 +313,8 @@ function componentOf(descriptor: BundleDescriptor, kind: string) {
   return descriptor.components.find((component) => component.kind === kind);
 }
 
-function membersOf(descriptor: BundleDescriptor, kind: string): unknown {
-  const component = componentOf(descriptor, kind);
-  return component === undefined ? undefined : Reflect.get(component, "memberNames");
+function membersOf(descriptor: BundleDescriptor, kind: string) {
+  return componentOf(descriptor, kind)?.memberNames;
 }
 
 const agentFile = (name: string) => `---\nname: ${name}\ndescription: Helps\ntools:\n  - Read\n---\nBody\n`;
@@ -390,7 +389,7 @@ test("malformed plugin files add a warning and keep the Package", () => {
 });
 
 test("files whose contents are not available name agents from the file and keep the other paths", () => {
-  const missing = (file: string) => ({ path: `${PLUGIN}/${file}`, content: "", unavailable: true });
+  const missing = (file: string) => ({ path: `${PLUGIN}/${file}`, content: "", unavailable: true as const });
   const files = [
     { path: `${PLUGIN}/.claude-plugin/plugin.json`, content: "{\"name\":\"p\"}" },
     missing("agents/alpha.md"), missing(".mcp.json"), missing("hooks/hooks.json"),

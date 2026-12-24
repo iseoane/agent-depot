@@ -822,7 +822,7 @@ const PLUGIN_FILES: Readonly<Record<string, string>> = {
 function pluginInventory(files: Awaited<ReturnType<GitSourceSnapshotAccess["readSnapshot"]>>) {
   const plugin = discoverBundlesInSnapshot(files).find((descriptor) => descriptor.name === "p")!;
   return Object.fromEntries(plugin.components.map((component) =>
-    [component.kind, Reflect.get(component, "memberNames") ?? Reflect.get(component, "skillNames") ?? component.paths]));
+    [component.kind, component.memberNames ?? component.skillNames ?? component.paths]));
 }
 
 const NAMED = {
@@ -883,7 +883,7 @@ test("a copy without the plugin files reads offline as before and names them onc
 
     fixture.offline();
     const offline = await reader(cache).readSnapshot(source);
-    assert.deepEqual(offline.filter((file) => !Reflect.get(file, "unavailable")).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
+    assert.deepEqual(offline.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
     assert.deepEqual(pluginInventory(offline), {
       skills: ["inner"],
       agents: ["one", "two"],

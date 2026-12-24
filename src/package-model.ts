@@ -38,6 +38,20 @@ export interface PackageComponent {
   readonly effect: PackageComponentEffect;
   readonly paths: readonly string[];
   readonly skillNames?: readonly string[];
+  /** The names a Claude plugin brings in this kind: agents, MCP servers or hook events. */
+  readonly memberNames?: readonly string[];
+}
+
+const MEMBER_LABELS: Partial<Record<PackageComponentKind, string>> = {
+  agents: "agents",
+  "mcp-servers": "servers",
+  hooks: "events",
+};
+
+/** `agents=a, b` for a component whose members are named, or undefined. The names are untrusted text. */
+export function componentMemberList(component: PackageComponent): string | undefined {
+  const label = MEMBER_LABELS[component.kind];
+  return label === undefined || component.memberNames === undefined ? undefined : `${label}=${component.memberNames.join(", ")}`;
 }
 
 /** The single list of categories Agent Depot reports but never manages. */

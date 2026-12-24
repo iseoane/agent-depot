@@ -9,6 +9,8 @@ import path from "node:path";
 import {
   defaultGitSourceCachePath,
   GitSourceSnapshotAccess,
+  claudePluginRoots,
+  isPluginSnapshotFile,
   isSourceSnapshotFile,
   SKILL_TREE_LIMITS,
   validateSkillDirectoryPath,
@@ -72,6 +74,8 @@ export interface SourceContentFile {
   /** POSIX path relative to the Source root. */
   readonly path: string;
   readonly content: string;
+  /** A plugin file whose contents could not be downloaded; `content` is empty. */
+  readonly unavailable?: true;
 }
 
 export interface SkillTreeFile {
@@ -687,23 +691,29 @@ async function readDirectorySnapshot(
     throw new Error(`Built-in Source root is not a directory: ${root}`);
   }
 
+  const paths: string[] = [];
+  await walkDirectory(root, "", paths);
+  const pluginRoots = claudePluginRoots(paths);
   const files: SourceContentFile[] = [];
-  await walkDirectory(root, "", files, readTextFile);
+  for (const relativePath of paths) {
+    const absolutePath = path.join(root, relativePath);
+    if (!(isSourceSnapshotFile(relativePath) || isPluginSnapshotFile(relativePath, pluginRoots))
+      || (await safePathKind(absolutePath)) !== "file") continue;
+    files.push({ path: relativePath, content: await readTextFile(absolutePath) });
+  }
   return Object.freeze(files);
 }
 
 async function walkDirectory(
   root: string,
   relativeDirectory: string,
-  files: SourceContentFile[],
-  readTextFile: (filePath: string) => Promise<string>,
+  paths: string[],
 ): Promise<void> {
   const absoluteDirectory = relativeDirectory ? path.join(root, relativeDirectory) : root;
   const entries = await readdir(absoluteDirectory, { withFileTypes: true });
   entries.sort((left, right) => left.name.localeCompare(right.name));
   for (const entry of entries) {
     const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name;
-    const absolutePath = path.join(root, relativePath);
     if (entry.isSymbolicLink()) {
       continue;
     }
@@ -711,16 +721,10 @@ async function walkDirectory(
       if (excludedLifecycleSegments.has(entry.name)) {
         continue;
       }
-      await walkDirectory(root, relativePath, files, readTextFile);
+      await walkDirectory(root, relativePath, paths);
       continue;
     }
-    if (!entry.isFile() || !isSourceSnapshotFile(relativePath) || (await safePathKind(absolutePath)) !== "file") {
-      continue;
-    }
-    files.push({
-      path: relativePath.split(path.sep).join("/"),
-      content: await readTextFile(absolutePath),
-    });
+    if (entry.isFile()) paths.push(relativePath);
   }
 }
 

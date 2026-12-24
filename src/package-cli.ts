@@ -1,5 +1,6 @@
 import { sourceIdForUrl } from "./git-source.js";
-import { PACKAGE_HOSTS, bundleRoot, describeCoordinates, describeSelectionCoordinate, displayRoot, formatPackageSelection, selectionKey, sourceToken, type BundleDescriptor, type InstalledBundleEvidence, type InstalledPackage, type PackageAction, type PackageComponent, type PackageComponentEffect, type PackageHost, type PackageInspection, type PackageLifecyclePlan, type PackageLifecycleResult, type PackageSelection, type PackageUpdateCheck, type PackageVersionEvidence } from "./package-model.js";
+import { escapeControlText } from "./control-text.js";
+import { PACKAGE_HOSTS, bundleRoot, describeCoordinates, describeSelectionCoordinate, displayRoot, formatPackageSelection, selectionKey, sourceToken, componentMemberList, type BundleDescriptor, type InstalledBundleEvidence, type InstalledPackage, type PackageAction, type PackageComponent, type PackageComponentEffect, type PackageHost, type PackageInspection, type PackageLifecyclePlan, type PackageLifecycleResult, type PackageSelection, type PackageUpdateCheck, type PackageVersionEvidence } from "./package-model.js";
 import type { PackageOperations } from "./package-flow.js";
 import { NO_PROGRESS, type Progress } from "./progress.js";
 import type { ProjectSource } from "./project-manifest.js";
@@ -427,9 +428,11 @@ export function describeLifecyclePlan(
 
 function describeDescriptor(
   descriptor: BundleDescriptor,
-  output: (line: string) => void,
+  print: (line: string) => void,
   indent: string,
 ): void {
+  // Names, paths and warnings come from the Source.
+  const output = (line: string): void => print(escapeControlText(line));
   output(`${indent}descriptor: ${descriptor.name}; host=${descriptor.host}; coordinates=${describeCoordinates(descriptor.coordinates)}`);
   output(`${indent}version: ${descriptor.version === undefined ? "unknown" : describeVersion(descriptor.version)}`);
   output(`${indent}manifest digest: ${descriptor.manifestDigest}`);
@@ -456,7 +459,8 @@ function describeComponent(component: PackageComponent): string {
   const skills = component.skillNames === undefined || component.skillNames.length === 0
     ? ""
     : `; skills=${component.skillNames.join(", ")}`;
-  return `${component.kind}: ownership=${component.ownership}; effect=${component.effect}; risk=${COMPONENT_RISK[component.effect]}; paths=${paths}${skills}`;
+  const members = componentMemberList(component);
+  return `${component.kind}: ownership=${component.ownership}; effect=${component.effect}; risk=${COMPONENT_RISK[component.effect]}; paths=${paths}${skills}${members === undefined ? "" : `; ${members}`}`;
 }
 
 function describeVersion(version: PackageVersionEvidence): string {
