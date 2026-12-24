@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { sameAppVersion } from "./app-version.js";
 import { createPortableExecutableResolver } from "./executable-resolution.js";
+import { readMcpHookFiles, type McpHookFiles } from "./package-approval-files.js";
 import { claudeMarketplaceName, discoverBundlesInSnapshot } from "./package-bundles.js";
 import { sourceBundleScope } from "./package-content.js";
 import {
@@ -211,15 +212,19 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     action: PackageAction,
     bundle: DerivedBundle,
     view: HostInstallView,
+    { brief = false } = {},
   ): Promise<DerivedPlan> {
     const commands = Object.freeze(
       planHostSteps(action, bundle.descriptor, selection, view, bundle.marketplace)
         .map((argv) => toCommand(argv, action)),
     );
+    // Only Host commands install MCP servers and hooks.
+    const mcpHooks = commands.length === 0 ? undefined : await readBundleMcpHookFiles(bundle, brief);
     const origin: PackagePlanOrigin = Object.freeze({
       manifestDigest: bundle.descriptor.manifestDigest,
       installId: hostInstallId(bundle.descriptor, selection, view, bundle.marketplace),
       ...(bundle.resolvedCommit === undefined ? {} : { resolvedCommit: bundle.resolvedCommit }),
+      ...(mcpHooks?.digest === undefined ? {} : { mcpHookFilesDigest: mcpHooks.digest }),
     });
     const installed = findInstalledBundle(view, bundle.descriptor, selection);
     const plan: PackageLifecyclePlan = Object.freeze({
@@ -232,9 +237,10 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       cwd: home,
       environment: isWsl ? "linux (WSL)" : platform,
       origin,
+      ...(mcpHooks === undefined || mcpHooks.paths.length === 0 ? {} : { mcpHookFiles: mcpHooks.paths }),
       ...(actionSatisfied(action, selection, installed) ? { skipExecution: true } : {}),
     });
-    const declaration = declarationFor(selection, bundle.descriptor, commands);
+    const declaration = declarationFor(selection, bundle.descriptor, commands, mcpHooks?.digest);
     return Object.freeze({
       plan,
       declaration,
@@ -242,6 +248,15 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       bundle,
       ...(bundle.available === undefined ? {} : { available: bundle.available }),
     });
+  }
+
+  /** `brief` keeps a download from prompting or waiting long. */
+  async function readBundleMcpHookFiles(bundle: DerivedBundle, brief: boolean): Promise<McpHookFiles | undefined> {
+    const candidates = bundle.descriptor.mcpHookFileCandidates;
+    if (candidates === undefined) return undefined;
+    const read = contentAccess.readFileBytes?.bind(contentAccess);
+    return await readMcpHookFiles(candidates, bundle.files,
+      read === undefined ? undefined : (filePath) => read(bundle.source, filePath, { brief }));
   }
 
   /**
@@ -301,7 +316,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     }
     if (bundle !== undefined) {
       try {
-        const derived = await planFromBundle(selection, "install", bundle, view);
+        const derived = await planFromBundle(selection, "install", bundle, view, { brief: true });
         approval = await state.approvalStatus(derived.digest);
         installId = derived.plan.origin.installId;
       } catch (error) {
@@ -654,12 +669,14 @@ function declarationFor(
   selection: PackageSelection,
   descriptor: BundleDescriptor,
   commands: readonly PackageCommand[],
+  mcpHookFilesDigest: string | undefined,
 ): PackageDeclaration {
   const source = declarationSource(selection.source);
   return Object.freeze({
     ...source,
     coordinates: coordinatesOf(selection),
     manifestDigest: descriptor.manifestDigest,
+    ...(mcpHookFilesDigest === undefined ? {} : { mcpHookFilesDigest }),
     argv: Object.freeze(commands.map((command) => Object.freeze([command.executable, ...command.args]))),
   });
 }
@@ -727,6 +744,9 @@ function planDifference(plan: PackageLifecyclePlan, fresh: DerivedPlan): string 
   }
   if (fresh.plan.origin.installId !== plan.origin.installId) {
     return "The host install identity changed since the plan was shown";
+  }
+  if (fresh.plan.origin.mcpHookFilesDigest !== plan.origin.mcpHookFilesDigest) {
+    return "The MCP or hook files changed since the plan was shown";
   }
   if (fresh.plan.origin.resolvedCommit !== plan.origin.resolvedCommit) {
     return "The resolved Source commit changed since the plan was shown";

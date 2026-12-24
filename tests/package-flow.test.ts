@@ -111,6 +111,10 @@ async function createHarness(options: {
 
   const contentAccess: SourceContentAccess = {
     readSnapshot: async () => Object.freeze(files.map((file) => Object.freeze({ ...file }))),
+    readFileBytes: async (_source, filePath) => {
+      const file = files.find((candidate) => candidate.path === filePath);
+      return file === undefined ? undefined : Buffer.from(file.content, "utf8");
+    },
     readResolvedVersion: async () => Object.freeze({ kind: "git-commit" as const, commit }),
     isCommitAncestor: async (_source, older, newer) => older === COMMIT && newer === NEXT_COMMIT,
   };
