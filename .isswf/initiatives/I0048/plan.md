@@ -6,19 +6,24 @@ Integration: initiative-branch
 
 ## J001
 
-- Status: in-progress
+- Status: completed
 - Size: M (one core inventory with its preview, plus one offline risk for existing copies)
 - Objective: The preview and inspection of a Claude Package name the agents, MCP servers and hooks it brings, also when they sit in the plugin's default locations or inline in its manifest.
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Integrate; review V003 passed, waiting for the Windows CI job on the exact head.
+- Next step: None.
 
 ### Acceptance
 
 - The preview of a Claude Package lists its agents and MCP servers by name and its hooks by event, in the CLI and the TUI.
 - A copy made by 0.8.0 still gives its Skills and Packages without network.
 - No agent or MCP server of a Package becomes installable on its own.
+
+### Evidence
+
+- Merged into initiative/I0048; review V003 passed (merge risk medium), job-tier stamp on 221ef96514f0c6452c7fc699b5f042bd677da2ae, CI run 51561904928 green on the exact head with Windows
+- merge risk: medium (V003)
 
 ## J002
 
