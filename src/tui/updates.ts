@@ -5,8 +5,8 @@ import { displayPackageCoordinates, displayPackageSelection, selectionKey, type 
 import type { PackageApprovalStatus } from "../package-state.js";
 import { formatVersionPolicy } from "../skill-install.js";
 import { sourceIdForUrl } from "../git-source.js";
-import type { SourceRefreshSession } from "../source-refresh-session.js";
-import type { SourceOperations, SourceRefreshOptions } from "../sources.js";
+import { refreshConcurrently, type SourceRefreshSession } from "../source-refresh-session.js";
+import { resolveProjectSource, type SourceOperations, type SourceRefreshOptions } from "../sources.js";
 import type { UpdateBatchAssessmentItem } from "../update-batch.js";
 import type { ProjectSkillSelection, ProjectSource } from "../project-manifest.js";
 import {
@@ -188,7 +188,7 @@ async function refreshOne(operations: SourceOperations, source: GitProjectSource
   await operations.refreshSource(registered.id, options);
 }
 
-/** Refreshes every distinct Git source the installations use, one at a time; the built-in source is skipped. */
+/** Refreshes every distinct Git source the installations use; the built-in source is skipped. */
 async function refreshSources(
   operations: SourceOperations,
   selections: readonly ProjectSkillSelection[],
@@ -203,18 +203,21 @@ async function refreshSources(
   const failed: SourceRefreshFailure[] = [];
   const startedAt = session?.now();
   let reusedAt: number | undefined;
-  for (const source of distinct.values()) {
+  const outcomes = await refreshConcurrently([...distinct.values()], (source) => sourceIdForUrl(source.url),
+    (source, pass) => refreshOne(operations, source, { ...options, ...pass }));
+  for (const outcome of outcomes) {
+    const source = outcome.item;
     const label = source.ref === undefined ? source.url : `${source.url}@${source.ref}`;
-    try {
-      await refreshOne(operations, source, options);
-      refreshed.push(label);
-      // A refresh that finished before this check began was reused, not made now.
-      const finishedAt = session?.snapshot().get(sourceIdForUrl(source.url))?.finishedAt;
-      if (startedAt !== undefined && finishedAt !== undefined && finishedAt < startedAt) {
-        reusedAt = Math.min(reusedAt ?? finishedAt, finishedAt);
-      }
-    } catch (error) {
-      failed.push({ source: label, reason: errorText(error) });
+    if (!outcome.ok) {
+      failed.push({ source: label, reason: errorText(outcome.error) });
+      continue;
+    }
+    refreshed.push(label);
+    // A refresh that finished before this check began was reused, not made now.
+    const registered = resolveProjectSource(source);
+    const finishedAt = registered.kind === "git" ? session?.refreshedAt(registered) : undefined;
+    if (startedAt !== undefined && finishedAt !== undefined && finishedAt < startedAt) {
+      reusedAt = Math.min(reusedAt ?? finishedAt, finishedAt);
     }
   }
   return { attempted: true, refreshed, failed, unreadable: [], ...(reusedAt === undefined ? {} : { reusedAt }) };

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { realpathSync } from "node:fs";
+import { enableCompileCache } from "node:module";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -15,10 +16,21 @@ import { createPackageOperations, type PackageOperations } from "./package-flow.
 import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, runPackageCommand } from "./package-cli.js";
 import { formatPackageSelection, selectionKey, type PackageSelection, type PackageUpdateCheck } from "./package-model.js";
 import { EXPORT_USAGE, IMPORT_USAGE, runProfileExport, runProfileImport } from "./profile-cli.js";
+import { escapeControlText } from "./control-text.js";
 import { pathsOverlap } from "./path-safety.js";
 import { withChildOutput } from "./process-runner.js";
 import { createProgress, NO_PROGRESS, type Progress } from "./progress.js";
 import { skillTreeBaseline, type SkillCandidate, type SourceContentAccess } from "./skill-discovery.js";
+import {
+  applySourcePrune,
+  describeCopyRemovalPlan,
+  describePruneOutcome,
+  describeSourcePrunePlan,
+  planCopyRemoval,
+  planSourcePrune,
+  settleCopyRemoval,
+} from "./source-cache.js";
+import { gitSourceSelection } from "./git-source.js";
 import {
   BUILT_IN_SOURCE,
   BuiltInSourceError,
@@ -156,6 +168,7 @@ const USAGE = [
   "  agent-depot source refresh <id> [--yes]",
   "  agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]",
   "  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]",
+  "  agent-depot source prune [--yes] (deletes cached copies that nothing uses)",
   "  agent-depot discover <source-id> [source-id...]",
   "  agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
   "  agent-depot install --scope project --manifest --portable-v1 [--overwrite] [--yes] [--confirm-additional-host] [--project <path>]",
@@ -232,6 +245,7 @@ const SOURCE_SUBCOMMANDS = new Map<string, SourceSubcommandHandler>([
   }],
   ["refresh", runSourceRefresh],
   ["remove", (values, { operations, dependencies, output, progress }) => runSourceRemoval(values, operations, dependencies, output, progress)],
+  ["prune", runSourcePrune],
   ["migrate", (values, { operations, dependencies, output }) => runSourceMigration(values, operations, dependencies, output)],
 ]);
 
@@ -362,6 +376,26 @@ async function runSourceRefresh(
   output(`Refreshed Git Source: ${refreshed.id}\t${refreshed.url}`);
 }
 
+async function runSourcePrune(values: readonly string[], { operations, output, progress }: CommandContext): Promise<void> {
+  if (values.length > 1 || (values.length === 1 && values[0] !== "--yes")) {
+    throw new CliUsageError("Usage: agent-depot source prune [--yes]");
+  }
+  const locations = operations.sourceCache;
+  if (locations === undefined) {
+    throw new Error("source prune is not available: the configured Source operations do not name their Source cache");
+  }
+  const print = (line: string): void => output(escapeControlText(line));
+  const plan = await progress.run("Looking for unused Source copies", () => planSourcePrune(locations));
+  describeSourcePrunePlan(locations, plan).forEach(print);
+  if (plan.length === 0) return;
+  requireConfirmation(values[0] === "--yes", "Prune not confirmed; rerun with --yes after reviewing the copies");
+  const outcomes = await progress.run("Deleting unused Source copies", () => applySourcePrune(locations, plan));
+  outcomes.map(describePruneOutcome).forEach(print);
+  if (outcomes.some((outcome) => outcome.status === "busy" || outcome.status === "failed")) {
+    throw new Error("Some unused Source copies were not deleted");
+  }
+}
+
 /** Runs the CLI application and returns a process exit code. */
 export async function runCli(rawArgv: readonly string[] = process.argv.slice(2), dependencies: CliDependencies = {}): Promise<number> {
   // A global flag, so every command's own option parser never sees it.
@@ -458,6 +492,9 @@ async function runSourceRemoval(
     }));
 
   assertNoOverlappingProjectSkillRemovalTargets(plan.inspections);
+  const locations = operations.sourceCache;
+  const copyPlan = locations === undefined ? undefined : await planCopyRemoval(locations, source.id, selected);
+  if (copyPlan !== undefined) describeCopyRemovalPlan(copyPlan).forEach((line) => output(escapeControlText(line)));
   requireConfirmation(options.confirmed, "Removal not confirmed; rerun with --yes after reviewing every Source and Skill preview");
   // Recheck every selected target before deleting the first one. A changed later
   // target must never result in a partially removed batch.
@@ -485,6 +522,11 @@ async function runSourceRemoval(
     const removed = selected.length - forgotten;
     if (removed > 0) output(`Removed ${removed} dependent user-global Skill${removed === 1 ? "" : "s"}; other dependent Skills remain tracked`);
     if (forgotten > 0) output(`Forgot ${forgotten} missing dependent Skill installation record${forgotten === 1 ? "" : "s"}; no files were removed`);
+  }
+  // Last, so that the records which would keep the copy are already saved.
+  if (locations !== undefined && copyPlan !== undefined) {
+    const result = await settleCopyRemoval(locations, copyPlan);
+    if (result !== undefined) output(escapeControlText(result));
   }
 }
 
@@ -1157,7 +1199,7 @@ async function runUpdate(
     }
     try {
       packageUpdates = await progress.run("Checking Package updates",
-        () => packages.checkUpdates(requestedPackages.length === 0 ? undefined : requestedPackages));
+        () => packages.checkUpdates(requestedPackages.length === 0 ? undefined : requestedPackages), { mayPrompt: true });
     } catch (error) {
       packageCheckFailed = true;
       output(`Error (Packages): ${error instanceof Error ? error.message : String(error)}`);
@@ -1173,7 +1215,7 @@ async function runUpdate(
       ...(dependencies.sourceAccess === undefined ? {} : { sourceAccess: dependencies.sourceAccess }),
       ...(dependencies.projectManifestStore === undefined ? {} : { projectManifestStore: dependencies.projectManifestStore }),
       ...(dependencies.installationOptions?.fileSystem === undefined ? {} : { installationFileSystem: dependencies.installationOptions.fileSystem }),
-    }));
+    }), { mayPrompt: true });
   } catch (error) {
     output(`Error (Skills, ${options.scope}): ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -1245,7 +1287,7 @@ async function runUpdate(
   const selected = selectUpdateCandidates(assessment, options);
   const { plans, failures: previewFailures, nonCanonicalPaths } = selected.length === 0
     ? await previewUpdateCandidates(selected, context)
-    : await progress.run("Previewing Skill updates", () => previewUpdateCandidates(selected, context));
+    : await progress.run("Previewing Skill updates", () => previewUpdateCandidates(selected, context), { mayPrompt: true });
   // The assessment output above can be long, so the previews restate the target.
   if (selected.length > 0) for (const line of projectTarget) output(line);
   // Successes and failures are reported in candidate order, as the preview runs.
@@ -1267,7 +1309,7 @@ async function runUpdate(
   const result = selected.length === 0
     ? await applyConfirmedUpdates(selected, context, options.confirmedPaths)
     : await progress.run(`Updating ${selected.length} Skill${selected.length === 1 ? "" : "s"}`,
-      () => applyConfirmedUpdates(selected, context, options.confirmedPaths));
+      () => applyConfirmedUpdates(selected, context, options.confirmedPaths), { mayPrompt: true });
 
   for (const { item } of previewFailures) {
     if (!result.failed.some((failed) => failed.id === item.id)) {
@@ -1566,7 +1608,7 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
   }
   const resolved = await progress.run(`Resolving ${installable.length} manifest Skill${installable.length === 1 ? "" : "s"}`,
     () => resolveManifestSelections(installable, operations, sourceAccess, options.confirmed),
-    { mayPrompt: options.confirmed && installable.some((selection) => selection.source.kind !== "builtin") });
+    { mayPrompt: installable.some((selection) => selection.source.kind !== "builtin") });
   if (resolved.some((item) => item.method !== undefined) && resolved.length > 1) {
     throw new SourceMetadataError("A batch install containing an external method is refused because command side effects cannot be rolled back safely; install that Skill separately");
   }
@@ -1595,7 +1637,8 @@ async function runManifestInstall(context: ProjectInstallContext): Promise<void>
     for (let index = 0; index < resolved.length; index += 1) {
       const item = resolved[index]!;
       const transaction = await progress.run(`Installing ${item.selection.path}`,
-        () => installOne(item.selection, item.source, sourceAccess, projectRoot, dependencies, item.method, options.portableV1, item.files, item.resolvedVersion, options.confirmAdditionalHostExposure, options.overwrite, inspections[index], protectedPaths[index]));
+        () => installOne(item.selection, item.source, sourceAccess, projectRoot, dependencies, item.method, options.portableV1, item.files, item.resolvedVersion, options.confirmAdditionalHostExposure, options.overwrite, inspections[index], protectedPaths[index]),
+        { mayPrompt: item.selection.source.kind !== "builtin" });
       if (transaction) {
         transactions.push(transaction);
         installed.push({ item, result: transaction.result });
@@ -1640,12 +1683,12 @@ async function runSingleProjectInstall(context: ProjectInstallContext): Promise<
   const plan = await progress.run(`Resolving ${options.skillPath}`, () => planSingleInstall(
     request,
     { operations, sourceAccess, environment: dependencies, root: projectRoot, existing: existing.skills, recordedIn: manifestStore.path, manifestPath: manifestStore.path },
-  ), { mayPrompt: refreshesSource(options) });
+  ), { mayPrompt: readsGitSource(options) });
   outputSingleInstallPreview(plan, output);
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
   await progress.run(`Installing ${options.skillPath}`, () => executeSingleInstall(plan, async (record) => {
     await manifestStore.save(parseProjectManifest({ version: 1, skills: [...existing.skills, record] }));
-  }, output));
+  }, output), { mayPrompt: readsGitSource(options) });
   output(`Saved project manifest: ${manifestStore.path}`);
 }
 
@@ -1670,17 +1713,18 @@ async function runUserGlobalInstall(
   const plan = await progress.run(`Resolving ${options.skillPath}`, () => planSingleInstall(
     request,
     { operations, sourceAccess, environment: dependencies, root: homeDirectory, existing, recordedIn: "user-global state" },
-  ), { mayPrompt: refreshesSource(options) });
+  ), { mayPrompt: readsGitSource(options) });
   outputSingleInstallPreview(plan, output);
   requireConfirmation(options.confirmed, "Installation not confirmed; rerun with --yes to continue");
   await progress.run(`Installing ${options.skillPath}`,
-    () => executeSingleInstall(plan, (record) => addUserGlobalInstallation.call(operations, record), output));
+    () => executeSingleInstall(plan, (record) => addUserGlobalInstallation.call(operations, record), output),
+    { mayPrompt: readsGitSource(options) });
   output("Saved user-global installation state: shared Source state");
 }
 
-/** A confirmed install of a non-built-in Source refreshes it with `git`, which may ask for credentials. */
-function refreshesSource(options: InstallOptions): boolean {
-  return options.confirmed && options.sourceId !== BUILT_IN_SOURCE.id;
+/** Refreshing or reading a non-built-in Source runs `git`, which may ask for credentials. */
+function readsGitSource(options: InstallOptions): boolean {
+  return options.sourceId !== BUILT_IN_SOURCE.id;
 }
 
 interface InstallOptions {
@@ -1856,11 +1900,15 @@ async function resolveManifestSelections(
   confirmed: boolean,
 ): Promise<readonly ResolvedManifestSelection[]> {
   const resolved: ResolvedManifestSelection[] = [];
+  // Skills of one Source and ref share its refresh, so they are also read from the same commit.
+  const refreshed = new Map<string, Source>();
   for (const selection of selections) {
     const initialSource = operations.resolveProjectSource
       ? await operations.resolveProjectSource(selection.source)
       : resolveProjectSource(selection.source);
-    const source = await refreshResolvedSource(operations, selection.source, initialSource, confirmed);
+    const key = initialSource.kind === "git" ? `${initialSource.url}\0${gitSourceSelection(initialSource)}` : initialSource.id;
+    const source = refreshed.get(key) ?? await refreshResolvedSource(operations, selection.source, initialSource, confirmed);
+    refreshed.set(key, source);
     resolved.push(await resolveSelection(selection, source, operations, sourceAccess));
   }
   return Object.freeze(resolved);
@@ -1956,6 +2004,8 @@ function isEntrypoint(): boolean {
 }
 
 if (isEntrypoint()) {
+  // Speeds up the modules loaded from here on, mainly the TUI; a failure is only a returned status.
+  enableCompileCache();
   runCli().then((exitCode) => {
     process.exitCode = exitCode;
   });

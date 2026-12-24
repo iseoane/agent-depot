@@ -16,6 +16,8 @@ export interface ProjectSkillTreeAccess {
   readSkillTree(source: Source, skillPath: string): Promise<readonly SkillTreeFile[]>;
   /** Optional combined read that keeps version evidence tied to the returned bytes. */
   readSkillTreeSnapshot?(source: Source, skillPath: string): Promise<SourceSkillTreeSnapshot>;
+  /** Optional download of several Skills' contents at once; names the paths still missing them. */
+  ensureSkillContents?(source: Source, skillPaths: readonly string[]): Promise<ReadonlyMap<string, Error>>;
 }
 
 export interface ProjectInstallationFileSystem {

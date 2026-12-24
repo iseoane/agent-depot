@@ -117,7 +117,7 @@ async function checkPackages(context: DoctorContext): Promise<readonly DoctorFin
   return locks;
 }
 
-/** A complete bare mirror, as `git clone --mirror` leaves it. */
+/** A complete bare repository: a light copy, or a full mirror made by an earlier version. */
 async function isGitMirror(cachePath: string): Promise<boolean> {
   const entries = await readdir(cachePath).catch((): string[] => []);
   return ["HEAD", "objects", "refs"].every((name) => entries.includes(name));
@@ -133,7 +133,7 @@ async function checkCache(context: DoctorContext): Promise<readonly DoctorFindin
     if (stat === undefined) continue;
     if (!stat.isDirectory() || !(await isGitMirror(cachePath))) {
       findings.push(finding("cache", "cache.corrupt-mirror", "error",
-        `The cache of Source ${source.id} at ${JSON.stringify(cachePath)} is not a complete Git mirror.`,
+        `The cache of Source ${source.id} at ${JSON.stringify(cachePath)} is not a complete Git repository.`,
         `Delete ${JSON.stringify(cachePath)} and run \`agent-depot source refresh ${source.id}\` to clone it again.`,
         { root: context.sourceCachePath, path: cachePath }));
     }
@@ -142,7 +142,7 @@ async function checkCache(context: DoctorContext): Promise<readonly DoctorFindin
   for (const name of names.filter((candidate) => candidate.endsWith(".tmp") || candidate.endsWith(".lock"))) {
     const leftover = path.join(context.sourceCachePath, name);
     findings.push(finding("cache", "cache.leftover", "warning",
-      `${JSON.stringify(leftover)} was left by a refresh that did not finish, or is still running.`,
+      `${JSON.stringify(leftover)} was left by a refresh or download that did not finish, or is still running.`,
       `If no agent-depot process is running, delete ${JSON.stringify(leftover)}.`,
       { root: context.sourceCachePath, path: leftover }));
   }

@@ -4,7 +4,8 @@ import path from "node:path";
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import type { GitSource } from "../git-source.js";
-import type { SourceRefreshSession, SourceRefreshState } from "../source-refresh-session.js";
+import { describeCopyRemovalPlan, planCopyRemoval, settleCopyRemoval, type CopyRemovalPlan } from "../source-cache.js";
+import { refreshConcurrently, type SourceRefreshSession, type SourceRefreshState } from "../source-refresh-session.js";
 import type { Source, SourceOperations } from "../sources.js";
 import { initialMode, modeReducer, type Mode, type ModeEvent } from "./sources-mode.js";
 import { rowStyle, theme } from "./theme.js";
@@ -62,19 +63,16 @@ interface Message {
   readonly text: string;
 }
 
-/** Refreshes each source in order; one failure is reported and does not stop the others. */
+/** Refreshes the sources and reports each in the listed order; one failure does not stop the others. */
 async function refreshEach(operations: SourceOperations, targets: readonly GitSource[]): Promise<Message> {
-  const lines: string[] = [];
-  let failed = false;
-  for (const source of targets) {
-    try {
-      lines.push(`Refreshed Git Source: ${(await operations.refreshSource(source.id, { force: true })).id}`);
-    } catch (error) {
-      failed = true;
-      lines.push(`Failed ${source.id}: ${errorText(error)}`);
-    }
-  }
-  return { kind: failed ? "error" : "ok", text: lines.join("\n") };
+  const outcomes = await refreshConcurrently(targets, (source) => source.id,
+    (source, options) => operations.refreshSource(source.id, { force: true, ...options }));
+  return {
+    kind: outcomes.every((outcome) => outcome.ok) ? "ok" : "error",
+    text: outcomes.map((outcome) => outcome.ok
+      ? `Refreshed Git Source: ${outcome.item.id}`
+      : `Failed ${outcome.item.id}: ${errorText(outcome.error)}`).join("\n"),
+  };
 }
 
 function errorText(error: unknown): string {
@@ -125,8 +123,8 @@ function refreshChrome(count: number): PreviewChrome {
   };
 }
 
-function removeSourcePreviewLines(source: GitSource): string[] {
-  return [`Source: remove Git Source ${source.id} from ${source.url}`];
+function removeSourcePreviewLines(source: GitSource, copy: CopyRemovalPlan | undefined): string[] {
+  return [`Source: remove Git Source ${source.id} from ${source.url}`, ...(copy === undefined ? [] : describeCopyRemovalPlan(copy))];
 }
 
 const REMOVE_SOURCE_CHROME: PreviewChrome = {
@@ -139,7 +137,7 @@ const REMOVE_SOURCE_CHROME: PreviewChrome = {
 function confirmPreview(mode: Extract<Mode, { kind: "confirm" }>): { readonly lines: string[]; readonly chrome: PreviewChrome } {
   return mode.action === "refresh"
     ? { lines: refreshPreviewLines(mode.sources), chrome: refreshChrome(mode.sources.length) }
-    : { lines: removeSourcePreviewLines(mode.source), chrome: REMOVE_SOURCE_CHROME };
+    : { lines: removeSourcePreviewLines(mode.source, mode.copy), chrome: REMOVE_SOURCE_CHROME };
 }
 
 export function SourcesView({ operations, onCapturingChange, onOpenCatalog, listHeight, environment, onHintsChange, refreshSession }: SourcesViewProps) {
@@ -288,7 +286,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
         stop(`Dependent user-global Skills exist; run \`agent-depot source remove ${source.id}\` in the CLI`);
         dispatch({ type: "done" });
       } else {
-        dispatch({ type: "confirm", action: "remove", source });
+        const copy = operations.sourceCache === undefined ? undefined : await planCopyRemoval(operations.sourceCache, source.id, []);
+        if (!mounted.current) return;
+        dispatch({ type: "confirm", action: "remove", source, copy });
       }
     } catch (error) {
       if (!mounted.current) return;
@@ -337,10 +337,13 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
             return result;
           });
         } else {
-          const { source } = mode;
+          const { source, copy } = mode;
           void run("Removing Git Source…", async () => {
             await operations.removeGitSource?.(source.id);
-            return `Removed Git Source: ${source.id}`;
+            const settled = copy === undefined || operations.sourceCache === undefined
+              ? undefined
+              : await settleCopyRemoval(operations.sourceCache, copy);
+            return [`Removed Git Source: ${source.id}`, ...(settled === undefined ? [] : [settled])].join("\n");
           });
         }
       } else if (input === "n" || key.escape) dispatch({ type: "done" });

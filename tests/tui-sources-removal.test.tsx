@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { render } from "ink-testing-library";
 
 import { createAppOperations, type AppEnvironment } from "../src/app-flow.js";
+import { GitSourceAccessAdapter } from "../src/git-source.js";
 import { createSourceOperations } from "../src/sources.js";
 import { App } from "../src/tui/app.js";
 import { SourcesView } from "../src/tui/sources-view.js";
-import { waitForFrame, waitForSettled } from "./wait-for-frame.js";
+import { squash, waitForFrame, waitForSettled } from "./wait-for-frame.js";
 import { deferCleanup } from "./test-cleanup.js";
 import { confirmAtEnd, panelRows, PREVIEW_SIZES, resizeTerminal, readPreview } from "./preview-footer.js";
 
@@ -309,3 +310,44 @@ for (const kind of ["approve", "uninstall-confirm", "uninstall-manual"] as const
     assert.ok(frame.split("\n").length <= 24, frame);
   });
 }
+
+/** A Sources view over one registered Git Source that has a cached copy, all inside a temporary directory. */
+async function copyFixture(t: TestContext) {
+  const root = await mkdtemp(path.join(tmpdir(), "sources-removal-copy-"));
+  const cache = path.join(root, "cache");
+  const operations = createSourceOperations({ statePath: path.join(root, "sources.json"), gitAccess: new GitSourceAccessAdapter({ cachePath: cache }) });
+  const source = await operations.addGitSource("https://example.test/skills/a");
+  const copy = path.join(cache, source.id.slice("git:".length));
+  await mkdir(copy, { recursive: true });
+  await writeFile(path.join(copy, "data"), "x".repeat(2048));
+  const view = render(<SourcesView operations={operations} environment={{ homeDirectory: root, projectRoot: root,
+    appEnvironment: { homeDirectory: root, recipesDirectory: path.join(root, "apps"), platform: "linux", isWsl: false } }} />);
+  deferCleanup(t, async () => { view.unmount(); await rm(root, { recursive: true, force: true }); });
+  await waitForFrame(view.lastFrame, /> \[ \] git:/u);
+  return { view, root, operations, source, copy, exists: () => lstat(copy).then(() => true, () => false) };
+}
+
+test("removing a Git Source previews the deletion of its unused copy and deletes it on y", async t => {
+  const f = await copyFixture(t);
+  f.view.stdin.write("d");
+  const preview = await readPreview(f.view, /Remove this Source\? y\/n/);
+  assert.match(squash(preview), /Cachedcopy:willbedeleted\(2\.0KiB\)/u);
+  assert.equal(await f.exists(), true);
+  f.view.stdin.write("y");
+  const frame = await waitForFrame(f.view.lastFrame, /Removed Git Source/);
+  assert.match(squash(frame), /Deletedthecachedcopy\(2\.0KiB\)/u);
+  assert.equal(await f.exists(), false);
+});
+
+test("removing a Git Source says what uses its copy and keeps it", async t => {
+  const f = await copyFixture(t);
+  await writeFile(path.join(f.root, "agents.json"), JSON.stringify({ version: 1, agents: [{ sourceId: f.source.id, sourcePath: ".claude/agents/helper.md",
+    host: "claude", name: "helper", destination: path.join(f.root, "helper.md"), digest: "0".repeat(64), createdDirectories: [] }] }));
+  f.view.stdin.write("d");
+  const preview = await readPreview(f.view, /Remove this Source\? y\/n/);
+  assert.match(squash(preview), /Cachedcopy:kept\(2\.0KiB\),usedbyAgentdefinitionhelper/u);
+  f.view.stdin.write("y");
+  await waitForFrame(f.view.lastFrame, /Removed Git Source/);
+  assert.deepEqual((await f.operations.listSources()).map(source => source.id), ["builtin:agent-depot"]);
+  assert.equal(await f.exists(), true);
+});

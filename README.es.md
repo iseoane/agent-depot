@@ -41,8 +41,8 @@ Qué hace:
   de Packages globales de usuario a un archivo portable, e impórtalos en otra máquina.
   La importación solo añade; nunca reemplaza.
 
-Requiere Node.js >= 24 (Active LTS). La [TUI interactiva](#tui-interactiva) necesita un
-terminal interactivo.
+Requiere Node.js >= 24 (Active LTS), y Git 2.29 o posterior para los Sources
+de Git. La [TUI interactiva](#tui-interactiva) necesita un terminal interactivo.
 
 ## Garantía de seguridad
 
@@ -187,6 +187,7 @@ agent-depot source refresh git:<source-id>
 agent-depot source refresh git:<source-id> --yes
 agent-depot source remove git:<source-id> --yes
 agent-depot source remove git:<source-id> --skill <id|path> --yes
+agent-depot source prune --yes
 agent-depot source migrate git:<old-source-id> git:<new-source-id> --skill <path> --yes
 agent-depot discover builtin:agent-depot git:<source-id>
 
@@ -287,7 +288,7 @@ Las Apps y los Packages son solo globales de usuario. Una política de versión 
 ### Sources
 
 Una Source es un repositorio Git que contiene Skills (o Packages). Registra una,
-refresca su espejo local y después descubre qué contiene:
+refresca su copia local y después descubre qué contiene:
 
 ```sh
 agent-depot source list
@@ -302,7 +303,7 @@ agent-depot source refresh git:<source-id> --yes
 `http:`, `https:` o `ssh:`. También funcionan las URL de directorios de GitHub, como
 `https://github.com/cursor/plugins/tree/main/pstack`:
 
-- Agent Depot clona el repositorio, lee la ref de la URL y descubre Skills solo dentro
+- Agent Depot descarga el repositorio, lee la ref de la URL y descubre Skills solo dentro
   de ese directorio. Las rutas de los Skills siguen siendo relativas al repositorio.
 - La URL completa es la identidad de la Source, así que puedes refrescar una URL de
   directorio ya registrada.
@@ -314,15 +315,23 @@ agent-depot source refresh git:<source-id> --yes
 **Refresco.** Un refresco necesita acceso a la red. Primero imprime la URL registrada
 como previsualización. Sin `--yes` termina con un error antes de cualquier acceso a la
 red y pide que lo repitas con `--yes`. Con
-`--yes`, Agent Depot ejecuta Git con matrices de argumentos y sin shell. Crea u obtiene
-un espejo bare, sincroniza todas las refs y poda las refs eliminadas. No hace checkout
-de archivos, no instala Skills ni elige Sources por ti. La Source `builtin:agent-depot`,
+`--yes`, Agent Depot ejecuta Git con matrices de argumentos y sin shell. Mantiene una
+copia ligera de la Source: el último commit de la ref seleccionada, su lista de archivos
+y los manifiestos que lee el descubrimiento, sin historial ni el contenido de otros
+archivos. Cada otra ref que uses tiene su propio commit en la misma copia. Leer o
+instalar un Skill descarga sus archivos la primera vez, lo que necesita acceso a la red,
+igual que el primer uso de una ref que nada ha refrescado. Algunos servidores no pueden
+enviar un solo commit (HTTP simple, o un SHA de commit abreviado); en esos casos el
+refresco descarga todas las refs con su historial. Una caché que una versión anterior
+llenó con un espejo completo sigue funcionando y la sustituye el siguiente refresco
+correcto. Un refresco no hace checkout de archivos, no instala Skills ni elige Sources
+por ti. La Source `builtin:agent-depot`,
 que pertenece al paquete, es de solo lectura y no puede refrescarse.
 
 **Descubrimiento.** `discover` necesita uno o más ID de Source en cada invocación; usa
-`source list` para encontrarlos. Lee el HEAD actual del espejo en caché sin
-refrescarlo, así que ejecuta antes `source refresh <id> --yes` cuando un espejo falte o
-esté desactualizado. Imprime una línea separada por tabuladores por cada Skill
+`source list` para encontrarlos. Lee la copia en caché sin
+refrescarla, así que ejecuta antes `source refresh <id> --yes` cuando una copia falte o
+esté desactualizada. Imprime una línea separada por tabuladores por cada Skill
 reconocido:
 
 ```text
@@ -334,8 +343,14 @@ selecciona candidatos ni instala nada.
 
 #### Eliminar una Source
 
-La eliminación de una Source es solo global de usuario. Nunca lee manifiestos de
-proyecto y nunca borra cachés de Sources.
+La eliminación de una Source es solo global de usuario y nunca lee manifiestos de
+proyecto. También borra la copia en caché de la Source, salvo que algo instalado la
+use: otro Skill global de usuario que conserves, una selección de Package registrada o
+una Agent definition gestionada. La previsualización indica si la copia se borra, con
+su tamaño, o se conserva, y quién la usa. No es posible encontrar los manifiestos de
+proyecto, así que un proyecto que use una copia borrada tiene que refrescar la Source
+de nuevo. Si la copia no se puede borrar, la Source se elimina igualmente y el mensaje
+dice que la copia sigue ahí.
 
 1. La previsualización lista cada Skill global de usuario que depende de la Source. Por
    defecto, todos siguen bajo seguimiento.
@@ -351,6 +366,21 @@ previa rechaza rutas inseguras, enlaces inesperados, instalaciones ausentes, des
 solapados y otros fallos de inspección. Una segunda comprobación previa compara el
 digest del contenido de cada destino, el indicador de adopción y el estado de
 modificación antes del primer borrado.
+
+#### Borrar las copias en caché sin uso
+
+```sh
+agent-depot source prune
+agent-depot source prune --yes
+```
+
+`source prune` lista las copias en caché que no usa ninguna Source registrada, Skill
+global de usuario, selección de Package ni Agent definition gestionada, con su URL (o
+`unknown`) y su tamaño. Solo las borra con `--yes`, y vuelve a comprobarlo justo antes
+de cada borrado. No borra nada cuando no puede leer alguno de los archivos de estado, y
+conserva una copia que un refresco o una descarga está usando. Los restos `.lock` y
+`.tmp` son cosa de [`doctor`](#recuperación-y-doctor). Un proyecto que use una copia
+borrada tiene que refrescar la Source de nuevo.
 
 #### Reemplazar la URL de una Source
 
@@ -762,8 +792,9 @@ completa. Las opciones son independientes:
 | `--cli` | Imprime el traspaso al gestor de paquetes para eliminar la CLI persistente. |
 
 Cuando omites un indicador, Agent Depot conserva lo que cubre: los Skills y los datos del
-catálogo se preservan. Las cachés de Sources Git siempre se conservan. Agent Depot nunca
-ejecuta ni deduce un gestor de paquetes: `uninstall --cli` imprime los comandos exactos
+catálogo se preservan. `uninstall` siempre conserva las cachés de Sources Git; borra las
+que no se usen con [`source prune`](#borrar-las-copias-en-caché-sin-uso). Agent Depot
+nunca ejecuta ni deduce un gestor de paquetes: `uninstall --cli` imprime los comandos exactos
 (`npm uninstall --global @iseoane/agent-depot`,
 `pnpm remove --global @iseoane/agent-depot`). Las ejecuciones con `npx` o `pnpm dlx` no
 necesitan desinstalación, solo una entrada de caché.
@@ -1119,13 +1150,19 @@ descriptor descubierto, por sí solo, no reserva sus Skills.
   Agent Depot no ignora archivos de bloqueo ni otros archivos locales.
 - La versión del manifiesto sirve para mostrar información, pero no demuestra que el
   checkout coincida con la Source seleccionada. La evaluación de actualizaciones compara
-  el commit de un checkout limpio con el commit disponible de la Source, mediante la
-  ascendencia en el historial de la Source en caché.
+  el commit de un checkout limpio con el commit disponible de la Source. Cuando difieren y
+  las versiones de los manifiestos no demuestran ya una actualización, la comprobación
+  necesita el historial de commits de la Source para ordenarlos. Descarga ese historial,
+  sin árboles ni contenido de archivos (un servidor sin filtros también los envía), en la
+  copia en caché, lo que necesita acceso a la red. Sin el historial el estado es
+  `cannot assess` con el motivo. Installations y `package inspect` nunca lo descargan:
+  indican que la actualización no se comprobó. Un Package de Claude con versión en el
+  manifiesto se rige solo por esa versión.
 
 ### Añadir una Source y descubrir sus bundles
 
-El descubrimiento lee el espejo Git en caché y nunca lo refresca. El primer
-descubrimiento de una Source cuyo espejo falta falla hasta que refresques esa Source:
+El descubrimiento lee la copia Git en caché y nunca la refresca. El primer
+descubrimiento de una Source cuya copia falta falla hasta que refresques esa Source:
 
 ```sh
 agent-depot source add https://github.com/michael-denyer/pstack-claude.git
@@ -1494,8 +1531,9 @@ ese directorio de proyecto.
   flecha derecha para abrir un grupo. Un filtro del Catalog expande automáticamente las
   Sources que coinciden.
 - El Catalog informa de las Sources no disponibles una por una y mantiene navegables las
-  demás Sources. Para crear un espejo ausente, ve a Sources (`1`) y refresca con `r`.
-  Abrir el Catalog nunca inicia acceso a la red.
+  demás Sources. Para crear una copia ausente, ve a Sources (`1`) y refresca con `r`.
+  Abrir el Catalog nunca refresca una Source. Solo usa la red cuando una copia existe
+  pero le falta la ref o un manifiesto que tiene que leer.
 
 ### Vistas
 
@@ -1642,9 +1680,9 @@ usuario juntos en un único archivo de estado:
 | Linux y otras plataformas Unix | `$XDG_STATE_HOME/agent-depot/sources.json`, o `~/.local/state/agent-depot/sources.json` cuando `XDG_STATE_HOME` no está definida. |
 | Windows | `%APPDATA%/Agent Depot/sources.json` (con respaldo en el directorio `AppData/Roaming` del usuario). |
 
-Los espejos Git se almacenan en caché por separado del catálogo:
+Las copias Git se almacenan en caché por separado del catálogo:
 
-| Plataforma | Caché de espejos Git |
+| Plataforma | Caché Git |
 | --- | --- |
 | Linux y otras plataformas Unix | `$XDG_CACHE_HOME/agent-depot/git-sources`, o `~/.cache/agent-depot/git-sources`. |
 | Windows | `%LOCALAPPDATA%/Agent Depot/git-sources`. |
@@ -1691,7 +1729,7 @@ Cada reparación elimina una ruta:
 
 - un bloqueo obsoleto del estado de Sources o Packages;
 - un clon interrumpido en la caché de Sources;
-- un espejo de Source corrupto (el siguiente `source refresh` lo clona de nuevo);
+- una copia de Source corrupta (el siguiente `source refresh` la descarga de nuevo);
 - un enlace de Skill roto en `~/.agents/skills` o `~/.claude/skills`;
 - un directorio temporal de npm.
 
@@ -1733,8 +1771,8 @@ Para un reemplazo de Skill interrumpido, consulta los pasos de recuperación en
   usuario. Agent Depot puede listar y actualizar instalaciones de proyecto, pero no
   eliminarlas.
 - Las Sources deben ser URL de repositorios Git que usen `git:`, `http:`, `https:` o
-  `ssh:`, y un refresco confirmado necesita acceso a la red. Consulta
-  [Sources](#sources).
+  `ssh:`, y un refresco confirmado necesita acceso a la red, igual que la primera
+  descarga de los archivos de un Skill. Consulta [Sources](#sources).
 - Un archivo de Skill puede pesar como máximo 16 MiB y un árbol de Skill 32 MiB. Agent
   Depot rechaza una Skill con un archivo mayor e indica el archivo, su tamaño y el
   límite, y rechaza un árbol mayor indicando su tamaño total y el límite. Agent Depot

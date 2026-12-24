@@ -1,4 +1,5 @@
 import type { GitSource } from "../git-source.js";
+import type { CopyRemovalPlan } from "../source-cache.js";
 import { busy, type Busy } from "./working-model.js";
 
 /** Interaction mode of the Sources view; only `browse` lets global keys such as q act. */
@@ -7,7 +8,7 @@ export type Mode =
   | { readonly kind: "add-kind" }
   | { readonly kind: "input"; readonly value: string }
   | { readonly kind: "confirm"; readonly action: "refresh"; readonly sources: readonly GitSource[]; readonly cursor: number }
-  | { readonly kind: "confirm"; readonly action: "remove"; readonly source: GitSource; readonly cursor: number }
+  | { readonly kind: "confirm"; readonly action: "remove"; readonly source: GitSource; readonly copy?: CopyRemovalPlan; readonly cursor: number }
   | Busy;
 
 export type ModeEvent =
@@ -16,7 +17,7 @@ export type ModeEvent =
   | { readonly type: "edit"; readonly value: string }
   | { readonly type: "confirm"; readonly action: "refresh"; readonly sources: readonly GitSource[] }
   | { readonly type: "preview-cursor"; readonly cursor: number }
-  | { readonly type: "confirm"; readonly action: "remove"; readonly source: GitSource }
+  | { readonly type: "confirm"; readonly action: "remove"; readonly source: GitSource; readonly copy?: CopyRemovalPlan }
   /** `startedAt` is read by the dispatcher, so the reducer stays pure; a busy mode already running keeps its own. */
   | { readonly type: "busy"; readonly label: string; readonly startedAt: number }
   | { readonly type: "done" };
@@ -34,7 +35,7 @@ export function modeReducer(mode: Mode, event: ModeEvent): Mode {
     case "confirm":
       return event.action === "refresh"
         ? { kind: "confirm", action: "refresh", sources: event.sources, cursor: 0 }
-        : { kind: "confirm", action: "remove", source: event.source, cursor: 0 };
+        : { kind: "confirm", action: "remove", source: event.source, copy: event.copy, cursor: 0 };
     case "preview-cursor":
       return mode.kind === "confirm" ? { ...mode, cursor: event.cursor } : mode;
     case "busy":

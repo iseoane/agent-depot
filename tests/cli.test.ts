@@ -16,7 +16,7 @@ import {
   type Source,
 } from "../src/sources.js";
 import { NodeSourceContentAccess, parseSkillFrontmatter, skillTreeBaseline, type SkillTreeFile } from "../src/skill-discovery.js";
-import { AGENT_DEPOT_PACKAGE_VERSION, type ProjectSkillSelection } from "../src/project-manifest.js";
+import { AGENT_DEPOT_PACKAGE_VERSION, type ProjectSkillSelection, type ProjectSource } from "../src/project-manifest.js";
 import type { ProjectInstallationFileSystem } from "../src/project-installation.js";
 import { runCli } from "../src/cli.js";
 import { assessUpdateBatch } from "../src/update-batch.js";
@@ -2867,6 +2867,64 @@ test("resolves a project manifest on a fresh machine without global Source looku
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
+});
+
+test("a manifest install refreshes each Source and ref once, however many Skills use it", async () => {
+  const names = ["one", "two", "three", "four"];
+  const install = async (failing?: string) => {
+    const projectRoot = await mkdtemp(path.join(tmpdir(), "agent-depot-cli-manifest-refresh-"));
+    const refreshed: string[] = [];
+    const read: string[] = [];
+    const refOf = (projectSource: ProjectSource) => (projectSource.kind === "external" && "url" in projectSource ? projectSource.ref : undefined) ?? "HEAD";
+    try {
+      await writeFile(path.join(projectRoot, "agent-depot.json"), JSON.stringify({
+        version: 1,
+        skills: names.map((name, index) => ({
+          source: { kind: "external", url: external.url, ...(index === 2 ? { ref: "next" } : {}) },
+          path: `portable/${name}`,
+          version: { policy: "latest" },
+          hosts: ["pi"],
+        })),
+      }), "utf8");
+      const code = await runCli(["install", "--scope", "project", "--manifest", "--portable-v1", "--yes"], {
+        operations: fakeOperations({
+          async resolveProjectSource(projectSource) {
+            return { ...external, ref: refOf(projectSource) };
+          },
+          async refreshProjectSource(projectSource) {
+            const ref = refOf(projectSource);
+            refreshed.push(ref);
+            if (ref === failing) throw new Error("the server is offline");
+            return { ...external, ref };
+          },
+        }),
+        projectRoot,
+        sourceAccess: {
+          async readSkillTree(source, skillPath) {
+            read.push(`${skillPath}@${source.kind === "git" ? source.ref : "builtin"}`);
+            return [{ path: `${skillPath}/SKILL.md`, content: Buffer.from("## D"), executable: false }];
+          },
+        },
+        stdout: () => {},
+        stderr: () => {},
+      });
+      const installed = await readdir(path.join(projectRoot, ".agents", "skills")).catch((): string[] => []);
+      return { code, refreshed, read: [...new Set(read)], installed: installed.sort() };
+    } finally {
+      await rm(projectRoot, { recursive: true, force: true });
+    }
+  };
+
+  assert.deepEqual(await install(), {
+    code: 0,
+    refreshed: ["HEAD", "next"],
+    read: ["portable/one@HEAD", "portable/two@HEAD", "portable/three@next", "portable/four@HEAD"],
+    installed: [...names].sort(),
+  });
+  const failed = await install("next");
+  assert.notEqual(failed.code, 0);
+  assert.deepEqual(failed.refreshed, ["HEAD", "next"]);
+  assert.deepEqual(failed.installed, []);
 });
 
 test("prefers a configured install method, previews it without execution, and persists install/update methods", async () => {

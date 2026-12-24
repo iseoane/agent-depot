@@ -1,0 +1,804 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+import {
+  GitSourceAccessAdapter,
+  GitSourceSnapshotAccess,
+  forbidCredentialPrompts,
+  sourceIdForUrl,
+  type GitCommandRunner,
+  type GitCommandRunnerOptions,
+  type GitSnapshotCommandRunner,
+  type GitSource,
+  type GitSourceAccessOptions,
+} from "../src/git-source.js";
+import { createPackageOperations, type PackageOperations } from "../src/package-flow.js";
+import { commitsToOrder } from "../src/package-host-plans.js";
+import type { PackageSelection } from "../src/package-model.js";
+import { PackageStateStore } from "../src/package-state.js";
+import { runProcess } from "../src/process-runner.js";
+import type { ProjectSkillSelection } from "../src/project-manifest.js";
+import { createSourceContentAccess, skillTreeBaseline } from "../src/skill-discovery.js";
+import { assessUpdateBatch } from "../src/update-batch.js";
+
+const URL_PREFIX = "https://github.com/example/";
+
+async function git(args: readonly string[]): Promise<string> {
+  const result = await runProcess("git", args, { captureStdout: true, env: { GIT_NO_LAZY_FETCH: "1" } });
+  assert.equal(result.code, 0, result.stderr);
+  return result.stdout.toString("utf8").trim();
+}
+
+/** Git settings every Git process of this test process inherits, including the ones under test. */
+function configureGit(settings: Readonly<Record<string, string>>): void {
+  const entries = Object.entries(settings);
+  process.env.GIT_CONFIG_COUNT = String(entries.length);
+  entries.forEach(([key, value], index) => {
+    process.env[`GIT_CONFIG_KEY_${index}`] = key;
+    process.env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+}
+
+const FILES: Readonly<Record<string, string>> = {
+  "alpha/SKILL.md": "---\nname: alpha\ndescription: First\n---\n",
+  "alpha/notes.txt": "first notes\n",
+  ".mcp.json": "{\"mcpServers\":{}}\n",
+  ".claude/agents/helper.md": "---\nname: helper\ndescription: Helps\n---\n",
+  ".claude-plugin/plugin.json": "{\"name\":\"bundle\",\"version\":\"1.0.0\"}\n",
+  "package.json": "{\"name\":\"bundle\",\"version\":\"1.0.0\"}\n",
+  "README.md": "not a manifest\n",
+};
+
+interface Fixture {
+  readonly root: string;
+  readonly cache: string;
+  readonly upstream: string;
+  readonly source: GitSource;
+  readonly copy: string;
+  /** Commit of the tag v1, an ancestor of main. */
+  readonly first: string;
+  commit(files: Readonly<Record<string, string>>): Promise<string>;
+  offline(): void;
+  online(extra?: Readonly<Record<string, string>>): void;
+}
+
+async function withUpstream(run: (fixture: Fixture) => Promise<void>): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-light-"));
+  const upstream = path.join(root, "upstream");
+  const cache = path.join(root, "cache");
+  const url = `${URL_PREFIX}light`;
+  const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+  const online = (extra: Readonly<Record<string, string>> = {}) =>
+    configureGit({ [`url.${pathToFileURL(upstream).href}.insteadOf`]: url, ...extra });
+  const commit = async (files: Readonly<Record<string, string>>) => {
+    for (const [file, content] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(upstream, file)), { recursive: true });
+      await writeFile(path.join(upstream, file), content);
+    }
+    await git(["-C", upstream, "add", "."]);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "change"]);
+    return git(["-C", upstream, "rev-parse", "HEAD"]);
+  };
+  try {
+    await git(["init", "-q", "-b", "main", upstream]);
+    await git(["-C", upstream, "config", "uploadpack.allowFilter", "true"]);
+    await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    const first = await commit(FILES);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "tag", "-am", "one", "v1"]);
+    await git(["-C", upstream, "checkout", "-qb", "feature"]);
+    await commit({ "alpha/notes.txt": "feature notes\n" });
+    await git(["-C", upstream, "update-ref", "refs/pull/7/head", "HEAD"]);
+    await git(["-C", upstream, "checkout", "-q", "main"]);
+    await commit({ "alpha/notes.txt": "second notes\n" });
+    online();
+    await run({
+      root, cache, upstream, source, first, commit, online,
+      copy: path.join(cache, source.id.slice(4)),
+      offline: () => configureGit({ [`url.${pathToFileURL(path.join(root, "gone")).href}.insteadOf`]: url }),
+    });
+  } finally {
+    configureGit({});
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const refresh = (cache: string, source: GitSource) => new GitSourceAccessAdapter({ cachePath: cache }).refresh(source);
+const reader = (cache: string) => new GitSourceSnapshotAccess({ cachePath: cache });
+
+async function notes(cache: string, source: GitSource, runner?: GitSnapshotCommandRunner): Promise<string> {
+  const files = await new GitSourceSnapshotAccess({ cachePath: cache, runner }).readSkillTree(source, "alpha");
+  return Buffer.from(files.find((file) => file.path === "alpha/notes.txt")!.content).toString("utf8");
+}
+
+async function mirrorOf(fixture: Fixture, cache: string): Promise<void> {
+  await git(["clone", "--quiet", "--mirror", fixture.upstream, path.join(cache, fixture.source.id.slice(4))]);
+}
+
+/** Runs real Git and keeps the arguments of every fetch. */
+class FetchCounter implements GitCommandRunner {
+  readonly fetches: (readonly string[])[] = [];
+  async run(command: string, args: readonly string[], options: GitCommandRunnerOptions = {}): Promise<void> {
+    if (args.includes("fetch") || args[0] === "clone") this.fetches.push(args);
+    const result = await runProcess(command, args, options);
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+  }
+}
+
+test("a refreshed copy holds one commit and only the manifests, and discovery reads it offline as a full mirror", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, root } = fixture;
+    const full = path.join(root, "full");
+    await mirrorOf(fixture, full);
+    await refresh(cache, source);
+
+    assert.equal(await git(["--git-dir", copy, "rev-list", "--all", "--count"]), "1");
+    const listing = (await git(["--git-dir", copy, "ls-tree", "-r", "HEAD"])).split("\n");
+    const held = [];
+    for (const line of listing) {
+      const [metadata, file] = line.split("\t") as [string, string];
+      const present = await runProcess("git", ["--git-dir", copy, "cat-file", "-e", metadata.split(" ")[2]!], { env: { GIT_NO_LAZY_FETCH: "1" } });
+      if (present.code === 0) held.push(file);
+    }
+    assert.deepEqual(held, [".claude-plugin/plugin.json", ".claude/agents/helper.md", ".mcp.json", "alpha/SKILL.md", "package.json"]);
+
+    fixture.offline();
+    assert.deepEqual(await reader(cache).readSnapshot(source), await reader(full).readSnapshot(source));
+    assert.deepEqual(await reader(cache).listFiles(source, ""), await reader(full).listFiles(source, ""));
+    assert.equal(await reader(cache).readResolvedCommit(source), await reader(full).readResolvedCommit(source));
+  });
+});
+
+test("a Skill is read for the default branch, a branch, a tag, full and abbreviated SHAs and a pull-request ref", async () => {
+  await withUpstream(async ({ cache, source, first }) => {
+    await refresh(cache, source);
+    for (const [ref, expected] of [
+      [undefined, "second notes\n"], ["feature", "feature notes\n"], ["refs/tags/v1", "first notes\n"],
+      ["v1", "first notes\n"], [first, "first notes\n"], [first.slice(0, 12), "first notes\n"], ["refs/pull/7/head", "feature notes\n"],
+    ] as const) {
+      const selected = ref === undefined ? source : { ...source, ref };
+      await refresh(cache, selected);
+      assert.equal(await notes(cache, selected), expected, String(ref));
+    }
+  });
+});
+
+test("a selection the copy lacks is downloaded once by the read that needs it", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy } = fixture;
+    await refresh(cache, source);
+    const feature = { ...source, ref: "feature" };
+    assert.equal(await notes(cache, feature), "feature notes\n");
+    assert.equal(await notes(cache, source), "second notes\n");
+    fixture.offline();
+    assert.equal(await notes(cache, feature), "feature notes\n");
+    await assert.rejects(notes(cache, { ...source, ref: "missing" }), /^GitSourceDownloadError: Unable to download files of Git Source/);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.equal(await readdir(path.dirname(copy)).then((names) => names.length), 1);
+  });
+});
+
+test("refreshing one ref of a URL does not change what another ref reads", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, upstream, commit } = fixture;
+    const feature = { ...source, ref: "feature" };
+    await refresh(cache, source);
+    await refresh(cache, feature);
+    await commit({ "alpha/notes.txt": "third notes\n" });
+    await git(["-C", upstream, "checkout", "-q", "feature"]);
+    await commit({ "alpha/notes.txt": "newer feature notes\n" });
+    await git(["-C", upstream, "checkout", "-q", "main"]);
+    await refresh(cache, feature);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.equal(await notes(cache, feature), "newer feature notes\n");
+  });
+});
+
+test("an old mirror keeps answering after a failed refresh and is replaced by a light copy after a successful one", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, first } = fixture;
+    await mirrorOf(fixture, cache);
+    const pinned = { ...source, ref: first };
+    fixture.offline();
+    await assert.rejects(refresh(cache, source), /Unable to refresh Git Source/);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.equal(await notes(cache, pinned), "first notes\n");
+
+    fixture.online();
+    await refresh(cache, source);
+    assert.equal(await git(["--git-dir", copy, "rev-list", "--all", "--count"]), "1");
+    assert.deepEqual(await readdir(cache), [source.id.slice(4)]);
+    assert.equal(await notes(cache, pinned), "first notes\n", "a pinned version nothing refreshed is downloaded");
+  });
+});
+
+test("a swap that fails leaves the old mirror in place", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy } = fixture;
+    await mirrorOf(fixture, cache);
+    const head = await readFile(path.join(copy, "HEAD"), "utf8");
+    const options = {
+      cachePath: cache,
+      renameDirectory: async (from: string, to: string) => {
+        if (to === copy && from.endsWith(".tmp") && !from.endsWith(".old.tmp")) throw new Error("directory is in use");
+        await rename(from, to);
+      },
+    };
+    await assert.rejects(new GitSourceAccessAdapter(options).refresh(source), /directory is in use/);
+    assert.equal(await readFile(path.join(copy, "HEAD"), "utf8"), head);
+    assert.deepEqual(await readdir(cache), [source.id.slice(4)]);
+  });
+});
+
+test("the next refresh puts back an old mirror that an interrupted swap left aside", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy } = fixture;
+    await mirrorOf(fixture, cache);
+    await rename(copy, `${copy}.1.interrupted.old.tmp`);
+    fixture.offline();
+    await assert.rejects(refresh(cache, source), /Unable to refresh Git Source/);
+    assert.equal(await notes(cache, source), "second notes\n");
+    assert.deepEqual(await readdir(cache), [source.id.slice(4)]);
+  });
+});
+
+test("a lock file left by a Git that was killed does not block later refreshes", async () => {
+  await withUpstream(async ({ cache, source, copy, commit }) => {
+    await refresh(cache, source);
+    await commit({ "alpha/notes.txt": "third notes\n" });
+    await writeFile(path.join(copy, "shallow.lock"), "");
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "third notes\n");
+  });
+});
+
+test("a repository with SHA-256 objects is refreshed, whatever format the user's Git creates by default", async () => {
+  await withUpstream(async ({ cache, source, root, upstream, online }) => {
+    process.env.GIT_DEFAULT_HASH = "sha256";
+    try {
+      await refresh(cache, source);
+      assert.equal(await notes(cache, source), "second notes\n");
+      await rename(upstream, path.join(root, "sha1"));
+      await rm(cache, { recursive: true });
+      await git(["init", "-q", "-b", "main", upstream]);
+    } finally {
+      delete process.env.GIT_DEFAULT_HASH;
+    }
+    await mkdir(path.join(upstream, "alpha"));
+    await writeFile(path.join(upstream, "alpha/SKILL.md"), FILES["alpha/SKILL.md"]!);
+    await writeFile(path.join(upstream, "alpha/notes.txt"), "sha256 notes\n");
+    await git(["-C", upstream, "config", "uploadpack.allowFilter", "true"]);
+    await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+    await git(["-C", upstream, "add", "."]);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "one"]);
+    online();
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "sha256 notes\n");
+  });
+});
+
+test("a Source above discovery's limits is refreshed, discovery names the limit and a Skill can still be read", async () => {
+  await withUpstream(async ({ cache, source, upstream }) => {
+    const manifest = await git(["-C", upstream, "rev-parse", "HEAD:alpha/SKILL.md"]);
+    const index = Array.from({ length: 4097 }, (_, number) => `100644 ${manifest}\tmany/${number}/SKILL.md\n`).join("");
+    const added = await runProcess("git", ["-C", upstream, "update-index", "--add", "--index-info"], { stdin: Buffer.from(index) });
+    assert.equal(added.code, 0, added.stderr);
+    await git(["-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "many"]);
+    await refresh(cache, source);
+    await assert.rejects(reader(cache).readSnapshot(source), /exceeds file count limit/);
+    assert.equal(await notes(cache, source), "second notes\n");
+  });
+});
+
+test("a refresh that fails while downloading manifests leaves the previous commit readable offline", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, commit } = fixture;
+    await refresh(cache, source);
+    const before = await reader(cache).readSnapshot(source);
+    await commit({ "alpha/SKILL.md": "---\nname: alpha\ndescription: Changed\n---\n" });
+    const snapshotRunner: GitSnapshotCommandRunner = {
+      async run(command, args, options) {
+        return Buffer.from(await this.runBinary(command, args, options)).toString("utf8");
+      },
+      async runBinary(command, args, options) {
+        if (args.includes("fetch")) throw new Error("git command failed: connection reset");
+        const result = await runProcess(command, args, { ...options, captureStdout: true });
+        if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+        return result.stdout;
+      },
+    };
+    const options = { cachePath: cache, snapshotRunner };
+    await assert.rejects(new GitSourceAccessAdapter(options).refresh(source), /connection reset/);
+    fixture.offline();
+    assert.deepEqual(await reader(cache).readSnapshot(source), before);
+    assert.equal(await notes(cache, source).catch((error: Error) => error.name), "GitSourceDownloadError");
+  });
+});
+
+test("a server that ignores the filter or refuses a SHA still gives a usable copy", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, upstream, first } = fixture;
+    await git(["-C", upstream, "config", "uploadpack.allowFilter", "false"]);
+    await git(["-C", upstream, "config", "uploadpack.allowAnySHA1InWant", "false"]);
+    // Only the old protocol refuses an object no ref points at.
+    fixture.online({ "protocol.version": "0" });
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "second notes\n");
+    const pinned = { ...source, ref: first };
+    await refresh(cache, pinned);
+    fixture.offline();
+    assert.equal(await notes(cache, pinned), "first notes\n");
+    assert.equal(await notes(cache, source), "second notes\n");
+  });
+});
+
+test("the refs of a copy have no longer paths than its pack files", async () => {
+  await withUpstream(async ({ cache, source, first }) => {
+    const refs = new Set<string>();
+    const runner = new FetchCounter();
+    const recording: GitCommandRunner = {
+      run(command, args, options) {
+        for (const ref of args.join(" ").match(/refs\/agent-depot[^\s:]*/gu) ?? []) refs.add(ref);
+        return runner.run(command, args, options);
+      },
+    };
+    await new GitSourceAccessAdapter({ cachePath: cache, runner: recording }).refresh({ ...source, ref: first });
+    assert.notEqual(refs.size, 0);
+    // Git for Windows refuses a path over 260 characters, and a pack file is the longest one a copy needs.
+    const longest = `objects/pack/pack-${"0".repeat(40)}.promisor`.length;
+    assert.deepEqual([...refs].filter((ref) => `${ref}.lock`.length > longest), []);
+  });
+});
+
+/** The whole test needs far fewer. */
+const MAX_DUMB_HTTP_REQUESTS = 100;
+
+/** An old Git ignores GIT_NO_LAZY_FETCH; "0" gives the same behavior in a newer one. */
+const lazyGit: GitSnapshotCommandRunner = {
+  async run(command, args, options) {
+    return Buffer.from(await this.runBinary(command, args, options)).toString("utf8");
+  },
+  async runBinary(command, args, options = {}) {
+    const result = await runProcess(command, args, { ...options, captureStdout: true, env: { ...options.env, GIT_NO_LAZY_FETCH: "0" } });
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim() || `exited with code ${result.code}`}`);
+    return result.stdout;
+  },
+};
+
+/** Serves a bare repository over dumb HTTP and stops answering after `MAX_DUMB_HTTP_REQUESTS`. */
+async function serveDumbHttp(served: string) {
+  // A Git that looks for missing objects while it fetches starts one nested fetch per object, without
+  // end. A server that stops answering makes that chain fail instead of exhausting the machine.
+  let requests = 0;
+  const server = createServer((request, response) => {
+    requests += 1;
+    if (requests > MAX_DUMB_HTTP_REQUESTS) {
+      response.statusCode = 500;
+      response.end();
+      return;
+    }
+    // The URL parser already resolves "..", and its path uses "/" on every platform.
+    const file = path.join(served, new URL(request.url!, "http://host").pathname.replace(/^\/repo\.git/u, ""));
+    readFile(file).then((content) => response.end(content), () => { response.statusCode = 404; response.end(); });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    server,
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}/repo.git`,
+    requests: () => requests,
+  };
+}
+
+for (const [name, options] of [["", {} as GitSourceAccessOptions], [", also with a Git that ignores GIT_NO_LAZY_FETCH", { runner: { run: async (...args: Parameters<GitCommandRunner["run"]>) => { await lazyGit.run(...args); } }, snapshotRunner: lazyGit } as GitSourceAccessOptions]] as const) test(`a server that refuses --depth (dumb HTTP) still gives a usable copy${name}`, { timeout: 60_000 }, async () => {
+  await withUpstream(async ({ cache, root, upstream }) => {
+    const served = path.join(root, "served.git");
+    await git(["clone", "--quiet", "--bare", upstream, served]);
+    await git(["--git-dir", served, "update-server-info"]);
+    const { server, url, requests } = await serveDumbHttp(served);
+    try {
+      const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+      const access = new GitSourceAccessAdapter({ cachePath: cache, ...options });
+      const read = (selected: GitSource) => notes(cache, selected, options.snapshotRunner);
+      await access.refresh(source);
+      assert.equal(await read(source), "second notes\n");
+      await access.refresh({ ...source, ref: "feature" });
+      assert.equal(await read({ ...source, ref: "feature" }), "feature notes\n");
+      assert.equal(await read({ ...source, ref: "v1" }), "first notes\n", "downloaded by the read");
+      assert.ok(requests() <= MAX_DUMB_HTTP_REQUESTS, `${requests()} requests`);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
+
+/** Puts a `git` first on PATH that refuses every command with `code` and answers `--version`; returns the version questions. */
+async function withRefusingGit(root: string, version: string, code: number, run: () => Promise<void>): Promise<number> {
+  const directory = await mkdtemp(path.join(root, "git-"));
+  const questions = path.join(directory, "questions");
+  await writeFile(path.join(directory, "git"), [
+    "#!/bin/sh",
+    `if [ "$1" = --version ]; then echo asked >> '${questions}'; echo '${version}'; exit 0; fi`,
+    `echo 'error: unknown option' >&2; exit ${code}`,
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const before = process.env.PATH;
+  process.env.PATH = `${directory}${path.delimiter}${before}`;
+  try {
+    await run();
+  } finally {
+    process.env.PATH = before;
+  }
+  return (await readFile(questions, "utf8").catch(() => "")).split("\n").length - 1;
+}
+
+test("a Git too old for the options in use is named with the version that is needed", { skip: process.platform === "win32" && "the stand-in Git is a shell script" }, async () => {
+  await withUpstream(async ({ root, cache, source }) => {
+    await new GitSourceAccessAdapter({ cachePath: cache }).refresh(source);
+    const refresh = () => new GitSourceAccessAdapter({ cachePath: path.join(root, "other-cache") }).refresh(source);
+    const read = () => new GitSourceSnapshotAccess({ cachePath: cache }).readResolvedCommit(source);
+    for (const [version, shown] of [["git version 2.28.0", "2.28.0"], ["git version 1.8.3.1", "1.8.3"], ["git version 2.24.3 (Apple Git-128)", "2.24.3"]] as const) {
+      for (const operation of [refresh, read]) {
+        await withRefusingGit(root, version, 129, () => assert.rejects(operation(), (error: Error) => {
+          assert.ok(error.message.includes(`Git ${shown} is too old: Agent Depot needs Git 2.29 or later`), error.message);
+          assert.ok(error.message.includes("error: unknown option"), error.message);
+          return true;
+        }));
+      }
+    }
+    for (const version of ["git version 2.29.0", "git version 3.0.1.windows.1", "something else"]) {
+      await withRefusingGit(root, version, 129, () => assert.rejects(refresh(), (error: Error) => {
+        assert.match(error.message, /git command failed: error: unknown option/u);
+        assert.doesNotMatch(error.message, /too old/u);
+        return true;
+      }));
+    }
+    const questions = await withRefusingGit(root, "git version 2.28.0", 128, () => assert.rejects(refresh(), (error: Error) => !error.message.includes("too old")));
+    assert.equal(questions, 0, "a failure that is not about options asks for no version");
+  });
+});
+
+test("a missing branch and an offline server fail without a second download", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source } = fixture;
+    await refresh(cache, source);
+    for (const [ref, prepare] of [["missing", fixture.online], ["main", fixture.offline], ["abcdef1", fixture.offline]] as const) {
+      prepare();
+      const runner = new FetchCounter();
+      await assert.rejects(new GitSourceAccessAdapter({ cachePath: cache, runner }).refresh({ ...source, ref }), /Unable to refresh Git Source/);
+      assert.equal(runner.fetches.length, 1, ref);
+    }
+  });
+});
+
+test("the next refresh follows a default branch renamed on the server", async () => {
+  await withUpstream(async ({ cache, source, upstream, commit }) => {
+    await refresh(cache, source);
+    await git(["-C", upstream, "branch", "-m", "main", "trunk"]);
+    await commit({ "alpha/notes.txt": "trunk notes\n" });
+    await refresh(cache, source);
+    assert.equal(await notes(cache, source), "trunk notes\n");
+  });
+});
+
+test("a refresh still running when prompts are forbidden gives its later commands no prompt", async () => {
+  await withUpstream(async ({ cache, source }) => {
+    const prompts: (string | undefined)[] = [];
+    let allow: (() => void) | undefined;
+    const runner: GitCommandRunner = {
+      async run(_command, args, options = {}) {
+        if (!args.includes("fetch")) return new FetchCounter().run("git", args, options);
+        prompts.push(options.env?.GIT_TERMINAL_PROMPT);
+        allow ??= forbidCredentialPrompts();
+        throw new Error("git command failed: dumb http transport does not support shallow capabilities");
+      },
+    };
+    try {
+      await assert.rejects(new GitSourceAccessAdapter({ cachePath: cache, runner }).refresh(source), /dumb http/);
+      assert.deepEqual(prompts, [undefined, "0"], "the fallback fetch started after prompts were forbidden");
+    } finally {
+      allow?.();
+    }
+  });
+});
+
+/** Runs `work` and returns the arguments of every `git fetch` any Git process started meanwhile. */
+async function traced<T>(root: string, work: () => Promise<T>): Promise<{ readonly result: T; readonly fetches: readonly (readonly string[])[] }> {
+  const trace = path.join(await mkdtemp(path.join(root, "trace-")), "events");
+  process.env.GIT_TRACE2_EVENT = trace;
+  let result: T;
+  try {
+    result = await work();
+  } finally {
+    delete process.env.GIT_TRACE2_EVENT;
+  }
+  const events = (await readFile(trace, "utf8").catch(() => "")).split("\n").filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as { event: string; argv?: string[] });
+  return { result, fetches: events.flatMap((entry) => entry.event === "start" && entry.argv!.includes("fetch") ? [entry.argv!] : []) };
+}
+
+const contentFetches = (fetches: readonly (readonly string[])[]) => fetches.filter((argv) => argv.includes("--stdin")).length;
+
+const skillFiles = (name: string) => ({
+  [`${name}/SKILL.md`]: `---\nname: ${name}\ndescription: Skill ${name}\n---\n`,
+  [`${name}/notes.txt`]: `notes of ${name}\n`,
+});
+
+/** Skills alpha, beta and gamma on main, alpha and beta on feature, both refs refreshed. */
+async function installedSkills(fixture: Fixture) {
+  const { cache, source, upstream, commit, root, first } = fixture;
+  await commit({ ...skillFiles("beta"), ...skillFiles("gamma") });
+  await git(["-C", upstream, "checkout", "-q", "feature"]);
+  await commit(skillFiles("beta"));
+  await git(["-C", upstream, "checkout", "-q", "main"]);
+  const head = await git(["-C", upstream, "rev-parse", "main"]);
+  await refresh(cache, source);
+  await refresh(cache, { ...source, ref: "feature" });
+
+  const full = path.join(root, "full");
+  await mirrorOf(fixture, full);
+  const gamma = skillTreeBaseline(await reader(full).readSkillTree(source, "gamma"));
+  const selection = (skill: string, ref?: string): ProjectSkillSelection => ({
+    source: { kind: "external", url: source.url, ...(ref === undefined ? {} : { ref }) },
+    path: skill,
+    version: { policy: "latest" },
+    hosts: ["pi"],
+    installation: {
+      path: `.agents/skills/${skill}`,
+      adopted: false,
+      resolvedVersion: { kind: "git-commit", commit: skill === "gamma" ? head : first },
+      baseline: gamma,
+    },
+  });
+  return {
+    full,
+    selections: [
+      selection("alpha"), selection("beta"), selection("gamma"), selection("absent"),
+      selection("alpha", "feature"), selection("beta", "feature"),
+    ],
+  };
+}
+
+const assess = async (cache: string, selections: readonly ProjectSkillSelection[]) => (await assessUpdateBatch(selections, {
+  sourceAccess: createSourceContentAccess({ gitCachePath: cache }),
+})).items;
+
+test("installed Skills of one Source and ref are assessed with one content download, with a full mirror's statuses", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, root } = fixture;
+    const { full, selections } = await installedSkills(fixture);
+    const expected = (await assess(full, selections)).map((item) => item.status);
+    assert.deepEqual(expected, ["updateable", "updateable", "current", "unknown", "updateable", "updateable"]);
+
+    const { result, fetches } = await traced(root, () => assess(cache, selections));
+    assert.equal(contentFetches(fetches), 2, "one download for each of the two refs");
+    assert.deepEqual(result.map((item) => item.status), expected);
+  });
+});
+
+test("an offline Skill check fails one download per group and still assesses the Skills held locally", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, root, source } = fixture;
+    const { selections } = await installedSkills(fixture);
+    await notes(cache, source);
+    fixture.offline();
+
+    const { result, fetches } = await traced(root, () => assess(cache, selections));
+    assert.equal(contentFetches(fetches), 4, "one silent and one prompting attempt for each of the two refs");
+    assert.deepEqual(result.map((item) => item.status), ["updateable", "unknown", "unknown", "unknown", "unknown", "unknown"]);
+    for (const index of [1, 2, 4, 5]) assert.match(result[index]!.reason, /Unable to download files of Git Source/u);
+    assert.match(result[3]!.reason, /does not contain absent\/SKILL\.md/u);
+  });
+});
+
+const PI_MANIFEST = (version?: string) => JSON.stringify({ name: "bundle", ...(version === undefined ? {} : { version }), pi: { skills: "skills" } });
+
+interface Installed {
+  readonly commit: string;
+  readonly version?: string;
+}
+
+/** Package operations over the fixture's copy, with one recorded Pi Package the host reports as `installed`. */
+async function piPackage(fixture: Fixture, installed: () => Installed): Promise<PackageOperations> {
+  const home = path.join(fixture.root, "home");
+  const stateDirectory = path.join(fixture.root, "state");
+  const selection: PackageSelection = { host: "pi", root: "", source: { kind: "external", url: fixture.source.url }, version: { policy: "latest" } };
+  await new PackageStateStore(stateDirectory).upsert({ selection, installId: "git:github.com/example/light" });
+  return createPackageOperations({
+    homeDirectory: home,
+    stateDirectory,
+    platform: "linux",
+    isWsl: false,
+    sourceContentAccess: createSourceContentAccess({ gitCachePath: fixture.cache }),
+    readHostStateFile: async (file) => {
+      if (file === path.join(home, ".pi", "agent", "settings.json")) return JSON.stringify({ packages: ["git:github.com/example/light"] });
+      throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    },
+    readPiCheckout: async () => installed(),
+  });
+}
+
+/** Installs the first Package commit, then moves main and refreshes, so the copy holds both commits. */
+async function newPackageCommit(fixture: Fixture, before?: string, after = before): Promise<{ readonly older: string; readonly newer: string }> {
+  const { cache, source, commit } = fixture;
+  const older = await commit({ "package.json": PI_MANIFEST(before), "skills/demo/SKILL.md": "---\nname: demo\ndescription: Demo\n---\n" });
+  await refresh(cache, source);
+  const newer = await commit({ "package.json": PI_MANIFEST(after), "skills/demo/notes.txt": "changed\n" });
+  await refresh(cache, source);
+  return { older, newer };
+}
+
+for (const version of ["1.0.0", undefined]) {
+  test(`a new Package commit ${version === undefined ? "without a manifest version" : "with an unchanged version"} is an available update`, async () => {
+    await withUpstream(async (fixture) => {
+      const { older } = await newPackageCommit(fixture, version);
+      const packages = await piPackage(fixture, () => ({ commit: older, ...(version === undefined ? {} : { version }) }));
+
+      const [check] = await packages.checkUpdates();
+      assert.equal(check!.status, "update available", check!.reason);
+    });
+  });
+}
+
+test("a rewritten history compares the manifest versions, and a second check downloads nothing", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, upstream, commit, root } = fixture;
+    const { older } = await newPackageCommit(fixture, "1.0.0");
+    await git(["-C", upstream, "reset", "-q", "--hard", `${older}~1`]);
+    await commit({ "package.json": PI_MANIFEST("1.0.0"), "skills/demo/SKILL.md": "---\nname: demo\ndescription: Again\n---\n" });
+    await refresh(cache, source);
+    const packages = await piPackage(fixture, () => ({ commit: older, version: "1.0.0" }));
+
+    const first = await traced(root, () => packages.checkUpdates());
+    assert.equal(first.fetches.length, 1, "the history");
+    const second = await traced(root, () => packages.checkUpdates());
+    assert.equal(second.fetches.length, 0);
+    for (const [check] of [first.result, second.result]) {
+      assert.equal(check!.status, "current");
+      assert.match(check!.reason ?? "", /not found in Source history.*manifest version/u);
+    }
+  });
+});
+
+test("without history and without network the status is unknown unless the versions prove an update", async () => {
+  await withUpstream(async (fixture) => {
+    const { older } = await newPackageCommit(fixture, "1.0.0");
+    let version = "1.0.0";
+    const packages = await piPackage(fixture, () => ({ commit: older, version }));
+    fixture.offline();
+
+    const [check] = await packages.checkUpdates();
+    assert.equal(check!.status, "unknown", check!.reason);
+    assert.match(check!.reason ?? "", /Unable to download the commit history of Git Source/u);
+    version = "0.9.0";
+    assert.equal((await packages.checkUpdates())[0]!.status, "update available");
+  });
+});
+
+test("asking for the order of two commits downloads nothing, also with a Git that ignores GIT_NO_LAZY_FETCH", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, copy, source, first } = fixture;
+    const { newer } = await newPackageCommit(fixture, "1.0.0");
+    const result = await new GitSourceSnapshotAccess({ cachePath: cache, runner: lazyGit }).isAncestor(source, first, newer);
+    assert.match(typeof result === "object" ? result.unavailable : "", /not in the cache/u);
+    await assert.rejects(git(["--git-dir", copy, "cat-file", "-e", first]), "the copy did not receive the commit");
+  });
+});
+
+test("a Git failure while reading the history is not an answer about the history", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0");
+    const failing = (repository: string): GitSnapshotCommandRunner => ({
+      run: (command, args, options) => args.includes("merge-base") && args.includes(repository)
+        ? Promise.reject(new Error("git command failed: terminated by SIGKILL")) : lazyGit.run(command, args, options),
+      runBinary: (command, args, options) => lazyGit.runBinary(command, args, options),
+    });
+    assert.equal(await reader(cache).isAncestor(source, older, newer, { download: true }), true);
+    for (const repository of [fixture.copy, path.join(fixture.copy, "agent-depot-history")]) {
+      const access = new GitSourceSnapshotAccess({ cachePath: cache, runner: failing(repository) });
+      assert.deepEqual(await access.isAncestor(source, older, newer), { unavailable: "git command failed: terminated by SIGKILL" }, repository);
+    }
+  });
+});
+
+test("offline, checks of several Packages of one Source share one failed history download", async () => {
+  await withUpstream(async (fixture) => {
+    const { root, cache, source } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0");
+    const access = reader(cache);
+    fixture.offline();
+    const { result, fetches } = await traced(root, () => Promise.all([older, fixture.first, "f".repeat(40)]
+      .map((commit) => access.isAncestor(source, commit, newer, { download: true }))));
+    assert.equal(fetches.length, 2, "one silent and one prompting attempt");
+    for (const answer of result) assert.match(typeof answer === "object" ? answer.unavailable : "", /Unable to download the commit history/u);
+
+    fixture.online();
+    assert.equal(await access.isAncestor(source, older, newer, { download: true }), true, "a later check tries again");
+  });
+});
+
+test("no history is downloaded for equal commits, a versioned Claude Package, proven versions or a caller other than the check", async () => {
+  await withUpstream(async (fixture) => {
+    const { root } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0", "1.1.0");
+    let installed: Installed = { commit: newer, version: "1.1.0" };
+    const packages = await piPackage(fixture, () => installed);
+    const history = path.join(fixture.copy, "agent-depot-history");
+
+    assert.equal((await packages.checkUpdates())[0]!.status, "current");
+    installed = { commit: older, version: "1.0.0" };
+    assert.equal((await packages.checkUpdates())[0]!.status, "update available");
+    installed = { commit: older, version: "1.1.0" };
+    const { result, fetches } = await traced(root, async () => packages.inspect((await packages.list())[0]!.selection));
+    assert.equal(fetches.length, 0);
+    assert.match(result.updateReason ?? "", /^not checked; .*not in the cache/u);
+    assert.equal(commitsToOrder({ kind: "installed", commit: older, version: "1.0.0" },
+      { kind: "manifest-version", version: "1.0.0", declaredBy: "bundle" }, newer, "claude"), undefined);
+    await assert.rejects(readdir(history), { code: "ENOENT" });
+  });
+});
+
+test("an old full mirror and a copy made from all refs answer from their own history", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, root, first } = fixture;
+    const head = await git(["-C", fixture.upstream, "rev-parse", "main"]);
+    await mirrorOf(fixture, cache);
+    const mirror = await traced(root, () => reader(cache).isAncestor(source, first, head, { download: true }));
+    assert.deepEqual([mirror.result, mirror.fetches.length], [true, 0]);
+
+    await rm(cache, { recursive: true });
+    await refresh(cache, { ...source, ref: head.slice(0, 12) });
+    const all = await traced(root, () => reader(cache).isAncestor(source, first, head, { download: true }));
+    assert.deepEqual([all.result, all.fetches.length], [true, 0]);
+    assert.equal(await reader(cache).isAncestor(source, "f".repeat(40), head, { download: true }), false);
+  });
+});
+
+test("a copy from a dumb HTTP server never downloads history", { timeout: 60_000 }, async () => {
+  await withUpstream(async ({ cache, root, upstream, first }) => {
+    const served = path.join(root, "served.git");
+    await git(["clone", "--quiet", "--bare", upstream, served]);
+    await git(["--git-dir", served, "update-server-info"]);
+    const { server, url, requests } = await serveDumbHttp(served);
+    try {
+      const source: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+      const runner: GitCommandRunner = { run: async (...args) => { await lazyGit.run(...args); } };
+      await new GitSourceAccessAdapter({ cachePath: cache, runner, snapshotRunner: lazyGit }).refresh(source);
+      const access = new GitSourceSnapshotAccess({ cachePath: cache, runner: lazyGit });
+      const head = await access.readResolvedCommit(source);
+      const before = requests();
+      assert.equal(await access.isAncestor(source, first, head, { download: true }), true);
+      assert.equal(await access.isAncestor(source, "f".repeat(40), head, { download: true }), false);
+      assert.equal(requests(), before);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
+});
+
+test("after a history download the copy still refreshes and reads, and the history holds only commits", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, commit, root } = fixture;
+    const { older, newer } = await newPackageCommit(fixture, "1.0.0");
+    const history = path.join(copy, "agent-depot-history");
+    assert.equal(await reader(cache).isAncestor(source, older, newer, { download: true }), true);
+
+    const later = await commit({ "alpha/notes.txt": "later notes\n" });
+    await refresh(cache, source);
+    await refresh(cache, { ...source, ref: "feature" });
+    assert.equal(await notes(cache, source), "later notes\n");
+    assert.equal(await notes(cache, { ...source, ref: "feature" }), "feature notes\n");
+    const next = await traced(root, () => reader(cache).isAncestor(source, older, later, { download: true }));
+    assert.deepEqual([next.result, next.fetches.length], [true, 1], "only what is new");
+
+    const types = await git(["--git-dir", history, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"]);
+    assert.deepEqual([...new Set(types.split("\n"))], ["commit"]);
+    assert.deepEqual((await readdir(copy)).filter((name) => name.startsWith("agent-depot-history")), ["agent-depot-history"]);
+  });
+});

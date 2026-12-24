@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
-import { sourceIdForUrl, type GitSource } from "../src/git-source.js";
+import { GitSourceSnapshotAccess, sourceIdForUrl, type GitSnapshotCommandRunner, type GitSource } from "../src/git-source.js";
 import { createSourceRefreshSession } from "../src/source-refresh-session.js";
 import { BUILT_IN_SOURCE, type SourceOperations } from "../src/sources.js";
 import { finishRunningRefreshes } from "../src/tui/render.js";
@@ -74,4 +77,42 @@ test("quitting after the Source refreshes finished neither waits nor prints", as
   await finishRunningRefreshes(session, (message) => messages.push(message));
 
   assert.deepEqual(messages, []);
+});
+
+test("quitting during a content download waits for it, says so and opens no credential prompt", { timeout: 5_000 }, async () => {
+  const cachePath = await mkdtemp(path.join(tmpdir(), "agent-depot-quit-"));
+  await mkdir(path.join(cachePath, source.id.slice(4)), { recursive: true });
+  const objectId = "a".repeat(40);
+  const prompts: (string | undefined)[] = [];
+  let fail: (() => void) | undefined;
+  const runner: GitSnapshotCommandRunner = {
+    async run(_command, args) {
+      return args.includes("ls-tree") ? `100644 blob ${objectId}\tskill/SKILL.md\0` : `${objectId}\n`;
+    },
+    async runBinary(_command, args, options) {
+      if (args.includes("--batch-check")) return Buffer.from(`${objectId} missing\n`);
+      prompts.push(options?.env?.GIT_TERMINAL_PROMPT);
+      if (prompts.length > 1) return Buffer.alloc(0);
+      return new Promise<Uint8Array>((_resolve, reject) => { fail = () => reject(new Error("authentication required")); });
+    },
+  };
+  try {
+    const read = new GitSourceSnapshotAccess({ cachePath, runner }).readSkillTree(source, "skill").then(() => "read", () => "failed");
+    while (fail === undefined) await new Promise((resolve) => setTimeout(resolve, 5));
+    const messages: string[] = [];
+    let done = false;
+    const finishing = finishRunningRefreshes(createSourceRefreshSession(heldRefreshes().operations), (message) => messages.push(message))
+      .then((restore: unknown) => { done = true; return restore; });
+    await tick();
+    assert.deepEqual(messages, ["Waiting for the Source file downloads still running to finish…\n"]);
+    assert.equal(done, false);
+    fail();
+    const restore = await finishing;
+    assert.equal(await read, "failed");
+    assert.deepEqual(prompts, ["0"], "only the silent attempt ran");
+    if (typeof restore === "function") restore();
+  } finally {
+    fail?.();
+    await rm(cachePath, { recursive: true, force: true });
+  }
 });

@@ -4,12 +4,14 @@ import { runProcess } from "./process-runner.js";
 
 import {
   canonicalizeGitSourceUrl,
+  defaultGitSourceCachePath,
   GitSourceAccessAdapter,
   sourceIdForUrl,
   type GitSource,
   type GitSourceAccess,
   type GitSourceRefreshOptions,
 } from "./git-source.js";
+import { sourceCacheLocations, type SourceCacheLocations } from "./source-cache.js";
 import { defaultSourceStatePath, SourceStateStore } from "./source-state.js";
 import {
   createSourceContentAccess,
@@ -113,9 +115,13 @@ export interface UserGlobalSkillMigration {
  */
 export interface SourceRefreshOptions extends GitSourceRefreshOptions {
   readonly force?: boolean;
+  /** The caller retries a failure, so it is not yet the Source's outcome. */
+  readonly willRetry?: boolean;
 }
 
 export interface SourceOperations {
+  /** Where the cache and the records that use it are; absent when nothing may be deleted from a cache. */
+  readonly sourceCache?: SourceCacheLocations;
   addGitSource(url: string): Promise<GitSource>;
   listSources(): Promise<readonly Source[]>;
   refreshSource(sourceId: string, options?: SourceRefreshOptions): Promise<GitSource>;
@@ -149,7 +155,7 @@ export interface SourceOperations {
   /** Optional for embedders that only expose source management. */
   discoverSkills?: (sourceIds: readonly string[]) => Promise<readonly SkillCandidate[]>;
   /** Reads trustworthy resolved version evidence without refreshing a Source. */
-  resolveSourceVersion?: (source: Source) => Promise<ResolvedVersionEvidence | undefined>;
+  resolveSourceVersion?: (source: Source, options?: { readonly download?: boolean }) => Promise<ResolvedVersionEvidence | undefined>;
   /** Reads one immutable Skill tree and its version evidence without refreshing a Source. */
   readSkillTreeSnapshot?: (source: Source, skillPath: string) => Promise<SourceSkillTreeSnapshot>;
   /** Shared per-user records for user-global Skill installations. */
@@ -177,7 +183,18 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
     gitCachePath: options.gitCachePath ?? (gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined),
   });
 
+  // Deleting needs the cache and the records to come from one configuration. The resolved paths decide, because
+  // an injected store or adapter can still use its default path, which holds the real user's files.
+  const cachePath = gitAccess instanceof GitSourceAccessAdapter ? gitAccess.cachePath : undefined;
+  const recordsAreDefault = path.resolve(stateStore.path) === path.resolve(defaultSourceStatePath());
+  const sourceCache = cachePath !== undefined
+    && recordsAreDefault === (path.resolve(cachePath) === path.resolve(defaultGitSourceCachePath()))
+    && (options.gitCachePath === undefined || path.resolve(options.gitCachePath) === path.resolve(cachePath))
+    ? sourceCacheLocations(stateStore.path, cachePath)
+    : undefined;
+
   return {
+    ...(sourceCache === undefined ? {} : { sourceCache }),
     async addGitSource(url: string): Promise<GitSource> {
       const canonicalUrl = canonicalizeGitSourceUrl(url);
       const id = sourceIdForUrl(canonicalUrl);
@@ -363,9 +380,9 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
       await executeSourceInstallationMethod(method, context);
     },
 
-    async resolveSourceVersion(source: Source): Promise<ResolvedVersionEvidence | undefined> {
+    async resolveSourceVersion(source: Source, options?: { readonly download?: boolean }): Promise<ResolvedVersionEvidence | undefined> {
       if (sourceContentAccess.readResolvedVersion) {
-        return sourceContentAccess.readResolvedVersion(source);
+        return sourceContentAccess.readResolvedVersion(source, options);
       }
       return source.kind === "builtin" && AGENT_DEPOT_PACKAGE_VERSION !== undefined
         ? Object.freeze({ kind: "builtin-package", version: AGENT_DEPOT_PACKAGE_VERSION })

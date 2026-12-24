@@ -12,6 +12,7 @@ import {
   isSourceSnapshotFile,
   SKILL_TREE_LIMITS,
   validateSkillDirectoryPath,
+  type CommitAncestry,
   type GitSourceSkillTreeSnapshot,
 } from "./git-source.js";
 import {
@@ -93,10 +94,17 @@ export interface SourceContentAccess {
   readSnapshot(source: Source): Promise<readonly SourceContentFile[]>;
   readonly readSkillTree?: (source: Source, skillPath: string) => Promise<readonly SkillTreeFile[]>;
   readonly readSkillTreeSnapshot?: (source: Source, skillPath: string) => Promise<SourceSkillTreeSnapshot>;
+  /** Downloads in one batch the contents of several Skill directories; names the paths still missing them. */
+  readonly ensureSkillContents?: (source: Source, skillPaths: readonly string[]) => Promise<ReadonlyMap<string, Error>>;
+  /**
+   * Identifies a Skill directory's files without reading their contents. Equal values mean equal
+   * trees; undefined means the access has no such identity for this Source.
+   */
+  readonly readSkillTreeIdentity?: (source: Source, skillPath: string) => Promise<string | undefined>;
   /** Reads trustworthy version evidence without replacing the immutable Source view. */
-  readonly readResolvedVersion?: (source: Source) => Promise<ResolvedVersionEvidence | undefined>;
-  /** Proves commit ordering from cached Git history without refreshing or fetching. */
-  readonly isCommitAncestor?: (source: Source, olderCommit: string, newerCommit: string) => Promise<boolean | undefined>;
+  readonly readResolvedVersion?: (source: Source, options?: { readonly download?: boolean }) => Promise<ResolvedVersionEvidence | undefined>;
+  /** Proves commit ordering from Git history, fetching it only with `download`. Undefined: the Source has no history. */
+  readonly isCommitAncestor?: (source: Source, olderCommit: string, newerCommit: string, options?: { readonly download?: boolean }) => Promise<CommitAncestry | undefined>;
 }
 
 export interface SourceContentAccessOptions {
@@ -173,12 +181,21 @@ export class NodeSourceContentAccess implements SourceContentAccess {
     });
   }
 
-  async isCommitAncestor(source: Source, olderCommit: string, newerCommit: string): Promise<boolean | undefined> {
-    if (source.kind === "builtin") return undefined;
-    return this.gitSnapshots.isAncestor(source, olderCommit, newerCommit);
+  async ensureSkillContents(source: Source, skillPaths: readonly string[]): Promise<ReadonlyMap<string, Error>> {
+    return source.kind === "builtin" ? new Map() : this.gitSnapshots.ensureSkillContents(source, skillPaths);
   }
 
-  async readResolvedVersion(source: Source): Promise<ResolvedVersionEvidence | undefined> {
+  async readSkillTreeIdentity(source: Source, skillPath: string): Promise<string | undefined> {
+    if (source.kind === "builtin") return undefined;
+    return this.gitSnapshots.readSkillTreeIdentity(source, skillPath);
+  }
+
+  async isCommitAncestor(source: Source, olderCommit: string, newerCommit: string, options?: { readonly download?: boolean }): Promise<CommitAncestry | undefined> {
+    if (source.kind === "builtin") return undefined;
+    return this.gitSnapshots.isAncestor(source, olderCommit, newerCommit, options);
+  }
+
+  async readResolvedVersion(source: Source, options?: { readonly download?: boolean }): Promise<ResolvedVersionEvidence | undefined> {
     if (source.kind === "builtin") {
       return AGENT_DEPOT_PACKAGE_VERSION === undefined
         ? undefined
@@ -186,7 +203,7 @@ export class NodeSourceContentAccess implements SourceContentAccess {
     }
     return Object.freeze({
       kind: "git-commit",
-      commit: await this.gitSnapshots.readResolvedCommit(source),
+      commit: await this.gitSnapshots.readResolvedCommit(source, options),
     });
   }
 }
@@ -294,9 +311,10 @@ async function collapseIdenticalSkills(
 }
 
 /**
- * Digest of every file of a Skill directory, by relative path and bytes. Reads
- * the whole tree from the Source when the access supports it, otherwise uses the
- * snapshot files. A tree that cannot be read digests to its own path, so it is
+ * Digest of every file of a Skill directory. Uses the access's content-free
+ * identity when it has one; otherwise digests relative paths and bytes, reading
+ * the whole tree from the Source when the access supports it and the snapshot
+ * files when not. A tree that cannot be read digests to its own path, so it is
  * never collapsed into another.
  */
 async function skillDirectoryDigest(
@@ -307,6 +325,8 @@ async function skillDirectoryDigest(
 ): Promise<string> {
   const prefix = `${directory}/`;
   try {
+    const identity = await contentAccess.readSkillTreeIdentity?.(source, directory);
+    if (identity !== undefined) return identity;
     const files: SkillTreeFile[] = contentAccess.readSkillTree
       ? [...await contentAccess.readSkillTree(source, directory)]
       : snapshot.filter((file) => file.path.startsWith(prefix)).map((file) => ({

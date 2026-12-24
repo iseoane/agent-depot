@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { render } from "ink-testing-library";
 
 import type { GitSource } from "../src/git-source.js";
+import { createSourceRefreshSession, withRefreshSession } from "../src/source-refresh-session.js";
 import { BUILT_IN_SOURCE, type Source, type SourceOperations } from "../src/sources.js";
 import { SourcesView } from "../src/tui/sources-view.js";
 import { waitForFrame } from "./wait-for-frame.js";
@@ -118,9 +119,67 @@ test("one failing refresh does not stop the others and is reported with its reas
   await waitForFrame(lastFrame, /Refresh these Sources\? y\/n/);
   stdin.write("y");
   const frame = await waitForFrame(lastFrame, (candidate) => candidate.includes(`Refreshed Git Source: ${third.id}`));
-  assert.deepEqual(calls, [`refresh ${first.id}`, `refresh ${second.id}`, `refresh ${third.id}`]);
+  assert.deepEqual(calls, [`refresh ${first.id}`, `refresh ${second.id}`, `refresh ${third.id}`, `refresh ${first.id}`], "the failed Source is retried once");
   assert.match(frame, new RegExp(`Failed ${first.id}: cannot reach ${first.id}`));
   assert.match(frame, new RegExp(`Refreshed Git Source: ${second.id}`));
+  unmount();
+});
+
+test("refreshing five Sources runs four promptless at once, then retries the failed ones one by one and lists the outcomes in order", { timeout: 15_000 }, async () => {
+  const sources: readonly GitSource[] = ["1", "2", "3", "4", "5"].map((digit) => ({
+    id: `git:${digit.repeat(24)}`,
+    kind: "git",
+    url: `https://example.test/${digit}.git`,
+  }));
+  const calls: { id: string; noPrompt: boolean; resolve(): void; reject(error: Error): void }[] = [];
+  const operations: SourceOperations = {
+    ...operationsFor([]),
+    async listSources() {
+      return [BUILT_IN_SOURCE, ...sources];
+    },
+    refreshSource(id, options) {
+      const noPrompt = options !== undefined && "noPrompt" in options && options.noPrompt === true;
+      return new Promise<GitSource>((resolve, reject) => {
+        calls.push({ id, noPrompt, resolve: () => resolve(sources.find((source) => source.id === id)!), reject });
+      });
+    },
+  };
+  const session = createSourceRefreshSession(operations);
+  const { lastFrame, stdin, unmount } = await open(withRefreshSession(operations, session));
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const ids = sources.map((source) => source.id);
+  stdin.write("a");
+  await waitForFrame(lastFrame, /5 selected/);
+  stdin.write("r");
+  await waitForFrame(lastFrame, /Refresh these Sources\? y\/n/);
+  stdin.write("y");
+  await waitForFrame(lastFrame, () => calls.length > 0);
+  await settle();
+  assert.deepEqual(calls.map((call) => [call.id, call.noPrompt]), ids.slice(0, 4).map((id) => [id, true]));
+
+  calls[1]!.reject(new Error("prompt refused"));
+  await settle();
+  assert.equal(calls.length, 5, "a failure frees its slot and no retry starts beside the first pass");
+  calls[0]!.reject(new Error("prompt refused"));
+  calls[2]!.resolve();
+  calls[3]!.resolve();
+  await settle();
+  assert.equal(calls.length, 5);
+  calls[4]!.resolve();
+  await settle();
+  assert.deepEqual(calls.slice(5).map((call) => [call.id, call.noPrompt]), [[ids[0], false]]);
+  calls[5]!.resolve();
+  await settle();
+  assert.deepEqual(calls.slice(6).map((call) => [call.id, call.noPrompt]), [[ids[1], false]]);
+  calls[6]!.reject(new Error("still unreachable"));
+
+  const frame = await waitForFrame(lastFrame, new RegExp(`Refreshed Git Source: ${ids[4]}`));
+  const outcomes = [...frame.matchAll(/(Refreshed Git Source: |Failed )(git:\d+)(: [a-z ]+)?/gu)].map((match) => match[0].trim());
+  assert.deepEqual(outcomes, [
+    `Refreshed Git Source: ${ids[0]}`,
+    `Failed ${ids[1]}: still unreachable`,
+    ...ids.slice(2).map((id) => `Refreshed Git Source: ${id}`),
+  ]);
   unmount();
 });
 

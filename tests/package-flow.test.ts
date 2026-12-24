@@ -612,7 +612,7 @@ test("a version fallback after an unproven installed commit says so in the check
     harness.setFiles(piFiles("1.1.0"));
     const [newer] = await harness.operations.checkUpdates();
     assert.equal(newer?.status, "update available");
-    assert.match(newer?.reason ?? "", /not found in Source history.*manifest version/i);
+    assert.equal(newer?.reason, undefined, "the versions prove it, so no history was consulted");
 
     harness.setFiles(piFiles("1.0.0"));
     const [same] = await harness.operations.checkUpdates();

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Removing a Source, in the CLI and the TUI, deletes its cached copy unless something installed uses it: a user-global Skill you keep, a Package selection or a managed Agent definition. The preview says whether the copy is deleted or kept. A project that uses a deleted copy must refresh the Source again.
+- `agent-depot source prune [--yes]` lists the cached copies that nothing uses, with their URL and size, and deletes them with `--yes`.
+
+### Changed
+
+- A Git Source refresh now downloads a light copy instead of mirroring every ref with its history: one commit per selected ref, its file listing and the manifests discovery reads. A full mirror made by an earlier version is replaced by the next successful refresh and keeps answering until then. A server that cannot send a single commit (dumb HTTP, or an abbreviated commit SHA) still makes the refresh download all refs.
+- Reading or installing a Skill downloads its files on first use, so an install of a Skill not read before needs network access, as does the first read of a ref that nothing has refreshed. Leaving the TUI during such a download waits for it and opens no credential prompt.
+- A recent refresh is reused only for the same ref of a Source, and a refresh that the TUI will retry with a prompt is not shown as failed before the retry ends.
+- A Package update check that must order the installed and the Source commit downloads the Source's commit history, without trees or file contents, so a new commit with an unchanged or absent manifest version is an available update. Without that history the status is unknown with the reason, unless the manifest versions prove an update. Installations and `package inspect` never download it and say that the update was not checked.
+- The Skill update check downloads the files of all installed Skills of one Source and ref in one request, for up to four repositories at once, and reports a failed download on each Skill that still lacks files.
+- Refreshing several Git Sources in the TUI (marked Sources and the Updates check) runs up to four repositories at once instead of one by one. Git cannot prompt in the terminal during that pass; each Source that fails in it is then retried once, one at a time, as a normal foreground refresh. A passphrase or password prompt opened by SSH itself is not suppressed.
+- Git Sources need Git 2.29 or later. When an older Git refuses an option, the error names the installed version and the one needed.
+- `install --manifest` refreshes each Source and ref once instead of once per Skill, so all its Skills are read from the same commit.
+- The CLI enables Node's compile cache at startup, so the TUI loads slightly faster from the second run on. `NODE_DISABLE_COMPILE_CACHE=1` turns it off.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

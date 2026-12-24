@@ -20,16 +20,15 @@ import {
 } from "../src/git-source.js";
 
 import { runProcess } from "../src/process-runner.js";
+import { emptyCommitRunner } from "./git-fakes.js";
 import { directoryLink } from "./link-helpers.js";
 
-/** Gives each blob record of a fake `ls-tree -z` listing the size column that `ls-tree -l` prints. */
-function withListedSizes(tree: string, sizeOf: (objectId: string) => number): string {
-  return tree.split("\0").map((record) => {
-    const separator = record.indexOf("\t");
-    const head = record.slice(0, separator).split(" ");
-    if (separator < 0 || head.length !== 3 || head[1] !== "blob") return record;
-    return `${record.slice(0, separator)} ${String(sizeOf(head[2]!)).padStart(7)}${record.slice(separator)}`;
-  }).join("\0");
+/** Answers `cat-file --batch-check` for the requested ids from the blobs a fake holds. */
+function batchCheck(blobs: ReadonlyMap<string, string | Uint8Array>, stdin?: Uint8Array): Uint8Array {
+  return Buffer.from(Buffer.from(stdin ?? []).toString("utf8").split("\n").filter(Boolean).map((objectId) => {
+    const blob = blobs.get(objectId);
+    return blob === undefined ? `${objectId} missing\n` : `${objectId} blob ${Buffer.byteLength(blob)}\n`;
+  }).join(""));
 }
 
 class FakeSnapshotRunner {
@@ -41,14 +40,14 @@ class FakeSnapshotRunner {
       return `${"a".repeat(40)}\n`;
     }
     if (args.includes("ls-tree")) {
-      return withListedSizes([
+      return [
         `100644 blob ${"1".repeat(40)}\tgood/SKILL.md\0`,
         "100644 blob four\tgood/notes.txt\0",
         "100644 blob five\tREADME.md\0",
         "120000 blob two\tlinked/SKILL.md\0",
         "100644 blob six\tdeprecated/hidden/SKILL.md\0",
         "100644 blob three\tdeprecated/SKILL.md\0",
-      ].join(""), () => 1);
+      ].join("");
     }
     if (args[args.length - 1] === `${"a".repeat(40)}:good/SKILL.md`) {
       return "---\nname: Good\ndescription: Good skill\n---\n";
@@ -59,7 +58,11 @@ class FakeSnapshotRunner {
     throw new Error(`unexpected git snapshot command: ${args.join(" ")}`);
   }
 
-  async runBinary(command: string, args: readonly string[]): Promise<Uint8Array> {
+  async runBinary(command: string, args: readonly string[], options?: { readonly stdin?: Uint8Array }): Promise<Uint8Array> {
+    if (args.includes("--batch-check")) {
+      this.calls.push({ command, args: [...args] });
+      return batchCheck(new Map([["1".repeat(40), "---\nname: Good\ndescription: Good skill\n---\n"]]), options?.stdin);
+    }
     if (args.includes("--batch")) {
       this.calls.push({ command, args: [...args] });
       const content = Buffer.from("---\nname: Good\ndescription: Good skill\n---\n");
@@ -85,13 +88,10 @@ class FakeSelectedSnapshotRunner implements GitSnapshotCommandRunner {
     }
     if (args.includes("merge-base")) {
       if (this.ancestorAvailable) return "";
-      throw new Error("the commits are not proven related");
+      throw new Error("git command failed: exited with code 1");
     }
     if (args.includes("ls-tree")) {
-      return withListedSizes(this.tree, (objectId) => {
-        const blob = this.blobs.get(objectId);
-        return blob === undefined ? 0 : Buffer.byteLength(blob);
-      });
+      return this.tree;
     }
     if (args.includes("cat-file")) {
       const content = this.blobs.get(args[args.length - 1]);
@@ -105,6 +105,7 @@ class FakeSelectedSnapshotRunner implements GitSnapshotCommandRunner {
 
   async runBinary(command: string, args: readonly string[], options?: { readonly stdin?: Uint8Array }): Promise<Uint8Array> {
     this.calls.push({ command, args: [...args] });
+    if (args.includes("--batch-check")) return batchCheck(this.blobs, options?.stdin);
     if (args.includes("--batch")) {
       const frames = Buffer.from(options?.stdin ?? []).toString("utf8").split("\n").filter(Boolean).map((objectId) => {
         const blob = this.blobs.get(objectId);
@@ -129,7 +130,7 @@ class FakeGitRunner implements GitCommandRunner {
 
   async run(command: string, args: readonly string[], options: { cwd?: string } = {}): Promise<void> {
     this.calls.push({ command, args: [...args], cwd: options.cwd });
-    if (command === "git" && args[0] === "clone") {
+    if (command === "git" && args[0] === "init") {
       await delay(this.cloneDelayMs);
       await mkdir(args[args.length - 1], { recursive: true });
     }
@@ -145,50 +146,6 @@ async function withCache<T>(run: (cachePath: string, runner: FakeGitRunner) => P
     await rm(directory, { recursive: true, force: true });
   }
 }
-
-test("clones a new Source into an external bare mirror cache using the registered URL", async () => {
-  await withCache(async (cachePath, runner) => {
-    const source = {
-      id: sourceIdForUrl("https://github.com/example/skills.git"),
-      kind: "git" as const,
-      url: "https://github.com/example/skills.git",
-    };
-    const access = new GitSourceAccessAdapter({ cachePath, runner });
-
-    await access.refresh(source);
-
-    assert.equal(runner.calls.length, 1);
-    assert.equal(runner.calls[0].command, "git");
-    const cloneArguments = runner.calls[0].args;
-    assert.deepEqual(cloneArguments.slice(0, 3), ["clone", "--mirror", source.url]);
-    const expectedTemporaryPrefix = `${path.join(cachePath, source.id.slice(4))}.`;
-    assert.equal(cloneArguments[3].startsWith(expectedTemporaryPrefix), true);
-    assert.equal(cloneArguments[3].endsWith(".tmp"), true);
-    assert.equal(runner.calls[0].cwd, undefined);
-    assert.equal(runner.calls[0].args.includes("checkout"), false);
-  });
-});
-
-test("fetches every ref from the registered URL and prunes deleted refs", async () => {
-  await withCache(async (cachePath, runner) => {
-    const source = {
-      id: sourceIdForUrl("ssh://git@github.com/example/skills.git"),
-      kind: "git" as const,
-      url: "ssh://git@github.com/example/skills.git",
-    };
-    const destination = path.join(cachePath, source.id.slice(4));
-    await mkdir(destination, { recursive: true });
-    const access = new GitSourceAccessAdapter({ cachePath, runner });
-
-    await access.refresh(source);
-
-    assert.deepEqual(runner.calls, [{
-      command: "git",
-      args: ["-C", destination, "fetch", "--prune", "--force", source.url, "+refs/*:refs/*"],
-      cwd: undefined,
-    }]);
-  });
-});
 
 test("rejects cache symlinks instead of following them", async () => {
   await withCache(async (cachePath, runner) => {
@@ -209,7 +166,7 @@ test("rejects cache symlinks instead of following them", async () => {
   });
 });
 
-test("serializes concurrent first clones for the same Source", async () => {
+test("serializes concurrent first copies for the same Source", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-depot-git-race-"));
   try {
     const cachePath = path.join(directory, "cache");
@@ -221,12 +178,12 @@ test("serializes concurrent first clones for the same Source", async () => {
     };
 
     await Promise.all([
-      new GitSourceAccessAdapter({ cachePath, runner }).refresh(source),
-      new GitSourceAccessAdapter({ cachePath, runner }).refresh(source),
+      new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner }).refresh(source),
+      new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner }).refresh(source),
     ]);
 
-    assert.equal(runner.calls.filter((call) => call.args[0] === "clone").length, 1);
-    assert.equal(runner.calls.filter((call) => call.args[0] === "-C").length, 1);
+    assert.equal(runner.calls.filter((call) => call.args[0] === "init").length, 1);
+    assert.equal(runner.calls.filter((call) => call.args.includes("fetch")).length, 2);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -276,7 +233,7 @@ test("reports the exact busy Source lock directory without treating it as stale"
     const error = await refresh;
     assert.ok(error instanceof GitSourceAccessError);
     assert.match(error.message, new RegExp(lockPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    assert.match(error.message, /another refresh might be active/);
+    assert.match(error.message, /another refresh or download might be active/);
     assert.doesNotMatch(error.message, /stale|delete/i);
   } finally {
     context.mock.timers.reset();
@@ -336,12 +293,12 @@ test("proves commit ancestry from the cached mirror without fetching", async () 
     const access = new GitSourceSnapshotAccess({ cachePath, runner });
 
     assert.equal(await access.isAncestor(source, older, newer), true);
-    assert.deepEqual(runner.calls[0]?.args, ["--git-dir", path.join(cachePath, source.id.slice(4)), "merge-base", "--is-ancestor", older, newer]);
+    assert.deepEqual(runner.calls[0]?.args, ["-c", "protocol.allow=never", "--git-dir", path.join(cachePath, source.id.slice(4)), "merge-base", "--is-ancestor", older, newer]);
     assert.equal(await new GitSourceSnapshotAccess({
       cachePath,
       runner: new FakeSelectedSnapshotRunner("", new Map(), "e".repeat(40), false),
-    }).isAncestor(source, older, newer), undefined);
-    assert.equal(await access.isAncestor(source, "not-a-commit", newer), undefined);
+    }).isAncestor(source, older, newer), false);
+    assert.equal(await access.isAncestor(source, "not-a-commit", newer), false);
   });
 });
 
@@ -363,6 +320,7 @@ test("reads the cached bare mirror HEAD without refreshing and ignores Git symli
     assert.deepEqual(runner.calls.map((call) => call.args[call.args.length - 1]), [
       "HEAD^{commit}",
       "a".repeat(40),
+      "--batch-check",
       "--batch",
     ]);
   });
@@ -436,7 +394,7 @@ test("reads a selected Git Skill tree with supporting files using blob object ID
       { path: "selected/assets/image.bin", content: Buffer.from(assetBytes), executable: false },
     ]);
     const catFileCalls = runner.calls.filter((call) => call.args.includes("cat-file"));
-    assert.deepEqual(catFileCalls.map((call) => call.args.slice(2)), [["cat-file", "--batch"]]);
+    assert.deepEqual(catFileCalls.map((call) => call.args.slice(-2)), [["cat-file", "--batch-check"], ["cat-file", "--batch"]]);
     assert.equal(catFileCalls.some((call) => call.args.some((argument) => argument.includes("selected/"))), false);
   });
 });
@@ -463,7 +421,8 @@ test("reads every blob of a selected Skill tree with one batch process", async (
       ["selected/file-3.bin", "", false],
       ["selected/file-4.bin", Buffer.from("last").toString("hex"), false],
     ]);
-    assert.equal(runner.calls.filter((call) => call.args.includes("cat-file")).length, 1);
+    // One presence check and one content batch.
+    assert.equal(runner.calls.filter((call) => call.args.includes("cat-file")).length, 2);
     assert.equal(runner.calls.filter((call) => call.args.includes("cat-file") && call.args.includes("--batch")).length, 1);
   });
 });
@@ -653,7 +612,10 @@ test("refuses oversized, missing, truncated and malformed Skill blob batches", a
     const readWith = (batch: (output: Buffer) => Buffer, map = blobs) => {
       const runner = new FakeSelectedSnapshotRunner(tree, map);
       const runBinary = runner.runBinary.bind(runner);
-      runner.runBinary = async (command, args, options) => batch(Buffer.from(await runBinary(command, args, options)));
+      runner.runBinary = async (command, args, options) => {
+        const output = Buffer.from(await runBinary(command, args, options));
+        return args.includes("--batch") ? batch(output) : output;
+      };
       return new GitSourceSnapshotAccess({ cachePath, runner }).readSkillTree(source, "selected");
     };
 
@@ -661,22 +623,21 @@ test("refuses oversized, missing, truncated and malformed Skill blob batches", a
       readWith((output) => output, new Map<string, string | Uint8Array>([[manifestId, "skill"], [otherId, Buffer.alloc(SKILL_TREE_LIMITS.maxFileBytes + 1)]])),
       /Selected Skill file exceeds the safe size limit: selected\/other\.bin/,
     );
-    await assert.rejects(readWith((output) => output, new Map([[manifestId, "skill"]])), /Git batch/);
+    await assert.rejects(readWith(() => Buffer.from(`${manifestId} blob 5\nskill\n${otherId} missing\n`)), /Git batch/);
     await assert.rejects(readWith((output) => output.subarray(0, output.length - 3)), /Truncated Git batch object/);
     await assert.rejects(readWith((output) => Buffer.concat([output, Buffer.from("extra")])), /trailing Git batch output/);
     await assert.rejects(readWith((output) => Buffer.concat([Buffer.from("zzz\n"), output])), /Git batch/);
   });
 });
 
-test("GitHub directory Sources clone and fetch the repository without changing their identity", async () => {
+test("GitHub directory Sources fetch the repository without changing their identity", async () => {
   await withCache(async (cachePath, runner) => {
     const url = "https://github.com/cursor/plugins/tree/main/pstack";
     const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
-    const access = new GitSourceAccessAdapter({ cachePath, runner });
+    const access = new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner });
     await access.refresh(source);
-    await access.refresh(source);
-    assert.deepEqual(runner.calls[0].args.slice(0, 3), ["clone", "--mirror", "https://github.com/cursor/plugins"]);
-    assert.equal(runner.calls[1].args[5], "https://github.com/cursor/plugins");
+    assert.deepEqual(runner.calls.find((call) => call.args.includes("remote.origin.url"))?.args.slice(-2),
+      ["remote.origin.url", "https://github.com/cursor/plugins"]);
     assert.equal(source.id, "git:b57692b69684810f79f95478");
   });
 });
@@ -690,13 +651,7 @@ test("GitHub directory discovery uses the URL ref and excludes sibling directori
       `100644 blob ${"1".repeat(40)}\tpstack/skills/good/SKILL.md\0`,
       "100644 blob two\tpstack-other/SKILL.md\0",
       "100644 blob three\tother/SKILL.md\0",
-    ].join(""), new Map());
-    const runBinary = runner.runBinary.bind(runner);
-    runner.runBinary = async (command, args) => {
-      if (!args.includes("--batch")) return runBinary(command, args);
-      runner.calls.push({ command, args: [...args] });
-      return Buffer.from(`${"1".repeat(40)} blob 8\nmanifest\n`);
-    };
+    ].join(""), new Map([["1".repeat(40), "manifest"]]));
     const access = new GitSourceSnapshotAccess({ cachePath, runner });
     assert.deepEqual(await access.readSnapshot(source), [{ path: "pstack/skills/good/SKILL.md", content: "manifest" }]);
     assert.equal(runner.calls[0].args.at(-1), "release/stable^{commit}");
@@ -721,7 +676,7 @@ test("validates GitHub directory URL refs and paths before registration", () => 
 });
 
 
-test("directory Sources read and install the selected branch from a real Git mirror", async () => {
+test("directory Sources read and install the selected branch from a real Git copy", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "agent-depot-directory-source-"));
   const repository = path.join(root, "repository");
   const cachePath = path.join(root, "cache");
@@ -777,9 +732,11 @@ test("directory Sources read and install the selected branch from a real Git mir
       mainCommit,
       selectedCommit,
     ]);
-    assert.equal(ancestry.code, 0, ancestry.stderr);
-    assert.equal(await snapshots.isAncestor(source, mainCommit, selectedCommit), true);
-    assert.equal(await snapshots.isAncestor(source, selectedCommit, mainCommit), undefined);
+    assert.notEqual(ancestry.code, 0, "the copy holds no history");
+    assert.equal(await snapshots.isAncestor(source, selectedCommit, selectedCommit), true);
+    const notCached = { unavailable: "the commit history is not in the cache; an update check downloads it" };
+    assert.deepEqual(await snapshots.isAncestor(source, mainCommit, selectedCommit), notCached);
+    assert.deepEqual(await snapshots.isAncestor(source, selectedCommit, mainCommit), notCached);
     assert.equal((await snapshots.readSnapshot({ ...source, ref: "main" }))[0].content, "main manifest");
     await access.refresh(source);
   } finally {
@@ -792,20 +749,20 @@ test("a background refresh cannot prompt for credentials and is limited to 60 se
     const calls: Array<{ env?: Readonly<Record<string, string>>; timeoutMs?: number }> = [];
     const runner: GitCommandRunner = {
       async run(_command, args, options = {}) {
-        calls.push({ env: options.env, timeoutMs: options.timeoutMs });
-        if (args[0] === "clone") await mkdir(args[args.length - 1], { recursive: true });
+        if (args.includes("fetch")) calls.push({ env: options.env, timeoutMs: options.timeoutMs });
+        if (args[0] === "init") await mkdir(args[args.length - 1], { recursive: true });
       },
     };
     const url = "https://github.com/example/background.git";
     const source = { id: sourceIdForUrl(url), kind: "git" as const, url };
-    const access: GitSourceAccess = new GitSourceAccessAdapter({ cachePath, runner });
+    const access: GitSourceAccess = new GitSourceAccessAdapter({ cachePath, runner, snapshotRunner: emptyCommitRunner });
 
     await access.refresh(source, { background: true });
     await access.refresh(source);
 
     assert.deepEqual(calls, [
-      { env: { GIT_TERMINAL_PROMPT: "0" }, timeoutMs: 60_000 },
-      { env: undefined, timeoutMs: undefined },
+      { env: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", GIT_NO_LAZY_FETCH: "1" }, timeoutMs: 60_000 },
+      { env: { LC_ALL: "C", GIT_NO_LAZY_FETCH: "1" }, timeoutMs: undefined },
     ]);
   });
 });
