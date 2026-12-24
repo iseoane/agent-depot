@@ -6,13 +6,13 @@ Integration: per-job-pr
 
 ## J001
 
-- Status: in-progress
+- Status: completed
 - Size: S (one rule at two CLI outputs, one review pass)
 - Objective: The preview of `agent-depot export` and the refusal of a Skill that belongs to a Package show control, bidirectional and format characters as visible escapes.
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Merge the pull request on green CI and close.
+- Next step: None.
 
 ### Acceptance
 
@@ -22,7 +22,9 @@ Integration: per-job-pr
 
 ### Evidence
 
-None.
+- V001 pass on 259409807d04ad16c64c8e246f16c749cd69afb5 (F1 fixed, F2 not material) and V002 pass on 185cb89f988feefd250b0acf40871bd08dc381dd (F1 not material); job tier passed at d322fa4b91275338a1000dc5bbae8bb74a4c8255
+- Pull request https://github.com/iseoane/agent-depot/pull/25 merged as 15fc06f3112ce16ddc05e427236298d20d513759; CI run 51603964257 green at its head b77fc414215c8cfbbc2913fbe2af85b1e9b6f2bc, and run 51605227445 green on `main`, audits included. CI does not run `skills`; the coordinator ran it locally on the merge commit
+- merge risk: low (V002)
 
 ## Decisions
 
