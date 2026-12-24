@@ -222,10 +222,10 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
         .map((argv) => toCommand(argv, action)),
     );
     // Only Host commands install MCP servers and hooks.
-    const read = commands.length === 0 ? undefined : await readBundleMcpHookFiles(bundle, brief);
-    const mcpHooks = read === undefined || "unreadable" in read ? undefined : read;
-    const refusal = read !== undefined && "unreadable" in read
-      ? unreadableReason(bundle.descriptor, read.unreadable)
+    const outcome = commands.length === 0 ? undefined : await readBundleMcpHookFiles(bundle, brief);
+    const mcpHooks = outcome === undefined || "unreadable" in outcome ? undefined : outcome;
+    const refusal = outcome !== undefined && "unreadable" in outcome
+      ? unreadableReason(bundle.descriptor, outcome.unreadable)
       : undefined;
     const origin: PackagePlanOrigin = Object.freeze({
       manifestDigest: bundle.descriptor.manifestDigest,

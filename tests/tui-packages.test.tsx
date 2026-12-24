@@ -409,7 +409,7 @@ test("the install preview lists the MCP and hook files the approval covers, with
   await waitForFrame(f.view.lastFrame, /Packages \(user-global\) \(1\)/);
   await revealPackage(f.view);
   f.view.stdin.write("i");
-  await waitForFrame(f.view.lastFrame, /Approve this declaration and continue\? y\/n/);
+  await waitForFrame(f.view.lastFrame, /Package install confirmation/);
   const preview = squash((await pageToEnd(f.view.lastFrame, f.view.stdin)).join("\n"));
   assert.ok(preview.includes("Alsocoveredbytheapproval,MCPandhookfiles:"), preview);
   assert.ok(preview.includes(".mcp.json"), preview);
@@ -431,5 +431,6 @@ test("a Package row says why its declaration cannot be approved", async (t) => {
   });
   await waitForFrame(f.view.lastFrame, /Packages \(user-global\) \(1\)/);
   await revealPackage(f.view);
-  await waitForFrame(f.view.lastFrame, /needs approval: The MCP or hook file/);
+  const frame = await waitForFrame(f.view.lastFrame, /needs approval:/);
+  assert.ok(squash(frame).includes("needsapproval:TheMCPorhookfile\".mcp.json\"cannotberead"), frame);
 });

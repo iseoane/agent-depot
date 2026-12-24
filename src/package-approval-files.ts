@@ -4,7 +4,7 @@ import type { SourceContentFile } from "./skill-discovery.js";
 /** The MCP and hook files of one bundle that exist and the digest its approval covers, or the first that cannot be read. */
 export type McpHookFiles = ReadMcpHookFiles | { readonly unreadable: { readonly path: string; readonly reason: string } };
 
-export interface ReadMcpHookFiles {
+interface ReadMcpHookFiles {
   /** POSIX paths relative to the Source root, sorted. */
   readonly paths: readonly string[];
   /** Absent when no file exists, so such a Package keeps its approval. */
@@ -12,7 +12,7 @@ export interface ReadMcpHookFiles {
 }
 
 /** One file's exact bytes from the Source, or undefined when it does not exist there. Throws when it cannot be read. */
-export type ReadFileBytes = (filePath: string) => Promise<Uint8Array | undefined>;
+type ReadFileBytes = (filePath: string) => Promise<Uint8Array | undefined>;
 
 export async function readMcpHookFiles(
   candidates: readonly string[],

@@ -84,6 +84,8 @@ export interface PackageRow {
   readonly updateReason?: string;
   readonly status: PackageRowStatus;
   readonly drift?: string;
+  /** Already escaped. */
+  readonly approvalReason?: string;
 }
 
 export function packageRow(record: InstalledPackage, inspection: PackageInspection): PackageRow {
@@ -108,6 +110,7 @@ export function packageRow(record: InstalledPackage, inspection: PackageInspecti
     status: packageRowStatus(assessment.status, inspection),
     ...(updateReason === undefined ? {} : { updateReason }),
     ...(inspection.drift === undefined ? {} : { drift: inspection.drift }),
+    ...(inspection.approvalReason === undefined ? {} : { approvalReason: inspection.approvalReason }),
   };
 }
 
@@ -144,6 +147,9 @@ export function packagePlanLines(plan: PackageLifecyclePlan, approval: PackageAp
     `Available: ${packageVersionLabel(descriptor.version)}`,
     `Components (${descriptor.components.length}):`,
     ...descriptor.components.map((component) => `  ${describePackageComponent(component)}`),
+    ...(plan.mcpHookFiles === undefined
+      ? []
+      : ["Also covered by the approval, MCP and hook files:", ...plan.mcpHookFiles.map((file) => `  ${file}`)]),
     ...(plan.commands.length === 0
       ? ["This action runs no host command."]
       : plan.commands.flatMap((command, position) => [

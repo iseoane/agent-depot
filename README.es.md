@@ -1213,6 +1213,17 @@ ejecución y nunca sustituye a la aprobación. Planificar una acción de ciclo d
 refresca primero la Source Git de la selección, de modo que el manifiesto
 previsualizado es el que usan los comandos.
 
+En un Package de Claude la aprobación cubre los manifiestos y además los archivos que
+contienen sus servidores MCP y hooks: `.mcp.json` y `hooks/hooks.json` del plugin, y
+cada archivo que su manifiesto o su entrada del marketplace declare en `mcpServers` o
+`hooks`. Cambiar, añadir o quitar uno de ellos vuelve a pedir aprobación, y la
+previsualización los enumera. Los scripts que llama un hook y los demás archivos no
+quedan cubiertos. Si uno de estos archivos no se puede leer (no se puede descargar su
+contenido, supera el límite de tamaño o no es un archivo normal, como un enlace
+simbólico), `install`, `update` y `uninstall` se rechazan indicando el archivo y el
+motivo, y `package inspect` muestra el mismo motivo. `select` y `forget` siguen
+funcionando.
+
 ```sh
 # Paquete de Pi en la raíz del repositorio
 agent-depot package inspect git:<source-id>::pi:. --host pi

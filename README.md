@@ -1139,6 +1139,16 @@ execution and never substitutes for approval. Planning a lifecycle action
 refreshes the selection's Git Source first, so the previewed manifest is the one
 the commands derive from.
 
+For a Claude Package the approval covers the manifests and also the files that hold
+its MCP servers and hooks: the plugin's `.mcp.json` and `hooks/hooks.json`, and every
+file its manifest or marketplace entry declares under `mcpServers` or `hooks`.
+Changing, adding or removing one of them asks for approval again, and the preview
+lists them. Scripts that a hook calls and other files are not covered. If one of
+these files cannot be read (its contents cannot be downloaded, it is over the size
+limit, or it is not a regular file, such as a symbolic link), `install`, `update`
+and `uninstall` are refused with the file and the reason, and `package inspect`
+shows the same reason. `select` and `forget` still work.
+
 ```sh
 # Pi package at the repository root
 agent-depot package inspect git:<source-id>::pi:. --host pi

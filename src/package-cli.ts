@@ -387,7 +387,8 @@ function describeInspection(
   output(`  installed: ${describeEvidence(inspection.installed)}`);
   output(`  available: ${inspection.available === undefined ? "unknown" : describeVersion(inspection.available)}${inspection.availableCommit === undefined || inspection.available?.kind === "git-commit" ? "" : `; commit ${inspection.availableCommit}`}`);
   if (inspection.updateReason !== undefined) output(`  update: ${inspection.updateReason}`);
-  output(`  approval: ${inspection.approval}`);
+  // The reason arrives escaped.
+  output(`  approval: ${inspection.approval}${inspection.approvalReason === undefined ? "" : ` (${inspection.approvalReason})`}`);
   if (inspection.drift !== undefined) {
     output(`  drift: ${inspection.drift}`);
   }
@@ -405,6 +406,10 @@ export function describeLifecyclePlan(
   output(`  approval: ${approval}`);
   output(`  origin: installId=${plan.origin.installId}; manifest=${plan.origin.manifestDigest}; commit=${plan.origin.resolvedCommit ?? "unknown"}`);
   describeDescriptor(plan.descriptor, output, "  ");
+  if (plan.mcpHookFiles !== undefined) {
+    output(`  also covered by the approval, MCP and hook files (${plan.mcpHookFiles.length}):`);
+    for (const file of plan.mcpHookFiles) output(`    ${escapeControlText(file)}`);
+  }
   output(`  host commands (${plan.commands.length}):`);
   if (plan.commands.length === 0) {
     output("    none");
