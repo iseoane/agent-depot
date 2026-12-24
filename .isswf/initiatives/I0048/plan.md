@@ -31,9 +31,9 @@ Integration: initiative-branch
 - Size: M (one screen with two new groups)
 - Objective: The Catalog shows, under each Source, its Packages, Skills, agents and MCP servers, and says which ones come with a Package.
 - Depends on: J001
-- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: None.
-- Next step: Dispatch the worker on the job branch.
+- Next step: Review attempt A001.
 
 ### Acceptance
 
