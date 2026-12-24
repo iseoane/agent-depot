@@ -1898,3 +1898,22 @@ test("a mixed Skill and App apply reloads both kinds and still leaves the Packag
   assert.ok(after.apps > before.apps, "the App check reruns");
   assert.equal(after.packages, before.packages, "no Package was applied, so its check does not rerun");
 });
+
+test("the update preview of a Package lists the MCP and hook files the approval covers", async t => {
+  const f = await fixture(t);
+  const preview: PackageLifecyclePlan & { readonly mcpHookFiles: readonly string[] } = { ...packagePlan, mcpHookFiles: [".mcp.json", "hooks/hooks.json"] };
+  const packages = fakePackageOperations({
+    checkUpdates: async () => [PACKAGE_UPDATE_CHECK],
+    planLifecycle: async () => preview,
+    approvalStatus: async () => "needs approval",
+  });
+  const data = await loadUpdateRows(f.operations, { ...f.environment, packages }, { refresh: false });
+  const prepared = await prepareUpdates(data, data.rows.filter(row => row.kind === "package"));
+  const rows = prepared.document.sections[0]!.items[0]!.rows;
+  const heading = rows.findIndex(row => row.kind === "field" && row.label === "Also covered by the approval, MCP and hook files");
+  assert.ok(heading >= 0, JSON.stringify(rows));
+  assert.deepEqual(rows.slice(heading + 1, heading + 3), [
+    { kind: "text", text: ".mcp.json", indent: 1 },
+    { kind: "text", text: "hooks/hooks.json", indent: 1 },
+  ]);
+});
