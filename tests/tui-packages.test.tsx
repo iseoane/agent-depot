@@ -424,7 +424,7 @@ test("a Package row says why its declaration cannot be approved", async (t) => {
         descriptor,
         installed: { kind: "installed", version: "1.0.0" },
         approval: "needs approval",
-        approvalReason: "The file \".mcp.json\" cannot be read",
+        approvalReason: "The file \".mcp\u202e.json\" cannot be read",
       };
       return inspection;
     },
@@ -432,5 +432,5 @@ test("a Package row says why its declaration cannot be approved", async (t) => {
   await waitForFrame(f.view.lastFrame, /Packages \(user-global\) \(1\)/);
   await revealPackage(f.view);
   const frame = await waitForFrame(f.view.lastFrame, /needs approval:/);
-  assert.ok(squash(frame).includes("needsapproval:Thefile\".mcp.json\"cannotberead"), frame);
+  assert.ok(squash(frame).includes("needsapproval:Thefile\".mcp\\u202e.json\"cannotberead"), frame);
 });

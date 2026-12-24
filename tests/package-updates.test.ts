@@ -309,3 +309,29 @@ test("update apply rejects a duplicate Package selection", async () => {
 function escape(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
+
+test("the Package lines of update escape control characters and keep the lines of an error", async () => {
+  await withHome(async (home) => {
+    const hostile: PackageSelection = Object.freeze({ ...CLAUDE, pluginName: "good\u202eevil\u009bx" });
+    const shown = "claude:.#good\\u202eevil\\x9bx";
+    const statuses = Object.freeze([updateCheck(hostile, "update available", "first\u202e\nsecond")]);
+    const base = fakePackageOperations({ statuses });
+    const variants: readonly (readonly [Partial<PackageOperations>, RegExp])[] = [
+      [{}, /: updated \(/u],
+      [{ approvalStatus: async () => "needs approval" }, /: needs approval for update$/u],
+      [{ planLifecycle: async () => { throw new Error("no plan\u202e"); } }, /: preview failed: no plan\\u202e$/u],
+      [{ executeLifecycle: async () => { throw new Error("no run\u202e"); } }, /: failed: no run\\u202e$/u],
+    ];
+    for (const [overrides, expected] of variants) {
+      const fixture = { ...base, packages: { ...base.packages, ...overrides } };
+      const { lines } = await runUpdateCli(home, fixture, ["update", "apply", "--scope", "user-global", "--all", "--yes"]);
+      const text = lines.join("\n");
+      assert.ok(!/[^\P{Cc}\n]|\p{Cf}/u.test(text), JSON.stringify(text));
+      assert.ok(lines.some((line) => line.includes(shown) && expected.test(line)), text);
+      assert.ok(lines.some((line) => line.endsWith("; first\\u202e")) && lines.some((line) => line.startsWith("second; host ")), text);
+    }
+    const failing = { ...base, packages: { ...base.packages, checkUpdates: async () => { throw new Error("one\u202e\ntwo"); } } };
+    const { lines } = await runUpdateCli(home, failing, ["update", "check", "--scope", "user-global"]);
+    assert.ok(lines.includes("Error (Packages): one\\u202e") && lines.includes("two"), lines.join("\n"));
+  });
+});

@@ -156,3 +156,13 @@ test("showing child output leaves the run result, caps and timeout shapes unchan
     assert.deepEqual(shown, bare, name);
   }
 });
+
+test("a step label with control characters is drawn escaped, animated or not", async () => {
+  for (const isTTY of [true, false]) {
+    const stream = fakeStream({ isTTY });
+    await createProgress({ stream, env: ANIMATED, timers: fakeTimers().timers }).run("Updating a\u202eb\u009b\nc", async () => undefined);
+    const text = stream.writes.join("");
+    assert.ok(text.includes("Updating a\\u202eb\\x9b\\x0ac…"), JSON.stringify(text));
+    assert.ok(!/[\u202e\u009b]/u.test(text));
+  }
+});
