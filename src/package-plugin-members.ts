@@ -50,7 +50,8 @@ const HOOKS: NamedFileKind = {
   manifestKey: "hooks",
   defaultFile: "hooks/hooks.json",
   label: "hook events",
-  inFile: (parsed) => isRecord(parsed.hooks) ? Object.keys(parsed.hooks) : undefined,
+  // A file may only list code modules, which declares no events.
+  inFile: (parsed) => isRecord(parsed.hooks) ? Object.keys(parsed.hooks) : parsed.hooks === undefined && Array.isArray(parsed.modules) ? [] : undefined,
   inline: (declared) => Object.keys(isRecord(declared.hooks) ? declared.hooks : declared),
 };
 
