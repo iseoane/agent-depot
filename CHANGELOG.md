@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A Package component folder declared with a trailing slash, such as `./skills/`, is recognized: its Skills are named and belong to the Package.
+- A Package component folder declared with a trailing slash, such as `./skills/`, is recognized: its Skills are named and belong to the Package. The same holds for a plugin `source` in a marketplace, and such a Package must be approved again.
 
 ## [0.8.0] - 2026-12-24
 

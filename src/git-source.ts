@@ -593,10 +593,11 @@ export class GitSourceSnapshotAccess {
   }
 
   /** Sizes of the requested blobs that the mirror holds; a missing one has no entry. */
-  private async localBlobSizes(destination: string, objectIds: readonly string[], gitOptions: readonly string[] = []): Promise<ReadonlyMap<string, number>> {
+  private async localBlobSizes(destination: string, objectIds: readonly string[], gitOptions: readonly string[] = [], attempt?: GitCommandRunnerOptions): Promise<ReadonlyMap<string, number>> {
     const output = await this.readBinary([...gitOptions, "--no-replace-objects", "--git-dir", destination, "cat-file", "--batch-check"], {
       stdin: Buffer.from(objectIds.map((objectId) => `${objectId}\n`).join("")),
       maxOutputBytes: objectIds.length * 130,
+      ...attempt,
     });
     return decodeBatchCheck(output, objectIds);
   }
@@ -641,11 +642,11 @@ export class GitSourceSnapshotAccess {
    */
   private async ensureBlobs(destination: string, objectIds: readonly string[], attempt?: GitCommandRunnerOptions): Promise<ReadonlyMap<string, number>> {
     // Another reader may have downloaded them while this one waited for the lock.
-    const held = await this.localBlobSizes(destination, objectIds);
+    const held = await this.localBlobSizes(destination, objectIds, [], attempt);
     const missing = objectIds.filter((objectId) => !held.has(objectId));
     if (missing.length === 0) return held;
     await this.fetchBlobs(destination, missing, attempt);
-    const sizes = await this.localBlobSizes(destination, objectIds);
+    const sizes = await this.localBlobSizes(destination, objectIds, [], attempt);
     if (sizes.size < objectIds.length) throw new Error("the files are still missing after the download");
     return sizes;
   }
@@ -1013,8 +1014,8 @@ export class GitSourceSnapshotAccess {
 
   /**
    * Sizes of the blobs of optional files that the copy holds after one brief download of the ones it lacks.
-   * It never prompts or fails. After one that ran out of time, no Source tries again for a while, because
-   * the network that hangs is the same for all of them; a refresh still downloads the files.
+   * It never prompts or fails. After one that ran out of time, or found the Source lock busy, no Source
+   * tries again for a while, so a load of all of them waits once; a refresh still downloads the files.
    */
   private async optionalBlobSizes(source: GitSource, destination: string, objectIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
     let held: ReadonlyMap<string, number> = new Map();
