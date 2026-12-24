@@ -41,8 +41,8 @@ Qué hace:
   de Packages globales de usuario a un archivo portable, e impórtalos en otra máquina.
   La importación solo añade; nunca reemplaza.
 
-Requiere Node.js >= 24 (Active LTS). La [TUI interactiva](#tui-interactiva) necesita un
-terminal interactivo.
+Requiere Node.js >= 24 (Active LTS), y Git 2.29 o posterior para los Sources
+de Git. La [TUI interactiva](#tui-interactiva) necesita un terminal interactivo.
 
 ## Garantía de seguridad
 

@@ -155,6 +155,24 @@ function gitFailureDetail(result: ProcessRunResult): string {
     || (result.signal ? `terminated by ${result.signal}` : `exited with code ${result.code ?? "unknown"}`);
 }
 
+/** The first Git with `fetch --stdin` and `--no-write-fetch-head`, which every light copy needs. */
+const MINIMUM_GIT = { major: 2, minor: 29 } as const;
+/** Git's exit code for a usage error, such as an option it does not know. */
+const GIT_USAGE_ERROR = 129;
+
+/** The error of a failed Git command; an option that Git refuses is explained when its version is too old. */
+async function gitCommandError(command: string, result: ProcessRunResult): Promise<Error> {
+  const failure = `git command failed: ${gitFailureDetail(result)}`;
+  if (result.code !== GIT_USAGE_ERROR) return new Error(failure);
+  const answer = await runProcess(command, ["--version"], { captureStdout: true, maxOutputBytes: 1024, timeoutMs: 5_000 }).catch(() => undefined);
+  const version = /(\d+)\.(\d+)(?:\.\d+)?/u.exec(answer?.stdout.toString("utf8") ?? "");
+  if (version === null) return new Error(failure);
+  const [major, minor] = [Number(version[1]), Number(version[2])];
+  const supported = major > MINIMUM_GIT.major || (major === MINIMUM_GIT.major && minor >= MINIMUM_GIT.minor);
+  return new Error(supported ? failure
+    : `Git ${version[0]} is too old: Agent Depot needs Git ${MINIMUM_GIT.major}.${MINIMUM_GIT.minor} or later (${failure})`);
+}
+
 class NodeGitCommandRunner implements GitCommandRunner {
   async run(command: string, args: readonly string[], options: GitCommandRunnerOptions = {}): Promise<void> {
     const result = await runProcess(command, args, {
@@ -166,7 +184,7 @@ class NodeGitCommandRunner implements GitCommandRunner {
       throw new Error(`git command timed out after ${Math.round((options.timeoutMs ?? 0) / 1000)} s`);
     }
     if (result.code !== 0) {
-      throw new Error(`git command failed: ${gitFailureDetail(result)}`);
+      throw await gitCommandError(command, result);
     }
   }
 }
@@ -189,7 +207,7 @@ class NodeGitSnapshotCommandRunner implements GitSnapshotCommandRunner {
     }
     if (result.timedOut) throw new Error("git command timed out");
     if (result.code !== 0) {
-      throw new Error(`git command failed: ${gitFailureDetail(result)}`);
+      throw await gitCommandError(command, result);
     }
     return result.stdout;
   }

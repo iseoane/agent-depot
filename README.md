@@ -37,8 +37,8 @@ What it does:
   Package selections to a portable file, and import them on another machine. Import
   only adds; it never replaces.
 
-Requires Node.js >= 24 (Active LTS). The [interactive TUI](#interactive-tui) needs an
-interactive terminal.
+Requires Node.js >= 24 (Active LTS), and Git 2.29 or later for Git Sources. The
+[interactive TUI](#interactive-tui) needs an interactive terminal.
 
 ## Safety guarantee
 

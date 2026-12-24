@@ -30,6 +30,7 @@ import {
   planSourcePrune,
   settleCopyRemoval,
 } from "./source-cache.js";
+import { gitSourceSelection } from "./git-source.js";
 import {
   BUILT_IN_SOURCE,
   BuiltInSourceError,
@@ -1899,11 +1900,15 @@ async function resolveManifestSelections(
   confirmed: boolean,
 ): Promise<readonly ResolvedManifestSelection[]> {
   const resolved: ResolvedManifestSelection[] = [];
+  // Skills of one Source and ref share its refresh, so they are also read from the same commit.
+  const refreshed = new Map<string, Source>();
   for (const selection of selections) {
     const initialSource = operations.resolveProjectSource
       ? await operations.resolveProjectSource(selection.source)
       : resolveProjectSource(selection.source);
-    const source = await refreshResolvedSource(operations, selection.source, initialSource, confirmed);
+    const key = initialSource.kind === "git" ? `${initialSource.url}\0${gitSourceSelection(initialSource)}` : initialSource.id;
+    const source = refreshed.get(key) ?? await refreshResolvedSource(operations, selection.source, initialSource, confirmed);
+    refreshed.set(key, source);
     resolved.push(await resolveSelection(selection, source, operations, sourceAccess));
   }
   return Object.freeze(resolved);
