@@ -277,6 +277,22 @@ test("export reports a recorded Package whose coordinates are not portable inste
   assert.throws(() => requireProfileExportSelection(result.profile), /Nothing selected; nothing written/);
 });
 
+test("the CLI export preview escapes the control characters of a Package name and the JSON keeps them", async t => {
+  const home = await mkdtemp(path.join(tmpdir(), "ad-profile-export-hostile-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const operations = createSourceOperations({ homeDirectory: home, statePath: path.join(home, "sources.json") });
+  const hostile: PackageSelection = { host: "claude", marketplaceRoot: "plugins/other", pluginName: "good\u202eevil\u009bx",
+    source: claudePackage.source, version: claudePackage.version };
+  const { operations: packageOperations } = fakePackageOperations({ recorded: [{ ...installedPackage, selection: hostile }] });
+  const stdout: string[] = [], stderr: string[] = [];
+  assert.equal(await runCli(["export"], { homeDirectory: home, operations, packageOperations,
+    appOperations: createAppOperations({ recipesDirectory: path.join(home, "apps") }),
+    stdout: line => stdout.push(line), stderr: line => stderr.push(line) }), 0);
+  assert.deepEqual(stderr.filter(line => line.startsWith("Package ")),
+    [String.raw`Package claude good\u202eevil\x9bx@plugins/other from Agent Depot (built-in Source) (fixed:0.3.0; saved selection); no receipt or installed evidence`]);
+  assert.deepEqual(parseProfile(JSON.parse(stdout.join("\n"))).packages, [hostile]);
+});
+
 test("CLI Package filters parse on export and import and need Package operations to select", async t => {
   const home = await mkdtemp(path.join(tmpdir(), "ad-profile-package-cli-"));
   t.after(() => rm(home, { recursive: true, force: true }));
