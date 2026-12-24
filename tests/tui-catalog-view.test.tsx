@@ -6,6 +6,8 @@ import { render } from "ink-testing-library";
 import { Children, isValidElement, type ReactNode } from "react";
 import { renderExpanded } from "./render-expanded.js";
 
+import type { AgentOperations } from "../src/agent-flow.js";
+
 import { parseProjectManifest, ProjectManifestStore, type ProjectSkillSelection } from "../src/project-manifest.js";
 import { packageSelectionFor, type BundleDescriptor } from "../src/package-model.js";
 import type { SkillCandidate } from "../src/skill-discovery.js";
@@ -38,7 +40,9 @@ class EmptyManifestStore extends ProjectManifestStore {
   }
 }
 const NO_PACKAGES = fakePackageOperations();
-const NO_MANIFEST: TuiEnvironment = { projectManifestStore: new EmptyManifestStore(), packages: NO_PACKAGES };
+// The fake Sources of these tests have no copy, so the real agent discovery would warn about them.
+const NO_AGENTS = { discover: async () => ({ candidates: [], rejections: [], unsupportedHosts: [] }) } as unknown as AgentOperations;
+const NO_MANIFEST: TuiEnvironment = { projectManifestStore: new EmptyManifestStore(), packages: NO_PACKAGES, agents: NO_AGENTS };
 
 const skills: readonly SkillCandidate[] = [
   { sourceId: "builtin:agent-depot", path: "skills/alpha", name: "alpha", description: "Does Alpha things" },
@@ -85,7 +89,7 @@ function manifestWith(...skills: ProjectSkillSelection[]): TuiEnvironment {
       return parseProjectManifest({ version: 1, skills });
     }
   }
-  return { projectManifestStore: new Store(), packages: NO_PACKAGES };
+  return { projectManifestStore: new Store(), packages: NO_PACKAGES, agents: NO_AGENTS };
 }
 
 function selectedLine(frame: string | undefined): string | undefined {

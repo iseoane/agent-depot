@@ -1,4 +1,5 @@
 import type { SkillCandidate } from "../skill-discovery.js";
+import type { CatalogMembers } from "./catalog-members.js";
 
 /** Filter state of the Catalog view; only `editing` captures keys so global keys such as q are suspended. */
 export interface FilterState {
@@ -34,4 +35,15 @@ export function filterSkills(skills: readonly SkillCandidate[], query: string): 
   return skills.filter(
     (skill) => skill.name.toLowerCase().includes(needle) || skill.description.toLowerCase().includes(needle),
   );
+}
+
+/** The same match on the names of agents and MCP servers, and on a loose agent's description. */
+export function filterMembers(members: CatalogMembers, query: string): CatalogMembers {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return members;
+  const matches = (text: string | undefined) => text?.toLowerCase().includes(needle) === true;
+  return {
+    agents: members.agents.filter((row) => matches(row.name) || matches(row.loose?.description)),
+    mcpServers: members.mcpServers.filter((row) => matches(row.name)),
+  };
 }

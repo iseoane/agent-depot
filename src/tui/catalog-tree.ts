@@ -1,5 +1,7 @@
 import type { SkillCandidate } from "../skill-discovery.js";
 import type { CatalogAppRow } from "./catalog-state.js";
+import { NO_MEMBERS, type AgentRow, type CatalogMembers, type McpRow } from "./catalog-members.js";
+import { packageOwnerBadge } from "./catalog-ownership.js";
 import type { Source } from "../sources.js";
 import { githubTreeLocation } from "../git-source.js";
 import { selectionKey, type BundleDescriptor, type PackageSelection } from "../package-model.js";
@@ -17,12 +19,14 @@ export interface BundleEntry {
   readonly descriptor: BundleDescriptor;
 }
 
-/** A Source, a Packages group, a bundle or an installable Skill. */
+/** A Source, a group, a bundle, an installable Skill, an agent, an MCP server or an App. */
 export type NodeData =
   | { readonly kind: "source"; readonly sourceId: string; readonly label: string; readonly count: number }
   | { readonly kind: "group"; readonly label: string }
   | { readonly kind: "bundle"; readonly entry: BundleEntry }
   | { readonly kind: "skill"; readonly skill: SkillCandidate; readonly ownedBy?: BundleDescriptor; /** A variant of a same-named group, so the row names its path. */ readonly variant?: boolean }
+  | { readonly kind: "agent"; readonly row: AgentRow }
+  | { readonly kind: "mcp"; readonly row: McpRow }
   | { readonly kind: "app"; readonly row: CatalogAppRow };
 
 export type CatalogNode = TreeNode<NodeData>;
@@ -56,13 +60,14 @@ export function sourceLabel(source: Source): string {
   return url.hostname === "github.com" ? repository : `${url.host}/${repository}`;
 }
 
-/** Skills and their Source's Packages, in first-seen order; a Source with neither never appears. */
+/** Each Source's Packages, Skills, agents and MCP servers, Sources in first-seen order; a Source with none never appears. */
 export function buildTree(
   skills: readonly SkillCandidate[],
   sources: readonly Source[] = [],
   bundles: readonly BundleEntry[] = [],
   activeDescriptors: readonly BundleDescriptor[] = [],
   apps: readonly CatalogAppRow[] = [],
+  { agents, mcpServers }: CatalogMembers = NO_MEMBERS,
 ): readonly CatalogNode[] {
   const labels = new Map(sources.map((source) => [source.id, sourceLabel(source)]));
   const active = new Set(activeDescriptors);
@@ -76,15 +81,22 @@ export function buildTree(
     seenBundles.add(bundleKey(bundle));
     bundlesBySource.set(bundle.sourceId, [...(bundlesBySource.get(bundle.sourceId) ?? []), bundle]);
   }
-  const sourcesTree = [...new Set([...bySource.keys(), ...bundlesBySource.keys()])].map((sourceId): CatalogNode => {
+  const sourceIds = new Set([...bySource.keys(), ...bundlesBySource.keys(), ...[...agents, ...mcpServers].map((row) => row.sourceId)]);
+  const sourcesTree = [...sourceIds].map((sourceId): CatalogNode => {
     const members = bySource.get(sourceId) ?? [];
     const sourceBundles = bundlesBySource.get(sourceId) ?? [];
+    const agentNodes = agents.filter((row) => row.sourceId === sourceId).map((row): CatalogNode => ({
+      id: `agent:${sourceId}:${row.host}:${row.loose === undefined ? `package:${row.name}` : `file:${row.loose.path}`}`,
+      data: { kind: "agent", row },
+    }));
+    const serverNodes = mcpServers.filter((row) => row.sourceId === sourceId)
+      .map((row): CatalogNode => ({ id: `mcp:${sourceId}:${row.name}`, data: { kind: "mcp", row } }));
     const variants = new Map<string, SkillCandidate[]>();
     for (const skill of members) variants.set(skill.name, [...(variants.get(skill.name) ?? []), skill]);
     const owned = packageOwnedSkillMatcher(sourceBundles.map((entry) => entry.descriptor).filter((descriptor) => active.has(descriptor)));
     return {
       id: `source:${sourceId}`,
-      data: { kind: "source", sourceId, label: labels.get(sourceId) ?? sourceId, count: members.length },
+      data: { kind: "source", sourceId, label: labels.get(sourceId) ?? sourceId, count: members.length + agentNodes.length + serverNodes.length },
       children: [
         ...(sourceBundles.length === 0 ? [] : [{
           id: `packages:${sourceId}`,
@@ -106,6 +118,8 @@ export function buildTree(
               : nodes[0]!;
           }),
         }]),
+        ...memberGroup(`agents:${sourceId}`, "Agents", agentNodes),
+        ...memberGroup(`mcp-servers:${sourceId}`, "MCP servers", serverNodes),
       ],
     };
   });
@@ -114,6 +128,24 @@ export function buildTree(
     data: { kind: "group", label: `Apps (user-global) (${apps.length})` },
     children: apps.map((row): CatalogNode => ({ id: `app:${row.entry.file}`, data: { kind: "app", row } })),
   }];
+}
+
+/** A group of a Source's rows, absent when it has none. */
+function memberGroup(id: string, title: string, children: readonly CatalogNode[]): readonly CatalogNode[] {
+  return children.length === 0 ? [] : [{ id, data: { kind: "group", label: `${title} (${children.length})` }, children }];
+}
+
+/**
+ * The parts of an agent or MCP server row, each on one line. A Package's badge
+ * sits between them; a server's command, URL and variables are never part of it.
+ */
+export function memberRowParts(data: Extract<NodeData, { kind: "agent" | "mcp" }>): { readonly name: string; readonly badge: string; readonly detail: string } {
+  const { packages } = data.row;
+  const badge = packages.length === 0 ? "" : `[${singleLine(packages.map((entry) => packageOwnerBadge(entry.descriptor)).join(", "))}]`;
+  const detail = data.kind === "mcp"
+    ? [data.row.transport]
+    : [data.row.host, data.row.loose && truncateDescription(data.row.loose.description), data.row.showPath === true && data.row.loose ? `(${singleLine(data.row.loose.path)})` : undefined];
+  return { name: singleLine(data.row.name), badge, detail: detail.filter((part) => typeof part === "string").join("  ") };
 }
 
 function allExpandableIds(roots: readonly CatalogNode[]): Expanded {
@@ -140,6 +172,10 @@ export function describeRow(row: VisibleRow<NodeData>): string {
   if (data.kind === "group") return `${row.expanded ? "▾" : "▸"} ${data.label}`;
   if (data.kind === "bundle") {
     return `Package ${data.entry.descriptor.name} (${data.entry.descriptor.host})  ${packageVersionLabel(data.entry.descriptor.version)}`;
+  }
+  if (data.kind === "agent" || data.kind === "mcp") {
+    const { name, badge, detail } = memberRowParts(data);
+    return [name, badge, detail].filter((part) => part !== "").join("  ");
   }
   if (data.kind === "app") return `App ${data.row.entry.recipe?.name ?? data.row.entry.file}  ${data.row.inspection.status}`;
   return `${singleLine(data.skill.name)}  ${truncateDescription(data.skill.description)}${data.variant === true ? `  (${data.skill.path})` : ""}`;

@@ -27,7 +27,7 @@ test("invalidating without a retention is a no-op", () => {
 
 test("invalidating one data kind keeps what the other kinds are shown from", () => {
   const retention = createViewRetention();
-  const catalog = { status: "ready", skills: [], bundles: [], activeBundles: [], warnings: [], sources: [] } as const;
+  const catalog = { status: "ready", skills: [], bundles: [], activeBundles: [], warnings: [], sources: [], members: { agents: [], mcpServers: [] }, installedPackages: new Set<string>() } as const;
   retention.catalogKey = "all";
   retention.catalogSkills = catalog;
   retention.catalogApps = { status: "ready", rows: [] };
