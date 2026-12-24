@@ -17,6 +17,9 @@ import {
   type GitSource,
   type GitSourceAccessOptions,
 } from "../src/git-source.js";
+import { discoverAgentsFromSources } from "../src/agent-discovery.js";
+import { discoverMcpServers } from "../src/mcp-discovery.js";
+import { discoverBundlesInSnapshot } from "../src/package-bundles.js";
 import { createPackageOperations, type PackageOperations } from "../src/package-flow.js";
 import { commitsToOrder } from "../src/package-host-plans.js";
 import type { PackageSelection } from "../src/package-model.js";
@@ -800,5 +803,108 @@ test("after a history download the copy still refreshes and reads, and the histo
     const types = await git(["--git-dir", history, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"]);
     assert.deepEqual([...new Set(types.split("\n"))], ["commit"]);
     assert.deepEqual((await readdir(copy)).filter((name) => name.startsWith("agent-depot-history")), ["agent-depot-history"]);
+  });
+});
+
+const agentText = (name: string) => `---\nname: ${name}\ndescription: Helps\n---\n`;
+const PLUGIN_FILES: Readonly<Record<string, string>> = {
+  "plugins/p/.claude-plugin/plugin.json": "{\"name\":\"p\"}\n",
+  "plugins/p/skills/inner/SKILL.md": "---\nname: inner\ndescription: Inner\n---\n",
+  "plugins/p/agents/one.md": agentText("first-agent"),
+  "plugins/p/agents/deep/two.md": agentText("second-agent"),
+  "plugins/p/.mcp.json": "{\"mcpServers\":{\"filed\":{\"command\":\"run\"}}}\n",
+  "plugins/p/hooks/hooks.json": "{\"hooks\":{\"Stop\":[]}}\n",
+  "plugins/p/docs/guide.md": "not carried\n",
+  "other/agents/loose.md": agentText("loose"),
+};
+
+/** The member names per kind of the `p` plugin of a snapshot, or its paths where no name is known. */
+function pluginInventory(files: Awaited<ReturnType<GitSourceSnapshotAccess["readSnapshot"]>>) {
+  const plugin = discoverBundlesInSnapshot(files).find((descriptor) => descriptor.name === "p")!;
+  return Object.fromEntries(plugin.components.map((component) =>
+    [component.kind, Reflect.get(component, "memberNames") ?? Reflect.get(component, "skillNames") ?? component.paths]));
+}
+
+const NAMED = {
+  skills: ["inner"],
+  agents: ["first-agent", "second-agent"],
+  hooks: ["Stop"],
+  "mcp-servers": ["filed"],
+};
+
+/** Rebuilds the objects of a light copy so that it holds, under the same refs, only the contents of `keep`. */
+async function holdOnly(copy: string, commit: string, keep: readonly string[]): Promise<void> {
+  const ids = await Promise.all(keep.map((file) => git(["--git-dir", copy, "rev-parse", `${commit}:${file}`])));
+  const refs = (await git(["--git-dir", copy, "for-each-ref", "--format=%(refname) %(objectname)"])).split("\n")
+    .map((line) => line.split(" ") as [string, string]);
+  for (const [ref] of refs) await git(["--git-dir", copy, "update-ref", "-d", ref]);
+  for (const entry of await readdir(path.join(copy, "objects"))) {
+    if (entry !== "info") await rm(path.join(copy, "objects", entry), { recursive: true, force: true });
+  }
+  await rm(path.join(copy, "shallow"), { force: true });
+  await mkdir(path.join(copy, "objects", "pack"));
+  const fetch = ["--git-dir", copy, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none"];
+  await git([...fetch, "--depth=1", "origin", commit]);
+  const result = await runProcess("git", [...fetch, "--stdin", "origin"], {
+    stdin: Buffer.from(ids.map((id) => `${id}\n`).join("")), env: { GIT_NO_LAZY_FETCH: "1" },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  for (const [ref, id] of refs) await git(["--git-dir", copy, "update-ref", ref, id]);
+}
+
+/** What a 0.8.0 copy of the fixture holds. */
+const HELD_BY_0_8_0 = [
+  ".claude-plugin/plugin.json", ".claude/agents/helper.md", ".mcp.json", "alpha/SKILL.md", "package.json",
+  "plugins/p/.claude-plugin/plugin.json", "plugins/p/skills/inner/SKILL.md",
+];
+
+test("a refresh downloads the plugin files, the inventory needs no network and loose discovery ignores them", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, commit } = fixture;
+    await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    fixture.offline();
+    const files = await reader(cache).readSnapshot(source);
+    assert.deepEqual(pluginInventory(files), NAMED);
+    assert.ok(!files.some((file) => file.path === "other/agents/loose.md" || file.path === "plugins/p/docs/guide.md"));
+    const agents = await discoverAgentsFromSources([source], { readSnapshot: async () => files });
+    assert.deepEqual(agents.candidates.map((candidate) => candidate.path), [".claude/agents/helper.md"]);
+    assert.deepEqual(agents.rejections, []);
+    assert.deepEqual(discoverMcpServers(files), { servers: [], rejected: [] });
+  });
+});
+
+test("a copy without the plugin files reads offline as before and names them once the server is back", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, commit } = fixture;
+    const head = await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    await holdOnly(copy, head, HELD_BY_0_8_0);
+
+    fixture.offline();
+    const offline = await reader(cache).readSnapshot(source);
+    assert.deepEqual(offline.filter((file) => !Reflect.get(file, "unavailable")).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
+    assert.deepEqual(pluginInventory(offline), {
+      skills: ["inner"],
+      agents: ["one", "two"],
+      hooks: ["plugins/p/hooks/hooks.json"],
+      "mcp-servers": ["plugins/p/.mcp.json"],
+    });
+
+    fixture.online();
+    assert.deepEqual(pluginInventory(await reader(cache).readSnapshot(source)), NAMED);
+    fixture.offline();
+    assert.deepEqual(pluginInventory(await reader(cache).readSnapshot(source)), NAMED);
+  });
+});
+
+test("a copy that lacks a Skill manifest still fails offline", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, commit } = fixture;
+    const head = await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    await holdOnly(copy, head, HELD_BY_0_8_0.filter((file) => file !== "alpha/SKILL.md"));
+    fixture.offline();
+    await assert.rejects(reader(cache).readSnapshot(source), /^GitSourceDownloadError: Unable to download files of Git Source/);
   });
 });
