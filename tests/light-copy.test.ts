@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +17,9 @@ import {
   type GitSource,
   type GitSourceAccessOptions,
 } from "../src/git-source.js";
+import { discoverAgentsFromSources } from "../src/agent-discovery.js";
+import { discoverMcpServers } from "../src/mcp-discovery.js";
+import { discoverBundlesInSnapshot } from "../src/package-bundles.js";
 import { createPackageOperations, type PackageOperations } from "../src/package-flow.js";
 import { commitsToOrder } from "../src/package-host-plans.js";
 import type { PackageSelection } from "../src/package-model.js";
@@ -800,5 +803,169 @@ test("after a history download the copy still refreshes and reads, and the histo
     const types = await git(["--git-dir", history, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"]);
     assert.deepEqual([...new Set(types.split("\n"))], ["commit"]);
     assert.deepEqual((await readdir(copy)).filter((name) => name.startsWith("agent-depot-history")), ["agent-depot-history"]);
+  });
+});
+
+const agentText = (name: string) => `---\nname: ${name}\ndescription: Helps\n---\n`;
+const PLUGIN_FILES: Readonly<Record<string, string>> = {
+  "plugins/p/.claude-plugin/plugin.json": "{\"name\":\"p\"}\n",
+  "plugins/p/skills/inner/SKILL.md": "---\nname: inner\ndescription: Inner\n---\n",
+  "plugins/p/agents/one.md": agentText("first-agent"),
+  "plugins/p/agents/deep/two.md": agentText("second-agent"),
+  "plugins/p/.mcp.json": "{\"mcpServers\":{\"filed\":{\"command\":\"run\"}}}\n",
+  "plugins/p/hooks/hooks.json": "{\"hooks\":{\"Stop\":[]}}\n",
+  "plugins/p/docs/guide.md": "not carried\n",
+  "other/agents/loose.md": agentText("loose"),
+};
+
+/** The member names per kind of the `p` plugin of a snapshot, or its paths where no name is known. */
+function pluginInventory(files: Awaited<ReturnType<GitSourceSnapshotAccess["readSnapshot"]>>) {
+  const plugin = discoverBundlesInSnapshot(files).find((descriptor) => descriptor.name === "p")!;
+  return Object.fromEntries(plugin.components.map((component) =>
+    [component.kind, component.memberNames ?? component.skillNames ?? component.paths]));
+}
+
+const NAMED = {
+  skills: ["inner"],
+  agents: ["first-agent", "second-agent"],
+  hooks: ["Stop"],
+  "mcp-servers": ["filed"],
+};
+
+/** Rebuilds the objects of a light copy so that it holds, under the same refs, only the contents of `keep`. */
+async function holdOnly(copy: string, commit: string, keep: readonly string[]): Promise<void> {
+  const ids = await Promise.all(keep.map((file) => git(["--git-dir", copy, "rev-parse", `${commit}:${file}`])));
+  const refs = (await git(["--git-dir", copy, "for-each-ref", "--format=%(refname) %(objectname)"])).split("\n")
+    .map((line) => line.split(" ") as [string, string]);
+  for (const [ref] of refs) await git(["--git-dir", copy, "update-ref", "-d", ref]);
+  for (const entry of await readdir(path.join(copy, "objects"))) {
+    if (entry !== "info") await rm(path.join(copy, "objects", entry), { recursive: true, force: true });
+  }
+  await rm(path.join(copy, "shallow"), { force: true });
+  await mkdir(path.join(copy, "objects", "pack"));
+  const fetch = ["--git-dir", copy, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none"];
+  await git([...fetch, "--depth=1", "origin", commit]);
+  const result = await runProcess("git", [...fetch, "--stdin", "origin"], {
+    stdin: Buffer.from(ids.map((id) => `${id}\n`).join("")), env: { GIT_NO_LAZY_FETCH: "1" },
+  });
+  assert.equal(result.code, 0, result.stderr);
+  for (const [ref, id] of refs) await git(["--git-dir", copy, "update-ref", ref, id]);
+}
+
+/** What a 0.8.0 copy of the fixture holds. */
+const HELD_BY_0_8_0 = [
+  ".claude-plugin/plugin.json", ".claude/agents/helper.md", ".mcp.json", "alpha/SKILL.md", "package.json",
+  "plugins/p/.claude-plugin/plugin.json", "plugins/p/skills/inner/SKILL.md",
+];
+
+test("a refresh downloads the plugin files, the inventory needs no network and loose discovery ignores them", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, commit } = fixture;
+    await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    fixture.offline();
+    const files = await reader(cache).readSnapshot(source);
+    assert.deepEqual(pluginInventory(files), NAMED);
+    assert.ok(!files.some((file) => file.path === "other/agents/loose.md" || file.path === "plugins/p/docs/guide.md"));
+    const agents = await discoverAgentsFromSources([source], { readSnapshot: async () => files });
+    assert.deepEqual(agents.candidates.map((candidate) => candidate.path), [".claude/agents/helper.md"]);
+    assert.deepEqual(agents.rejections, []);
+    assert.deepEqual(discoverMcpServers(files), { servers: [], rejected: [] });
+  });
+});
+
+test("a copy without the plugin files reads offline as before and names them once the server is back", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, commit } = fixture;
+    const head = await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    await holdOnly(copy, head, HELD_BY_0_8_0);
+
+    fixture.offline();
+    const offline = await reader(cache).readSnapshot(source);
+    assert.deepEqual(offline.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
+    assert.deepEqual(pluginInventory(offline), {
+      skills: ["inner"],
+      agents: ["one", "two"],
+      hooks: ["plugins/p/hooks/hooks.json"],
+      "mcp-servers": ["plugins/p/.mcp.json"],
+    });
+
+    fixture.online();
+    assert.deepEqual(pluginInventory(await reader(cache).readSnapshot(source)), NAMED);
+    fixture.offline();
+    assert.deepEqual(pluginInventory(await reader(cache).readSnapshot(source)), NAMED);
+  });
+});
+
+test("a copy that lacks a Skill manifest still fails offline", async () => {
+  await withUpstream(async (fixture) => {
+    const { cache, source, copy, commit } = fixture;
+    const head = await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    await holdOnly(copy, head, HELD_BY_0_8_0.filter((file) => file !== "alpha/SKILL.md"));
+    fixture.offline();
+    await assert.rejects(reader(cache).readSnapshot(source), /^GitSourceDownloadError: Unable to download files of Git Source/);
+  });
+});
+
+/** Real Git whose downloads never answer: each one ends as a Git command does when its time runs out. */
+class HangingDownloads implements GitSnapshotCommandRunner {
+  readonly timeouts: (number | undefined)[] = [];
+  /** Whether each presence check could ask for credentials, with a Git that downloads inside it. */
+  readonly checksThatCouldPrompt: boolean[] = [];
+  async run(...args: Parameters<GitSnapshotCommandRunner["run"]>): Promise<string> {
+    return Buffer.from(await this.runBinary(...args)).toString("utf8");
+  }
+  async runBinary(command: string, args: readonly string[], options: Parameters<GitSnapshotCommandRunner["runBinary"]>[2] = {}): Promise<Uint8Array> {
+    if (args.includes("fetch")) {
+      this.timeouts.push(options.timeoutMs);
+      throw new Error("git command timed out");
+    }
+    if (args.includes("--batch-check")) this.checksThatCouldPrompt.push(!args.includes("protocol.allow=never") && options.env?.GIT_TERMINAL_PROMPT !== "0");
+    const result = await runProcess(command, args, { ...options, captureStdout: true });
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+    return result.stdout;
+  }
+}
+
+test("a network that hangs delays the reads of copies without the plugin files once and briefly", async () => {
+  await withUpstream(async (first) => {
+    const head = await first.commit(PLUGIN_FILES);
+    await refresh(first.cache, first.source);
+    await holdOnly(first.copy, head, HELD_BY_0_8_0);
+    const url = `${first.source.url}-other`;
+    const other: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+    await cp(first.copy, path.join(first.cache, other.id.slice(4)), { recursive: true });
+
+    const runner = new HangingDownloads();
+    const access = new GitSourceSnapshotAccess({ cachePath: first.cache, runner });
+    for (const source of [first.source, first.source, other]) {
+      const files = await access.readSnapshot(source);
+      assert.deepEqual(files.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
+    }
+    assert.equal(runner.timeouts.length, 1);
+    // The first check of each read asks for files the copy must hold, so nothing is downloaded inside it.
+    assert.equal(runner.checksThatCouldPrompt.filter(Boolean).length, 3);
+    assert.ok(runner.timeouts[0]! <= 10_000, String(runner.timeouts[0]));
+  });
+});
+
+test("a Git that fails when asked for contents the copy lacks does not hide the rest of the Source", async () => {
+  await withUpstream(async ({ cache, source, copy, commit }) => {
+    const head = await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    await holdOnly(copy, head, HELD_BY_0_8_0);
+    const missing = await git(["--git-dir", copy, "rev-parse", `${head}:plugins/p/.mcp.json`]);
+    const hanging = new HangingDownloads();
+    const runner: GitSnapshotCommandRunner = {
+      run: (...args) => hanging.run(...args),
+      runBinary: async (command, args, options) => {
+        if (args.includes("--batch-check") && Buffer.from(options?.stdin ?? []).toString("utf8").includes(missing)) throw new Error("git command failed: fatal: could not fetch");
+        return hanging.runBinary(command, args, options);
+      },
+    };
+    const files = await new GitSourceSnapshotAccess({ cachePath: cache, runner }).readSnapshot(source);
+    assert.deepEqual(files.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
   });
 });

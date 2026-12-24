@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PACKAGE_USAGE, runPackageCommand } from "../src/package-cli.js";
+import { describeLifecyclePlan, PACKAGE_USAGE, runPackageCommand } from "../src/package-cli.js";
+import { discoverBundlesInSnapshot } from "../src/package-bundles.js";
 import type { PackageOperations } from "../src/package-flow.js";
 import { recordingProgress } from "./progress-fixtures.js";
 import {
@@ -166,6 +167,35 @@ test("package discover names host-qualified selections and every component with 
   assert.match(text, /skills: ownership=skill-category; effect=instruction; risk=medium: the host loads it into agent context; paths=skills; skills=demo/u);
   assert.match(text, /extensions: ownership=host-only; effect=executable; risk=high: the host runs it/u);
   assert.match(text, /prompts: ownership=host-only; effect=data; risk=low: data only/u);
+});
+
+test("package inspect names plugin members and prints their control characters escaped", async () => {
+  const f = fixture();
+  const hostile = "bad\u001b[2J\u202ename";
+  const descriptor = discoverBundlesInSnapshot([
+    { path: ".claude-plugin/plugin.json", content: JSON.stringify({ name: "demo" }) },
+    { path: ".mcp.json", content: JSON.stringify({ mcpServers: { [hostile]: {} } }) },
+    { path: "agents/a.md", content: `---\nname: ${hostile}\n---\n` },
+    { path: "hooks/hooks.json", content: JSON.stringify({ hooks: { [hostile]: [] } }) },
+  ])[0]!;
+  const packages: PackageOperations = {
+    ...f.packages,
+    inspect: async () => ({ descriptor, installed: { kind: "absent" }, approval: "approved" }),
+  };
+  assert.equal(await run({ ...f, packages }, ["inspect", CLAUDE_TOKEN, "--host", "claude"]), 0);
+  const text = f.lines.join("\n");
+  for (const label of ["agents", "servers", "events"]) {
+    assert.ok(text.includes(`${label}=bad\\x1b[2J\\u202ename`), label);
+  }
+  assert.ok(!text.includes("\u001b") && !text.includes("\u202e"));
+});
+
+test("the preview the operator approves prints repository file names in warnings escaped", () => {
+  const lines: string[] = [];
+  const warning = "agent file \"agents/x\u202e\u009by.md\" has no readable frontmatter";
+  describeLifecyclePlan({ ...plan(CLAUDE, "install"), warnings: [warning] }, "needs approval", (line) => lines.push(line));
+  assert.ok(lines.some((line) => line.includes("agents/x\\u202e")), lines.at(-1));
+  assert.ok(!/[\u202e\u009b]/u.test(lines.join("\n")));
 });
 
 test("package discover requires exactly one Source id", async () => {

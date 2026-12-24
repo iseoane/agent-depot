@@ -11,6 +11,7 @@ import {
   type PackageSelection,
   type PackageUpdateCheck,
   type PackageVersionEvidence,
+  componentMemberList,
 } from "../package-model.js";
 import type { PackageApprovalStatus } from "../package-state.js";
 
@@ -127,7 +128,9 @@ export function describePackageComponent(component: PackageComponent): string {
   const risk = component.effect === "executable" ? "  runs a host process" : "";
   const ownership = component.ownership === "host-only" ? "  host-only: Agent Depot never manages it" : "";
   const paths = component.paths.length === 0 ? "" : `  ${component.paths.join(", ")}`;
-  return `${component.kind}  ${component.ownership}  ${component.effect}${risk}${ownership}${paths}`;
+  const list = componentMemberList(component);
+  const members = list === undefined ? "" : `  ${list}`;
+  return `${component.kind}  ${component.ownership}  ${component.effect}${risk}${ownership}${members}${paths}`;
 }
 
 /** The preview lines of one frozen plan: origin, inventory, argv, blast radius and approval state. */

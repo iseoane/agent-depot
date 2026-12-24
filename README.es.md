@@ -1181,8 +1181,25 @@ Package git:<source-id>::claude:.#pstack: pstack
 ```
 
 Cada línea de componente indica un tipo, una propiedad (`skill-category` o
-`host-only`), un efecto y las rutas declaradas. Las definiciones de agente y los
-servidores MCP aparecen como `host-only`: Agent Depot los informa y los deja al Host.
+`host-only`), un efecto y las rutas. Los agentes, los servidores MCP y los hooks
+aparecen como `host-only`: Agent Depot los informa y los deja al Host.
+
+En un plugin de Claude, esas mismas líneas, en la CLI y en la TUI, nombran lo que trae
+el plugin:
+
+- **Agentes** (`agents=`): los archivos `.md` de la carpeta `agents/` del plugin y sus
+  subcarpetas, o solo lo que declare la clave `agents` del manifiesto. Un agente se
+  nombra por el `name` de su frontmatter o, si no lo tiene, por su nombre de archivo.
+- **Servidores MCP** (`servers=`): los nombres del `.mcp.json` del plugin y de
+  `mcpServers` en el manifiesto. No se muestran comandos, argumentos, cabeceras ni
+  valores de variables.
+- **Hooks** (`events=`): los nombres de evento de `hooks/hooks.json` y de `hooks` en el
+  manifiesto. No se muestran sus comandos.
+
+Un archivo declarado que esté en otro sitio se muestra por su ruta. Una copia en caché
+hecha por una versión anterior carece de estos archivos hasta que pueda descargarlos:
+mientras tanto los agentes se nombran por sus archivos, y los servidores MCP y los
+hooks por las rutas de sus archivos.
 
 ### Seleccionar, aprobar y ejecutar una acción de ciclo de vida
 
