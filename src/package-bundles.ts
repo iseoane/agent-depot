@@ -416,7 +416,11 @@ function buildMarketplaceDescriptor(
       entry, entryName, marketplaceRoot, marketplaceRaw,
       warnings: [`marketplace entry ${JSON.stringify(entryName)} has no plugin manifest at ${manifestPathFor(pluginRoot, ".claude-plugin/plugin.json")}`],
       installable: true,
-      mcpHookFileCandidates: mcpHookFileCandidates(pluginRoot, [entry]),
+      // The snapshot leaves out a manifest that is a link or lies in an excluded directory; the Host still reads it.
+      mcpHookFileCandidates: [
+        manifestPathFor(pluginRoot, ".claude-plugin/plugin.json"),
+        ...mcpHookFileCandidates(pluginRoot, [entry]),
+      ],
     });
   }
 
