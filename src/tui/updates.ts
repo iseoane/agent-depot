@@ -421,7 +421,7 @@ function packagePreviewItem(row: PackageUpdateRow, { plan, approval }: PreparedP
   ];
   if (plan.mcpHookFiles !== undefined) {
     rows.push(
-      { kind: "field", label: "Also covered by the approval, MCP and hook files", value: "" },
+      { kind: "field", label: "Other files the approval covers", value: "" },
       ...plan.mcpHookFiles.map((file): PreviewRow => ({ kind: "text", text: file, indent: 1 })),
     );
   }

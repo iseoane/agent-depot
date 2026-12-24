@@ -462,7 +462,7 @@ test("the CLI preview lists the MCP and hook files the approval covers, with con
   const lines: string[] = [];
   const preview: PackageLifecyclePlan & { readonly mcpHookFiles: readonly string[] } = { ...plan(CLAUDE, "install"), mcpHookFiles: [".mcp.json", HOSTILE_HOOKS] };
   describeLifecyclePlan(preview, "needs approval", (line) => lines.push(line));
-  const heading = lines.indexOf("  also covered by the approval, MCP and hook files (2):");
+  const heading = lines.indexOf("  other files the approval covers (2):");
   assert.ok(heading >= 0, lines.join("\n"));
   assert.deepEqual(lines.slice(heading + 1, heading + 3), ["    .mcp.json", "    hooks/x\\x1b[2J\\u202e.json"]);
 });
@@ -472,7 +472,7 @@ test("package inspect shows why the declaration cannot be approved", async () =>
   const inspection: PackageInspection & { readonly approvalReason: string } = {
     installed: { kind: "absent" },
     approval: "needs approval",
-    approvalReason: "The MCP or hook file \".mcp.json\" of Package \"demo\" cannot be read: it is not a regular file",
+    approvalReason: "The file \".mcp.json\" of Package \"demo\" cannot be read: it is not a regular file",
   };
   const packages: PackageOperations = { ...f.packages, inspect: async () => inspection };
   assert.equal(await run({ ...f, packages }, ["inspect", CLAUDE_TOKEN, "--host", "claude"]), 0);

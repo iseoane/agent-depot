@@ -1092,7 +1092,7 @@ test("an MCP file changed between preview and execution makes the plan stale and
     await publish(fixture, { "plugins/p/config/mcp.json": "{}\n" });
 
     const result = await packages.executeLifecycle(plan, true);
-    assert.deepEqual(result, { status: "stale plan", reason: "The MCP or hook files changed since the plan was shown" });
+    assert.deepEqual(result, { status: "stale plan", reason: "The files the approval covers changed since the plan was shown" });
     assert.deepEqual(commands, []);
   });
 });
@@ -1126,21 +1126,21 @@ async function assertRefused(
 
 const UNREADABLE: readonly (readonly [string, (fixture: Fixture) => Promise<void>, RegExp])[] = [
   ["a declared file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/config/mcp.json", "../scripts/run.sh"),
-    /MCP or hook file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
+    /The file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
   ["a default file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/.mcp.json", "scripts/run.sh"),
-    /MCP or hook file "plugins\/p\/\.mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
+    /The file "plugins\/p\/\.mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
   ["the plugin manifest is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/.claude-plugin/plugin.json", "../manifest.json"),
-    /MCP or hook file "plugins\/p\/\.claude-plugin\/plugin\.json" of Package "p" cannot be read: it is not a regular file/u],
+    /The file "plugins\/p\/\.claude-plugin\/plugin\.json" of Package "p" cannot be read: it is not a regular file/u],
   ["a declared path has a backslash", (fixture) => publish(fixture, {
     "plugins/p/.claude-plugin/plugin.json": JSON.stringify({ name: "p", hooks: "./config\\hooks.json" }),
-  }), /file "plugins\/p\/config\\+hooks\.json" of Package "p" cannot be read: its path has a backslash or a control character/u],
+  }), /The file "plugins\/p\/config\\+hooks\.json" of Package "p" cannot be read: its path has a backslash or a control character/u],
   ["a directory above a file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/hooks", "config"),
-    /MCP or hook file "plugins\/p\/hooks\/hooks\.json" of Package "p" cannot be read: "plugins\/p\/hooks" is a symbolic link/u],
+    /The file "plugins\/p\/hooks\/hooks\.json" of Package "p" cannot be read: "plugins\/p\/hooks" is a symbolic link/u],
   ["a declared path is a directory", (fixture) => publish(fixture, { "plugins/p/config/mcp.json": undefined })
     .then(() => publish(fixture, { "plugins/p/config/mcp.json/inner.json": "{}\n" })),
-    /MCP or hook file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
+    /The file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
   ["a declared file is over the size limit", (fixture) => publish(fixture, { "plugins/p/config/mcp.json": "x".repeat(16 * 1024 * 1024 + 1) }),
-    /MCP or hook file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: .*16777217 bytes; the limit is 16777216 bytes/u],
+    /The file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: .*16777217 bytes; the limit is 16777216 bytes/u],
 ];
 
 for (const [label, change, reason] of UNREADABLE) {
@@ -1194,11 +1194,11 @@ test("a declared file with an unusual name is covered by the approval", { skip: 
   await withUpstream(async (fixture) => {
     await publish(fixture, {
       ".claude-plugin/marketplace.json": JSON.stringify({ name: "market", plugins: [{ name: "p", source: "./" }] }),
-      ".claude-plugin/plugin.json": JSON.stringify({ name: "p", hooks: [":odd.json", "./x://y.json", "./spaced.json "] }),
+      ".claude-plugin/plugin.json": JSON.stringify({ name: "p", hooks: [":odd.json", "./x://y.json", "./spaced.json ", "/rooted.json"] }),
     });
     const packages = claudeOperations(fixture);
     const selection = claudePackage(fixture, "p");
-    for (const file of [":odd.json", "x:/y.json", "spaced.json ", "spaced.json"]) {
+    for (const file of [":odd.json", "x:/y.json", "spaced.json ", "spaced.json", "rooted.json"]) {
       await approveAll(packages, selection);
       await publishByName(fixture, file, "{}\n");
       assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL, JSON.stringify(file));
@@ -1233,7 +1233,7 @@ for (const [label, held, missing] of [
       const later = claudeOperations({ ...fixture, cache }, commands);
 
       await assertRefused(later, selection, plan,
-        new RegExp(`MCP or hook file "${missing.replaceAll(".", "\\.")}" of Package "p" cannot be read: `, "u"));
+        new RegExp(`The file "${missing.replaceAll(".", "\\.")}" of Package "p" cannot be read: `, "u"));
       assert.deepEqual(commands, []);
 
       fixture.online();

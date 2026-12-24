@@ -407,7 +407,7 @@ export function describeLifecyclePlan(
   output(`  origin: installId=${plan.origin.installId}; manifest=${plan.origin.manifestDigest}; commit=${plan.origin.resolvedCommit ?? "unknown"}`);
   describeDescriptor(plan.descriptor, output, "  ");
   if (plan.mcpHookFiles !== undefined) {
-    output(`  also covered by the approval, MCP and hook files (${plan.mcpHookFiles.length}):`);
+    output(`  other files the approval covers (${plan.mcpHookFiles.length}):`);
     for (const file of plan.mcpHookFiles) output(`    ${escapeControlText(file)}`);
   }
   output(`  host commands (${plan.commands.length}):`);

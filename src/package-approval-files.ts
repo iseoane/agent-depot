@@ -22,13 +22,15 @@ export async function readMcpHookFiles(
   const carried = new Map(snapshot.map((file) => [file.path, file]));
   const found: { readonly path: string; readonly content: Uint8Array }[] = [];
   for (const filePath of candidates) {
+    const unreadable = (reason: string): McpHookFiles => Object.freeze({ unreadable: { path: filePath, reason } });
+    // On Windows a backslash names another file than in the Source.
+    if (/[\\\p{Cc}]/u.test(filePath)) return unreadable("its path has a backslash or a control character");
     const file = carried.get(filePath);
     // Snapshot text stands for the bytes only when decoding replaced none of them.
     if (file !== undefined && !file.unavailable && !file.content.includes("\uFFFD")) {
       found.push({ path: filePath, content: Buffer.from(file.content, "utf8") });
       continue;
     }
-    const unreadable = (reason: string): McpHookFiles => Object.freeze({ unreadable: { path: filePath, reason } });
     if (read === undefined) return unreadable("this Source access cannot read it");
     let content: Uint8Array | undefined;
     try {

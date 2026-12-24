@@ -687,7 +687,7 @@ function unreadableReason(
   unreadable: { readonly path: string; readonly reason: string },
 ): string {
   return escapeControlText(
-    `The MCP or hook file ${JSON.stringify(unreadable.path)} of Package ${JSON.stringify(descriptor.name)} cannot be read: ${unreadable.reason.replace(/\s+/gu, " ").trim()}`,
+    `The file ${JSON.stringify(unreadable.path)} of Package ${JSON.stringify(descriptor.name)} cannot be read: ${unreadable.reason.replace(/\s+/gu, " ").trim()}`,
   );
 }
 
@@ -763,7 +763,7 @@ function actionSatisfied(
   }
 }
 
-/** The exact recheck issue 08 pins: manifest digest, install id, resolved commit, ordered steps. */
+/** The exact recheck issue 08 pins: manifest digest, install id, digest of the MCP and hook files, resolved commit, ordered steps. */
 function planDifference(plan: PackageLifecyclePlan, fresh: DerivedPlan): string | undefined {
   if (fresh.plan.origin.manifestDigest !== plan.origin.manifestDigest) {
     return "The bundle manifest changed since the plan was shown";
@@ -772,7 +772,7 @@ function planDifference(plan: PackageLifecyclePlan, fresh: DerivedPlan): string 
     return "The host install identity changed since the plan was shown";
   }
   if (fresh.plan.origin.mcpHookFilesDigest !== plan.origin.mcpHookFilesDigest) {
-    return "The MCP or hook files changed since the plan was shown";
+    return "The files the approval covers changed since the plan was shown";
   }
   if (fresh.plan.origin.resolvedCommit !== plan.origin.resolvedCommit) {
     return "The resolved Source commit changed since the plan was shown";

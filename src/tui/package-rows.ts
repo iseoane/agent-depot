@@ -149,7 +149,7 @@ export function packagePlanLines(plan: PackageLifecyclePlan, approval: PackageAp
     ...descriptor.components.map((component) => `  ${describePackageComponent(component)}`),
     ...(plan.mcpHookFiles === undefined
       ? []
-      : ["Also covered by the approval, MCP and hook files:", ...plan.mcpHookFiles.map((file) => `  ${file}`)]),
+      : ["Other files the approval covers:", ...plan.mcpHookFiles.map((file) => `  ${file}`)]),
     ...(plan.commands.length === 0
       ? ["This action runs no host command."]
       : plan.commands.flatMap((command, position) => [

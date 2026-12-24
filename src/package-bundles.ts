@@ -469,10 +469,22 @@ function marketplaceOnlyDescriptor(parts: MarketplaceDescriptorParts): BundleDes
 function mcpHookFileCandidates(pluginRoot: string, manifests: readonly Record<string, unknown>[]): readonly string[] {
   const declared = manifests
     .flatMap((manifest) => [manifest.mcpServers, manifest.hooks].flat())
-    // A URL normalizes to something that looks like a relative path.
-    .filter((value) => typeof value === "string" && !value.includes("://"));
-  return dedupeStrings([".mcp.json", "hooks/hooks.json", ...stringPaths(declared)]
-    .map((file) => resolveBundlePath(pluginRoot, file)));
+    .filter((value): value is string => typeof value === "string" && !/^[a-z][a-z0-9+.-]*:\/\//iu.test(value));
+  // Whether the Host trims a path is unknown, so both names count.
+  return dedupeStrings([".mcp.json", "hooks/hooks.json", ...declared, ...declared.map((file) => file.trim())]
+    .flatMap((file) => fileInside(normalizeRoot(pluginRoot), file)));
+}
+
+/**
+ * The file a declared path names, none when it lies outside the plugin. Unlike `normalizeComponentPath` it
+ * leaves out no other path: a file left out here changes without a new approval.
+ */
+function fileInside(pluginRoot: string, declared: string): readonly string[] {
+  const file = path.posix.join(pluginRoot, declared).replace(/\/+$/u, "");
+  const inside = pluginRoot === ""
+    ? file !== "" && file !== "." && file !== ".." && !file.startsWith("../")
+    : file.startsWith(`${pluginRoot}/`);
+  return inside ? [file.replace(/^\/+/u, "")] : [];
 }
 
 type MarketplaceSourceResolution =

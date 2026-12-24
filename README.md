@@ -1143,11 +1143,13 @@ For a Claude Package the approval covers the manifests and also the files that h
 its MCP servers and hooks: the plugin's `.mcp.json` and `hooks/hooks.json`, and every
 file its manifest or marketplace entry declares under `mcpServers` or `hooks`.
 Changing, adding or removing one of them asks for approval again, and the preview
-lists them. Scripts that a hook calls and other files are not covered. If one of
+lists them. Scripts that a hook calls and other files are not covered. Neither is a
+file that only the `plugin.json` of a plugin below a `beta`, `deprecated`,
+`in-progress` or `retired` directory declares; that `plugin.json` itself is. If one of
 these files cannot be read (its contents cannot be downloaded, it is over the size
-limit, or it is not a regular file, such as a symbolic link), `install`, `update`
-and `uninstall` are refused with the file and the reason, and `package inspect`
-shows the same reason. `select` and `forget` still work.
+limit, its path has a backslash, or it is not a regular file, such as a symbolic
+link), `install`, `update` and `uninstall` are refused with the file and the reason,
+and `package inspect` shows the same reason. `select` and `forget` still work.
 
 ```sh
 # Pi package at the repository root
@@ -1168,8 +1170,8 @@ shows the resolved origin and commit, the descriptor, the component inventory wi
 ownership and effect, every Host command with its executable name, the
 recorded coordinates the action can change (`affects`), the working directory, the
 environment, and any warning. Immediately before execution, Agent Depot re-derives
-the declaration and stops with `stale plan` if the manifest, commit, install
-identity or ordered commands changed since the preview. When the Host already
+the declaration and stops with `stale plan` if the manifest, another file the
+approval covers, commit, install identity or ordered commands changed since the preview. When the Host already
 reports the bundle installed, the plan runs no command and only records the
 selection.
 

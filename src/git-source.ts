@@ -1149,7 +1149,7 @@ export class GitSourceSnapshotAccess {
   /** The entry at exactly `path` in `commit`, from the trees alone. */
   private async treeEntry(destination: string, commit: string, path: string): Promise<TreeEntry | undefined> {
     const tree = await this.read([
-      "--git-dir", destination, "ls-tree", "-z", commit, "--", path,
+      "--literal-pathspecs", "--git-dir", destination, "ls-tree", "-z", commit, "--", path,
     ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
     for (const record of tree.split("\0")) {
       const separator = record.indexOf("\t");

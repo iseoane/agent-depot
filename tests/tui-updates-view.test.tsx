@@ -1910,7 +1910,7 @@ test("the update preview of a Package lists the MCP and hook files the approval 
   const data = await loadUpdateRows(f.operations, { ...f.environment, packages }, { refresh: false });
   const prepared = await prepareUpdates(data, data.rows.filter(row => row.kind === "package"));
   const rows = prepared.document.sections[0]!.items[0]!.rows;
-  const heading = rows.findIndex(row => row.kind === "field" && row.label === "Also covered by the approval, MCP and hook files");
+  const heading = rows.findIndex(row => row.kind === "field" && row.label === "Other files the approval covers");
   assert.ok(heading >= 0, JSON.stringify(rows));
   assert.deepEqual(rows.slice(heading + 1, heading + 3), [
     { kind: "text", text: ".mcp.json", indent: 1 },

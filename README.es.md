@@ -1218,9 +1218,11 @@ contienen sus servidores MCP y hooks: `.mcp.json` y `hooks/hooks.json` del plugi
 cada archivo que su manifiesto o su entrada del marketplace declare en `mcpServers` o
 `hooks`. Cambiar, añadir o quitar uno de ellos vuelve a pedir aprobación, y la
 previsualización los enumera. Los scripts que llama un hook y los demás archivos no
-quedan cubiertos. Si uno de estos archivos no se puede leer (no se puede descargar su
-contenido, supera el límite de tamaño o no es un archivo normal, como un enlace
-simbólico), `install`, `update` y `uninstall` se rechazan indicando el archivo y el
+quedan cubiertos. Tampoco lo queda un archivo que solo declare el `plugin.json` de un
+plugin situado bajo un directorio `beta`, `deprecated`, `in-progress` o `retired`; ese
+`plugin.json` sí. Si uno de estos archivos no se puede leer (no se puede descargar su
+contenido, supera el límite de tamaño, su ruta tiene una barra invertida o no es un
+archivo normal, como un enlace simbólico), `install`, `update` y `uninstall` se rechazan indicando el archivo y el
 motivo, y `package inspect` muestra el mismo motivo. `select` y `forget` siguen
 funcionando.
 
@@ -1244,7 +1246,8 @@ descriptor, el inventario de componentes con su propiedad y efecto, cada comando
 Host con el nombre de su ejecutable, las coordenadas registradas que la acción puede
 cambiar (`affects`), el directorio de trabajo, el entorno y cualquier advertencia.
 Inmediatamente antes de la ejecución, Agent Depot vuelve a derivar la declaración y se
-detiene con `stale plan` si el manifiesto, el commit, la identidad de instalación o
+detiene con `stale plan` si el manifiesto, otro archivo que cubra la aprobación, el
+commit, la identidad de instalación o
 los comandos ordenados cambiaron desde la previsualización. Cuando el Host ya informa
 del bundle como instalado, el plan no ejecuta ningún comando y solo registra la
 selección.
