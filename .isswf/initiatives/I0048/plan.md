@@ -27,13 +27,13 @@ Integration: initiative-branch
 
 ## J002
 
-- Status: pending
+- Status: in-progress
 - Size: M (one screen with two new groups)
 - Objective: The Catalog shows, under each Source, its Packages, Skills, agents and MCP servers, and says which ones come with a Package.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Wait for the operator's instruction (Decisions 2026-12-24), then prepare the brief on the integrated J001.
+- Next step: Dispatch the worker on the job branch.
 
 ### Acceptance
 
@@ -66,7 +66,7 @@ Integration: initiative-branch
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Wait for the operator's instruction (Decisions 2026-12-24), then prepare the brief on the integrated J001.
+- Next step: Prepare the brief after J002; writers run one at a time.
 
 ### Acceptance
 
@@ -84,3 +84,5 @@ Integration: initiative-branch
 - 2026-12-24: Coordinator, after J001 review V001 (three blocking findings, corrected in A002): a component folder declared with a trailing slash is now recognized for every kind, Skills included. The brief excluded changes to which Skills a Package owns; this one is accepted because the same line caused both faults and the old behavior was a fault.
 - 2026-12-24: Coordinator, after J001 review V002: the same trailing slash correction lets a marketplace entry whose `source` ends in a slash find its plugin, which changes its `manifestDigest`, so such a Package must be approved again. Accepted: the earlier result was a fault and the change asks for approval, never skips it.
 - 2026-12-24: Operator: "antes de arrancara el resto de jobs para y avisame". After J001 is integrated, stop and tell the operator; J002, J003 and J004 start only on a new instruction.
+- 2026-12-24: Operator, through the director session: "director, activa isswf en agent-depot, y apruebo el resto de jobs de la inicitativa que tiene en curso." This lifts the pause above and starts J002, J003 and J004. The retrospective, the merge on green CI and release 0.8.1 stay as decided earlier the same day.
+- 2026-12-24: Coordinator: agents and MCP servers of a Package the Host already has installed stay listed in the Catalog, as its Skills do. A name offered loose and by a Package is one row, as loose, for agents of Claude and for MCP servers.
