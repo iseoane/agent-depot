@@ -49,13 +49,13 @@ Integration: initiative-branch
 
 ## J003
 
-- Status: in-progress
+- Status: awaiting-human
 - Size: M (two related install flows, one of which runs a Host command)
 - Objective: Loose agents and MCP servers are installed from the Catalog with the same key, preview and confirmation as the rest.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
-- Blocker: None.
-- Next step: Worker implements brief r1 on `feat/i0048-j003`.
+- Blocker: The job is merged into `initiative/I0048`. The pull request waits for the operator decision on proposal T1 of the retrospective.
+- Next step: With the answer to T1, open the initiative pull request, or add the job first.
 
 ### Acceptance
 
@@ -100,3 +100,6 @@ Integration: initiative-branch
 - 2026-12-24: Coordinator, after J002 review V001 (F1): the Catalog's note on an agent or MCP server names three Packages at most and counts the rest, so that it cannot push the list out of a small terminal. The brief asked for all of them.
 - 2026-12-24: Coordinator: the J003 writer starts on the integrated J002 while J004 is in review, because no J004 writer is active and both jobs change different source files.
 - 2026-12-24: Coordinator, after J004 A001: a plugin manifest that the snapshot leaves out (a link, or a plugin in an excluded directory) is also covered by the approval. For a plugin in an excluded directory, a file that only that manifest declares outside the default locations stays uncovered: an extreme case, dismissed.
+- 2026-12-24: Coordinator final measurement, on a temporary copy of the operator's cache with 11 Sources: Catalog discovery takes about 420 ms without and 465 ms with agents and MCP servers. Refreshing the 10 Git Sources with this version, four at a time, takes 3.5 s; the cache stays at 9.5 MB.
+- 2026-12-24: Coordinator: J001 is a sizing miss under `project-setup.md`, with two correction rounds. The second one corrected suggestions only, so the size M stays.
+- 2026-12-24: Question to the operator, from the retrospective ([I0048](../../retrospectives/I0048.md)): (T1) correct the unescaped Package names in the CLI preview in one more job before the pull request and release 0.8.1, or leave it for later? (T2) open an isSWF issue so that the record tools check finding resolutions alike? Evidence: T1 is reproduced and older than this initiative; T2 cost four extra commits in two initiatives. Answer: pending.
