@@ -98,16 +98,25 @@ function agentName(plugin: Plugin, filePath: string): string {
   const fileName = path.posix.basename(filePath, ".md");
   const file = plugin.files.get(filePath);
   if (file === undefined || file.unavailable) return fileName;
-  const lines = file.content.replace(/^\uFEFF/u, "").split(/\r\n?|\n/u);
-  const end = lines.findIndex((line, index) => index > 0 && /^(?:---|\.\.\.)\s*$/u.test(line));
-  if (!/^---\s*$/u.test(lines[0]!) || end < 0) {
+  const values = nameValues(file.content);
+  if (values === undefined) {
     plugin.warnings.push(`agent file ${JSON.stringify(filePath)} has no readable frontmatter; it is named from its file`);
     return fileName;
   }
-  // Only the name line is parsed: agent frontmatter may hold YAML the parser does not read, such as lists.
-  const nameLine = lines.slice(1, end).find((line) => /^name\s*:/u.test(line));
-  const name = nameLine === undefined ? undefined : parseFrontmatterValues(`---\n${nameLine}\n---`)?.get("name");
+  const name = values.get("name");
   return typeof name === "string" && name.trim() !== "" ? name.trim() : fileName;
+}
+
+/**
+ * The frontmatter `name` entry alone; undefined when there is no closed frontmatter or the entry cannot be
+ * parsed. The other lines are not parsed: agent frontmatter may hold YAML the parser does not read, such as lists.
+ */
+function nameValues(content: string): ReadonlyMap<string, string | boolean> | undefined {
+  const lines = content.replace(/^\uFEFF/u, "").split(/\r\n?|\n/u);
+  const end = lines.findIndex((line, index) => index > 0 && /^(?:---|\.\.\.)\s*$/u.test(line));
+  if (!/^---\s*$/u.test(lines[0]!) || end < 0) return undefined;
+  const nameLine = lines.slice(1, end).find((line) => /^name\s*:/u.test(line));
+  return nameLine === undefined ? new Map() : parseFrontmatterValues(`---\n${nameLine}\n---`);
 }
 
 /** MCP servers and hooks: the names in the default file, in declared files and in inline objects together. */
