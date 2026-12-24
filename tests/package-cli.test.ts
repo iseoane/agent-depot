@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { describeLifecyclePlan, PACKAGE_USAGE, runPackageCommand } from "../src/package-cli.js";
+import { describeLifecyclePlan, describePackageUpdateCheck, PACKAGE_USAGE, runPackageCommand } from "../src/package-cli.js";
 import { discoverBundlesInSnapshot } from "../src/package-bundles.js";
 import type { PackageOperations } from "../src/package-flow.js";
 import { recordingProgress } from "./progress-fixtures.js";
@@ -581,4 +581,17 @@ test("Host output of several lines keeps its lines, and the plugin name before i
   assert.ok(result[0]!.endsWith("failed: claude exited 1; first"), result[0]);
   assert.match(result[1]!, /^ +second \\x1b\[31mred$/u);
   assert.equal(result[2], "third");
+});
+
+test("a version with a line break adds no line to a result or an update check", async () => {
+  const version = "1.0\nPackage other: current";
+  const f = hostileFixture({ executeLifecycle: async () => ({ status: "installed", verified: { kind: "installed", version } }) });
+  assert.equal(await run(f, ["install", HOSTILE_TOKEN, "--host", "claude", "--yes"]), 0);
+  assert.ok(f.lines.at(-1)!.endsWith("installed (installed 1.0\\nPackage other: current)"), f.lines.at(-1));
+  const check = describePackageUpdateCheck({
+    installed: record(CLAUDE),
+    status: "update available",
+    available: { kind: "manifest-version", version, declaredBy: "bundle" },
+  });
+  assert.ok(!check.includes("\n"), check);
 });
