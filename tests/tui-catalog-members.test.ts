@@ -4,6 +4,7 @@ import { test } from "node:test";
 import type { AgentCandidate, AgentHost } from "../src/agent-discovery.js";
 import { packageSelectionFor, type BundleDescriptor } from "../src/package-model.js";
 import { mergeMembers, type AgentRow, type McpRow } from "../src/tui/catalog-members.js";
+import { packageMemberAction, packageMemberNotice } from "../src/tui/catalog-ownership.js";
 import type { BundleEntry } from "../src/tui/catalog-tree.js";
 
 const SOURCE = "git:1234567890abcdef12345678";
@@ -75,4 +76,11 @@ test("a loose MCP server and a Package server of one name are one row, and Sourc
     { name: "search", transport: undefined, packages: ["plug"] },
   ]);
   assert.deepEqual(agents.map((row) => [row.sourceId, row.packages.length]), [[OTHER, 0], [SOURCE, 1]]);
+});
+
+test("the Package notes name at most three Packages and count the rest, so the help line stays short", () => {
+  const owners = ["one", "two", "three", "four", "five"].map((name) => bundle(name, []).descriptor);
+  assert.equal(packageMemberNotice(owners.slice(0, 3), true), "Also comes with the claude Package one and the claude Package two and the claude Package three.");
+  assert.equal(packageMemberNotice(owners, false), "Comes with the claude Package one and the claude Package two and the claude Package three and 2 more Packages. It is installed only with it.");
+  assert.equal(packageMemberAction(owners.slice(0, 4), []), "Install the claude Package one or the claude Package two or the claude Package three or 1 more Package from its Package row.");
 });
