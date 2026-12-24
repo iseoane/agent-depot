@@ -485,6 +485,25 @@ test("a CLI install shows the refusal with each control character of the Package
   });
 });
 
+test("a CLI import shows the refusal with each control character of the Package name escaped once", async () => {
+  await withFixture("ad-pkg-owned-cli-import-", async ({ home, root, access, operations, files }) => {
+    await renamePiBundle(root, HOSTILE_PACKAGE_NAME);
+    await recordSelections(home, selectionsFor(files).filter((selection) => selection.host === "pi"));
+    const file = path.join(home, "profile.json");
+    await writeFile(file, JSON.stringify({
+      format: "agent-depot-profile/v1", agentDepotVersion: "0.3.0", sources: [], apps: [], packages: [],
+      skills: [{ source: { kind: "builtin", id: "builtin:agent-depot" }, path: BUNDLE_OWNED_PATH, version: { policy: "latest" }, hosts: ["pi"] }],
+    }));
+    const lines: string[] = [];
+    const dependencies = { ...cliDependencies(home, operations, access), stdout: (line: string) => lines.push(line) };
+
+    assert.equal(await runCli(["import", file, "--yes"], dependencies), 1);
+    const failure = lines.at(-1) ?? "";
+    assert.ok(failure.startsWith("failed: "), lines.join("\n"));
+    assert.equal(failure.slice(failure.indexOf("; ") + 2), `Package-owned Skill "${BUNDLE_OWNED_PATH}" ${SHOWN_REFUSAL}`);
+  });
+});
+
 test("a CLI usage error that quotes a path escapes its control characters", async () => {
   await withFixture("ad-pkg-owned-cli-usage-", async ({ home, access, operations }) => {
     const dependencies = cliDependencies(home, operations, access);
