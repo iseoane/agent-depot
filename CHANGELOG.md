@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-24
+
 ### Added
 
 - The preview and `package inspect` of a Claude Package name its agents, MCP servers and hook events, also when they sit in the plugin's default locations or inline in its manifest. Commands, arguments, headers and variable values are not shown. A cached copy made by 0.8.0 keeps working offline and names them by file until it can download those files.
