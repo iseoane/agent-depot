@@ -15,8 +15,14 @@ export function packageOwnedSkillAction(owner: BundleDescriptor): string {
   return `Install or update the ${owner.host} Package ${owner.name} from its Package row.`;
 }
 
-const namedPackages = (owners: readonly BundleDescriptor[], joint: string): string =>
-  owners.map((owner) => `the ${owner.host} Package ${owner.name}`).join(joint);
+/** The view reserves rows for the longest note, and a marketplace can bring one name in many plugins. */
+const NAMED_PACKAGES_LIMIT = 3;
+
+function namedPackages(owners: readonly BundleDescriptor[], joint: string): string {
+  const named = owners.slice(0, NAMED_PACKAGES_LIMIT).map((owner) => `the ${owner.host} Package ${owner.name}`);
+  const rest = owners.length - named.length;
+  return [...named, ...(rest === 0 ? [] : [`${rest} more ${rest === 1 ? "Package" : "Packages"}`])].join(joint);
+}
 
 /** Help for an agent or MCP server that Packages bring; a loose one can also be installed without them. */
 export function packageMemberNotice(owners: readonly BundleDescriptor[], loose: boolean): string {
