@@ -91,18 +91,24 @@ Integration: initiative-branch
 
 ## J005
 
-- Status: in-progress
+- Status: completed
 - Size: S (one rule applied to the Package lines of the CLI)
 - Objective: No text that a repository controls reaches the terminal raw in the Package output of the CLI, above all in the preview that the user approves.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: The coordinator implements brief r1 on `feat/i0048-j005`.
+- Next step: None.
 
 ### Acceptance
 
 - A Package or plugin name with control, bidirectional or line-break characters appears escaped in `package discover`, `inspect`, every lifecycle preview and result, their error messages and the Package lines of `update`.
 - Ordinary names, and output that a Host prints on several lines, look as before.
+
+### Evidence
+
+- V002 pass on 62460e60c7b29c4da7b10071d64291753c3531ee (V001 F1 to F3 fixed; F6 and F7 known limits); job tier passed at aaa831720c6296f67028e0cb60f2980879ede55d
+- Pull request https://github.com/iseoane/agent-depot/pull/23 merged as 5f7a805900f3a5b644bb696d3ea2ae2d7846531a; CI run 51592297625 green at its head a92ea5a405d4bd9590aebba628bc3a5067b71136, and run 51594824583 green on `main`
+- merge risk: medium (V002)
 
 ## Decisions
 
@@ -123,3 +129,4 @@ Integration: initiative-branch
 - 2026-12-24: Coordinator final measurement, on a temporary copy of the operator's cache with 11 Sources: Catalog discovery takes about 420 ms without and 465 ms with agents and MCP servers. Refreshing the 10 Git Sources with this version, four at a time, takes 3.5 s; the cache stays at 9.5 MB.
 - 2026-12-24: Coordinator: J001 is a sizing miss under `project-setup.md`, with two correction rounds. The second one corrected suggestions only, so the size M stays.
 - 2026-12-24: Question to the operator, from the retrospective ([I0048](../../retrospectives/I0048.md)): (T1) correct the unescaped Package names in the CLI preview in one more job before the pull request and release 0.8.1, or leave it for later? (T2) open an isSWF issue so that the record tools check finding resolutions alike? Evidence: T1 is reproduced and older than this initiative; T2 cost four extra commits in two initiatives. Answer, through the director session: "1. Si" and "2. si". T1 becomes J005, before the pull request and release 0.8.1; T2 authorizes one issue in `iseoane/isSWF`.
+- Operator 2026-12-24: retrospective accepted. Record .isswf/retrospectives/I0048.md; T1 done as J005, T2 published as https://github.com/iseoane/isSWF/issues/113, T3 not asked.
