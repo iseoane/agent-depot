@@ -434,3 +434,11 @@ test("a folder declared with a trailing slash names the same members as without 
     assert.deepEqual(componentOf(descriptor, "skills")?.skillNames, ["one"], skills);
   }
 });
+
+test("a marketplace entry whose source ends in a slash finds its plugin", () => {
+  const bundles = discoverBundlesInSnapshot([
+    { path: ".claude-plugin/marketplace.json", content: JSON.stringify({ name: "m", plugins: [{ name: "p", source: "./plugins/p/" }] }) },
+    { path: "plugins/p/.claude-plugin/plugin.json", content: JSON.stringify({ name: "p" }) },
+  ]);
+  assert.deepEqual(bundles.map(({ name, installable, warnings }) => ({ name, installable, warnings })), [{ name: "p", installable: true, warnings: [] }]);
+});

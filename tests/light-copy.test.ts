@@ -912,6 +912,8 @@ test("a copy that lacks a Skill manifest still fails offline", async () => {
 /** Real Git whose downloads never answer: each one ends as a Git command does when its time runs out. */
 class HangingDownloads implements GitSnapshotCommandRunner {
   readonly timeouts: (number | undefined)[] = [];
+  /** Whether each presence check could ask for credentials, with a Git that downloads inside it. */
+  readonly checksThatCouldPrompt: boolean[] = [];
   async run(...args: Parameters<GitSnapshotCommandRunner["run"]>): Promise<string> {
     return Buffer.from(await this.runBinary(...args)).toString("utf8");
   }
@@ -920,6 +922,7 @@ class HangingDownloads implements GitSnapshotCommandRunner {
       this.timeouts.push(options.timeoutMs);
       throw new Error("git command timed out");
     }
+    if (args.includes("--batch-check")) this.checksThatCouldPrompt.push(!args.includes("protocol.allow=never") && options.env?.GIT_TERMINAL_PROMPT !== "0");
     const result = await runProcess(command, args, { ...options, captureStdout: true });
     if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
     return result.stdout;
@@ -942,6 +945,8 @@ test("a network that hangs delays the reads of copies without the plugin files o
       assert.deepEqual(files.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
     }
     assert.equal(runner.timeouts.length, 1);
+    // The first check of each read asks for files the copy must hold, so nothing is downloaded inside it.
+    assert.equal(runner.checksThatCouldPrompt.filter(Boolean).length, 3);
     assert.ok(runner.timeouts[0]! <= 10_000, String(runner.timeouts[0]));
   });
 });
