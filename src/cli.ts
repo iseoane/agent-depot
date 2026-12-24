@@ -13,7 +13,7 @@ import { appThenLines, describeAppResult, describeManualCompletion, runAppComman
 import { runMcpCommand } from "./mcp-cli.js";
 import { createMcpOperations, type McpOperations } from "./mcp-flow.js";
 import { createPackageOperations, type PackageOperations } from "./package-flow.js";
-import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, printPackageLine, printPackageText, runPackageCommand } from "./package-cli.js";
+import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, printPackageLine, printEscapedText, runPackageCommand } from "./package-cli.js";
 import { formatPackageSelection, selectionKey, type PackageSelection, type PackageUpdateCheck } from "./package-model.js";
 import { EXPORT_USAGE, IMPORT_USAGE, runProfileExport, runProfileImport } from "./profile-cli.js";
 import { escapeControlText } from "./control-text.js";
@@ -1202,7 +1202,7 @@ async function runUpdate(
         () => packages.checkUpdates(requestedPackages.length === 0 ? undefined : requestedPackages), { mayPrompt: true });
     } catch (error) {
       packageCheckFailed = true;
-      printPackageText(`Error (Packages): ${error instanceof Error ? error.message : String(error)}`, output);
+      printEscapedText(`Error (Packages): ${error instanceof Error ? error.message : String(error)}`, output);
     }
   }
   let loaded: Awaited<ReturnType<typeof loadUpdates>> | undefined;

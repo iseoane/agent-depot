@@ -57,14 +57,14 @@ function escapedLines(text: string): string[] {
   return text.split(/\r?\n/u).map((line) => escapeControlText(line.replaceAll("\t", "  ")));
 }
 
-/** Prints what the Package lines of a command say, on as many lines as the text has. */
-export function printPackageText(text: string, print: (line: string) => void): void {
+/** Prints text from a Source or a Host escaped, on as many lines as it has. */
+export function printEscapedText(text: string, print: (line: string) => void): void {
   escapedLines(text).forEach((line) => print(line));
 }
 
 /** `Package <selection>: <text>`, where the text may span lines. */
 export function printPackageLine(selection: PackageSelection, text: string, print: (line: string) => void): void {
-  printPackageText(`Package ${onOneLine(formatPackageSelection(selection))}: ${text}`, print);
+  printEscapedText(`Package ${onOneLine(formatPackageSelection(selection))}: ${text}`, print);
 }
 
 async function dispatchPackageCommand(
@@ -505,7 +505,7 @@ function describeComponent(component: PackageComponent): string {
 
 function describeVersion(version: PackageVersionEvidence): string {
   return version.kind === "manifest-version"
-    ? `${version.version} (${version.declaredBy})`
+    ? `${onOneLine(version.version)} (${version.declaredBy})`
     : `commit ${version.commit}`;
 }
 
@@ -514,7 +514,7 @@ function describeEvidence(evidence: InstalledBundleEvidence): string {
     case "installed": {
       if (evidence.version !== undefined) {
         const qualifier = evidence.reason === undefined ? "" : " (HEAD; local changes)";
-        return `installed ${evidence.version}${evidence.commit === undefined ? "" : ` (commit ${evidence.commit})`}${qualifier}`;
+        return `installed ${onOneLine(evidence.version)}${evidence.commit === undefined ? "" : ` (commit ${evidence.commit})`}${qualifier}`;
       }
       if (evidence.commit !== undefined) {
         return `installed commit ${evidence.commit}`;

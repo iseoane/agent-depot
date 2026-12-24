@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The approval of a Claude Package also covers its `.mcp.json`, its `hooks/hooks.json` and the files its manifest or marketplace entry declares for MCP servers and hooks. Packages with these files must be approved once more. When one of them cannot be read, `install`, `update` and `uninstall` are refused, and `package inspect` says why.
 - A Git Source refresh also downloads the agent files, `.mcp.json` and `hooks/hooks.json` of each Claude plugin.
-- The CLI prints control characters in Package names, descriptions, errors and Host output as visible escapes: in every `package` command, in the Package lines of `update` and in progress messages. A name can no longer hide or add a line of the preview you approve.
+- The CLI prints control characters in Package names, descriptions, errors and Host output as visible escapes: in every `package` command, in the Package lines of `update`, in `import` and in progress messages. A name can no longer hide or add a line of the preview you approve.
 
 ### Fixed
 
