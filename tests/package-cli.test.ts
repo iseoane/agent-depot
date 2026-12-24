@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { PACKAGE_USAGE, runPackageCommand } from "../src/package-cli.js";
+import { describeLifecyclePlan, PACKAGE_USAGE, runPackageCommand } from "../src/package-cli.js";
 import { discoverBundlesInSnapshot } from "../src/package-bundles.js";
 import type { PackageOperations } from "../src/package-flow.js";
 import { recordingProgress } from "./progress-fixtures.js";
@@ -188,6 +188,14 @@ test("package inspect names plugin members and prints their control characters e
     assert.ok(text.includes(`${label}=bad\\x1b[2J\\u202ename`), label);
   }
   assert.ok(!text.includes("\u001b") && !text.includes("\u202e"));
+});
+
+test("the preview the operator approves prints repository file names in warnings escaped", () => {
+  const lines: string[] = [];
+  const warning = "agent file \"agents/x\u202e\u009by.md\" has no readable frontmatter";
+  describeLifecyclePlan({ ...plan(CLAUDE, "install"), warnings: [warning] }, "needs approval", (line) => lines.push(line));
+  assert.ok(lines.some((line) => line.includes("agents/x\\u202e")), lines.at(-1));
+  assert.ok(!/[\u202e\u009b]/u.test(lines.join("\n")));
 });
 
 test("package discover requires exactly one Source id", async () => {

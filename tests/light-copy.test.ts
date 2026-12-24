@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -906,5 +906,61 @@ test("a copy that lacks a Skill manifest still fails offline", async () => {
     await holdOnly(copy, head, HELD_BY_0_8_0.filter((file) => file !== "alpha/SKILL.md"));
     fixture.offline();
     await assert.rejects(reader(cache).readSnapshot(source), /^GitSourceDownloadError: Unable to download files of Git Source/);
+  });
+});
+
+/** Real Git whose downloads never answer: each one ends as a Git command does when its time runs out. */
+class HangingDownloads implements GitSnapshotCommandRunner {
+  readonly timeouts: (number | undefined)[] = [];
+  async run(...args: Parameters<GitSnapshotCommandRunner["run"]>): Promise<string> {
+    return Buffer.from(await this.runBinary(...args)).toString("utf8");
+  }
+  async runBinary(command: string, args: readonly string[], options: Parameters<GitSnapshotCommandRunner["runBinary"]>[2] = {}): Promise<Uint8Array> {
+    if (args.includes("fetch")) {
+      this.timeouts.push(options.timeoutMs);
+      throw new Error("git command timed out");
+    }
+    const result = await runProcess(command, args, { ...options, captureStdout: true });
+    if (result.code !== 0) throw new Error(`git command failed: ${result.stderr.trim()}`);
+    return result.stdout;
+  }
+}
+
+test("a network that hangs delays the reads of copies without the plugin files once and briefly", async () => {
+  await withUpstream(async (first) => {
+    const head = await first.commit(PLUGIN_FILES);
+    await refresh(first.cache, first.source);
+    await holdOnly(first.copy, head, HELD_BY_0_8_0);
+    const url = `${first.source.url}-other`;
+    const other: GitSource = { id: sourceIdForUrl(url), kind: "git", url };
+    await cp(first.copy, path.join(first.cache, other.id.slice(4)), { recursive: true });
+
+    const runner = new HangingDownloads();
+    const access = new GitSourceSnapshotAccess({ cachePath: first.cache, runner });
+    for (const source of [first.source, first.source, other]) {
+      const files = await access.readSnapshot(source);
+      assert.deepEqual(files.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
+    }
+    assert.equal(runner.timeouts.length, 1);
+    assert.ok(runner.timeouts[0]! <= 10_000, String(runner.timeouts[0]));
+  });
+});
+
+test("a Git that fails when asked for contents the copy lacks does not hide the rest of the Source", async () => {
+  await withUpstream(async ({ cache, source, copy, commit }) => {
+    const head = await commit(PLUGIN_FILES);
+    await refresh(cache, source);
+    await holdOnly(copy, head, HELD_BY_0_8_0);
+    const missing = await git(["--git-dir", copy, "rev-parse", `${head}:plugins/p/.mcp.json`]);
+    const hanging = new HangingDownloads();
+    const runner: GitSnapshotCommandRunner = {
+      run: (...args) => hanging.run(...args),
+      runBinary: async (command, args, options) => {
+        if (args.includes("--batch-check") && Buffer.from(options?.stdin ?? []).toString("utf8").includes(missing)) throw new Error("git command failed: fatal: could not fetch");
+        return hanging.runBinary(command, args, options);
+      },
+    };
+    const files = await new GitSourceSnapshotAccess({ cachePath: cache, runner }).readSnapshot(source);
+    assert.deepEqual(files.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
   });
 });

@@ -423,3 +423,14 @@ test("a hooks file that only lists modules declares no events and is not malform
   assert.equal(componentOf(descriptor, "hooks"), undefined);
   assert.deepEqual(descriptor.warnings.filter((warning) => warning.includes("hooks")), []);
 });
+
+test("a folder declared with a trailing slash names the same members as without it", () => {
+  for (const agents of ["./custom", "./custom/"]) {
+    const descriptor = pluginWith({ agents }, { "custom/one.md": agentFile("custom-agent") });
+    assert.deepEqual(membersOf(descriptor, "agents"), ["custom-agent"], agents);
+  }
+  for (const skills of ["./extra", "./extra/"]) {
+    const descriptor = pluginWith({ skills }, { "extra/one/SKILL.md": "---\nname: one\ndescription: One\n---\n" });
+    assert.deepEqual(componentOf(descriptor, "skills")?.skillNames, ["one"], skills);
+  }
+});
