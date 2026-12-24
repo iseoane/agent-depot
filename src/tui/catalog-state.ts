@@ -8,6 +8,8 @@ import type { SkillCandidate } from "../skill-discovery.js";
 import { projectSourceOf, type Source, type SourceOperations } from "../sources.js";
 import type { ActionMode } from "./catalog-actions.js";
 import { filterReducer, initialFilter, type FilterEvent, type FilterState } from "./catalog-filter.js";
+import { discoverMembers } from "./catalog-member-discovery.js";
+import { mergeMembers, type CatalogMembers } from "./catalog-members.js";
 import { loadInstalledSkills, NO_INSTALLED, type InstalledSkills } from "./catalog-installs.js";
 import { sourceLabel, type BundleEntry } from "./catalog-tree.js";
 import { packageOperationsOf, type TuiEnvironment } from "./environment.js";
@@ -16,7 +18,7 @@ import type { ViewRetention } from "./view-retention.js";
 export type LoadState =
   | { readonly status: "loading" }
   | { readonly status: "error"; readonly message: string }
-  | { readonly status: "ready"; readonly skills: readonly SkillCandidate[]; readonly bundles: readonly BundleEntry[]; readonly activeBundles: readonly BundleDescriptor[]; readonly warnings: readonly string[]; readonly sources: readonly Source[]; /** Kept from an earlier visit and being reloaded. */ readonly stale?: boolean };
+  | { readonly status: "ready"; readonly skills: readonly SkillCandidate[]; readonly bundles: readonly BundleEntry[]; readonly activeBundles: readonly BundleDescriptor[]; readonly warnings: readonly string[]; readonly sources: readonly Source[]; readonly members: CatalogMembers; /** Selection keys of the Packages a Host has installed. */ readonly installedPackages: ReadonlySet<string>; /** Kept from an earlier visit and being reloaded. */ readonly stale?: boolean };
 
 export interface CatalogAppRow {
   readonly entry: AppEntry;
@@ -34,6 +36,8 @@ export interface Discovery {
   readonly discovered: readonly DiscoveredBundle[];
   readonly warnings: readonly string[];
   readonly sources: readonly Source[];
+  /** The agents and MCP servers of the Sources, loose and brought by any installable Package. */
+  readonly members: CatalogMembers;
 }
 
 export interface CatalogSkills {
@@ -79,18 +83,20 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
     let bundles = [...found.bundles];
     let activeBundles: readonly BundleDescriptor[] = [];
     const warnings = [...found.warnings];
+    let installedPackages: ReadonlySet<string> = new Set();
     try {
       const active = await packageOperationsOf(env).activeBundles(found.discovered);
       const installedKeys = new Set(active
         .filter(bundle => bundle.reason === "installed" || bundle.reason === "selected-and-installed")
         .map(bundle => selectionKey(bundle.selection)));
+      installedPackages = installedKeys;
       bundles = bundles.filter(entry => !installedKeys.has(selectionKey(entry.selection)));
       activeBundles = active.map(bundle => bundle.descriptor);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       warnings.push(`Package ownership unavailable: ${detail}`);
     }
-    return { status: "ready", skills: found.skills, bundles, activeBundles, warnings, sources: found.sources };
+    return { status: "ready", skills: found.skills, bundles, activeBundles, warnings, sources: found.sources, members: found.members, installedPackages };
   };
 
   const discover = async (): Promise<Discovery> => {
@@ -103,6 +109,11 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
     const bundles: BundleEntry[] = [];
     const discovered: DiscoveredBundle[] = [];
     const warnings: string[] = [];
+    // What the Skills and Packages warnings of each Source already say.
+    const reported = new Map<string, Set<string>>();
+    const report = (id: string, detail: string) => reported.set(id, (reported.get(id) ?? new Set()).add(detail));
+    // Started first, so agents and MCP servers are read while Skills and Packages are.
+    const membersRead = discoverMembers(env, operations, ids.flatMap((id) => sources.filter((source) => source.id === id)));
     try {
       skills.push(...await operations.discoverSkills!(ids));
     } catch {
@@ -112,6 +123,7 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
           skills.push(...await operations.discoverSkills!([id]));
         } catch (error) {
           const detail = error instanceof Error ? error.message : String(error);
+          report(id, detail);
           warnings.push(`Source ${labels.get(id) ?? id} unavailable: ${detail}. Go to Sources (1) and refresh it with r.`);
         }
       }
@@ -131,10 +143,17 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
         }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
+        report(id, detail);
         warnings.push(`Source ${labels.get(id) ?? id} Packages unavailable: ${detail}`);
       }
     }
-    return { skills, bundles, discovered, warnings, sources };
+    const read = await membersRead;
+    for (const { sourceId: id, what, detail } of read.failures) {
+      // The same missing copy fails every read of a Source; one warning says it.
+      if (reported.get(id)?.has(detail)) continue;
+      warnings.push(`Source ${labels.get(id) ?? id} ${what} unavailable: ${detail}`);
+    }
+    return { skills, bundles, discovered, warnings, sources, members: mergeMembers(read.agents, read.servers, bundles) };
   };
 
   useEffect(() => {

@@ -3,11 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AgentCandidate, AgentDiscovery } from "../agent-discovery.js";
 import {
-  createAgentOperations, describeAgentInstallPlan, describeAgentRemovalPlan,
+  describeAgentInstallPlan, describeAgentRemovalPlan,
   type AgentInstallation, type AgentInstallPlan, type AgentRemovalPlan,
 } from "../agent-flow.js";
 import type { Source, SourceOperations } from "../sources.js";
-import type { TuiEnvironment } from "./environment.js";
+import { agentOperationsOf, type TuiEnvironment } from "./environment.js";
 import { errorText } from "./batch.js";
 import { useKeys } from "./keys.js";
 import { answerPaged, moveCursor } from "./mode-keys.js";
@@ -79,9 +79,7 @@ export function AgentsView({ operations, environment = {}, onCapturingChange, li
   readonly onCapturingChange?: (value: boolean) => void;
   readonly listHeight?: number;
 }) {
-  const agents = useMemo(() => environment.agents ?? createAgentOperations({
-    ...(environment.homeDirectory === undefined ? {} : { homeDirectory: environment.homeDirectory }),
-  }), [environment]);
+  const agents = useMemo(() => agentOperationsOf(environment), [environment]);
   const mounted = useMounted();
   const previewGeometry = usePreviewGeometry();
   const [mode, modeRef, setModeState] = useMirrored<Mode>({ kind: "browse" });
