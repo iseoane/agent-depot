@@ -27,13 +27,13 @@ Integration: initiative-branch
 
 ## J002
 
-- Status: in-progress
+- Status: completed
 - Size: M (one screen with two new groups)
 - Objective: The Catalog shows, under each Source, its Packages, Skills, agents and MCP servers, and says which ones come with a Package.
 - Depends on: J001
 - Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: None.
-- Next step: Review attempt A001.
+- Next step: None.
 
 ### Acceptance
 
@@ -41,6 +41,11 @@ Integration: initiative-branch
 - An agent or MCP server of a Package says which Package brings it, and pressing install on it says to install that Package.
 - An agent offered both loose and by a Package appears once, as loose, and names the Package.
 - A failure reading agents or MCP servers never hides the Skills or the Packages.
+
+### Evidence
+
+- V002 pass on bb484b40152250110db939d594cc768ba1ff6c59 (V001-F1 fixed); job tier passed at e1b6da4da2c73172f4f791ca6ced7d1fbe535d44
+- merge risk: low (V002)
 
 ## J003
 
