@@ -380,10 +380,11 @@ test("malformed plugin files add a warning and keep the Package", () => {
     ".mcp.json": "{nope",
     "hooks/hooks.json": "[]",
     "agents/broken.md": "no frontmatter",
+    "agents/quoted.md": "---\nname: \"open\n---\n",
   });
   assert.equal(descriptor.name, "p");
-  assert.deepEqual(membersOf(descriptor, "agents"), ["broken"]);
-  for (const file of [".mcp.json", "hooks/hooks.json", "agents/broken.md"]) {
+  assert.deepEqual(membersOf(descriptor, "agents"), ["broken", "quoted"]);
+  for (const file of [".mcp.json", "hooks/hooks.json", "agents/broken.md", "agents/quoted.md"]) {
     assert.ok(descriptor.warnings.some((warning) => warning.includes(`${PLUGIN}/${file}`)), file);
   }
 });
