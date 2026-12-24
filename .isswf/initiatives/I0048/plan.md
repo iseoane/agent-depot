@@ -49,19 +49,24 @@ Integration: initiative-branch
 
 ## J003
 
-- Status: in-progress
+- Status: completed
 - Size: M (two related install flows, one of which runs a Host command)
 - Objective: Loose agents and MCP servers are installed from the Catalog with the same key, preview and confirmation as the rest.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Record its close; it is merged into `initiative/I0048`.
+- Next step: None.
 
 ### Acceptance
 
 - Installing a loose agent or MCP server from the Catalog refreshes its Source, shows the preview and changes nothing without confirmation.
 - The result is the same as with `agent-depot agent install` and `agent-depot mcp install`, which keep working as today.
 - The agents view keeps listing and removing installed agents.
+
+### Evidence
+
+- V002 pass on fa9218eb6d41032081dfa4e1a4ef74148ea1cc4a (V001-F1 fixed; F2 not material); job tier passed at 02cab4437093f9dcef29b3ed0a0d1925020733c6; CI run 51578203586 green on initiative/I0048 at 88725fe71e4dbc3feb1dd3075831806350c80978
+- merge risk: low (V002)
 
 ## J004
 
