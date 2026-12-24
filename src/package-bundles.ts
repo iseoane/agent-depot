@@ -376,6 +376,7 @@ interface MarketplaceDescriptorParts {
   readonly marketplaceRaw: string;
   readonly warnings: readonly string[];
   readonly installable: boolean;
+  readonly mcpHookFileCandidates?: readonly string[];
 }
 
 function buildMarketplaceDescriptor(
@@ -415,6 +416,11 @@ function buildMarketplaceDescriptor(
       entry, entryName, marketplaceRoot, marketplaceRaw,
       warnings: [`marketplace entry ${JSON.stringify(entryName)} has no plugin manifest at ${manifestPathFor(pluginRoot, ".claude-plugin/plugin.json")}`],
       installable: true,
+      // The snapshot leaves out a manifest that is a link or lies in an excluded directory; the Host still reads it.
+      mcpHookFileCandidates: [
+        manifestPathFor(pluginRoot, ".claude-plugin/plugin.json"),
+        ...mcpHookFileCandidates(pluginRoot, [entry]),
+      ],
     });
   }
 
@@ -433,6 +439,7 @@ function buildMarketplaceDescriptor(
     components: plugin.components,
     warnings: Object.freeze(warnings),
     installable: true,
+    mcpHookFileCandidates: mcpHookFileCandidates(pluginRoot, [parseJsonObject(pluginRaw), entry]),
     manifestDigest: manifestDigest([
       { path: manifestPathFor(marketplaceRoot, ".claude-plugin/marketplace.json"), content: marketplaceRaw },
       { path: manifestPathFor(pluginRoot, ".claude-plugin/plugin.json"), content: pluginRaw },
@@ -450,8 +457,34 @@ function marketplaceOnlyDescriptor(parts: MarketplaceDescriptorParts): BundleDes
     components: resolveComponentPaths(parts.marketplaceRoot, buildComponentInventory("claude", parts.entry)),
     warnings: Object.freeze(parts.warnings),
     installable: parts.installable,
+    ...(parts.mcpHookFileCandidates === undefined ? {} : { mcpHookFileCandidates: parts.mcpHookFileCandidates }),
     manifestDigest: manifestDigest([{ path: manifestPathFor(parts.marketplaceRoot, ".claude-plugin/marketplace.json"), content: parts.marketplaceRaw }]),
   });
+}
+
+/**
+ * The files whose MCP servers and hooks the Host runs: the two default locations and every path the
+ * manifests declare under `mcpServers` or `hooks`. Inline values are part of the manifests themselves.
+ */
+function mcpHookFileCandidates(pluginRoot: string, manifests: readonly Record<string, unknown>[]): readonly string[] {
+  const declared = manifests
+    .flatMap((manifest) => [manifest.mcpServers, manifest.hooks].flat())
+    .filter((value): value is string => typeof value === "string" && !/^[a-z][a-z0-9+.-]*:\/\//iu.test(value));
+  // Whether the Host trims a path is unknown, so both names count.
+  return dedupeStrings([".mcp.json", "hooks/hooks.json", ...declared, ...declared.map((file) => file.trim())]
+    .flatMap((file) => fileInside(normalizeRoot(pluginRoot), file)));
+}
+
+/**
+ * The file a declared path names, none when it lies outside the plugin. Unlike `normalizeComponentPath` it
+ * leaves out no other path: a file left out here changes without a new approval.
+ */
+function fileInside(pluginRoot: string, declared: string): readonly string[] {
+  const file = path.posix.join(pluginRoot, declared).replace(/\/+$/u, "");
+  const inside = pluginRoot === ""
+    ? file !== "" && file !== "." && file !== ".." && !file.startsWith("../")
+    : file.startsWith(`${pluginRoot}/`);
+  return inside ? [file.replace(/^\/+/u, "")] : [];
 }
 
 type MarketplaceSourceResolution =
@@ -608,12 +641,17 @@ function globToRegExp(pattern: string): RegExp {
 }
 
 function manifestDigest(files: readonly { readonly path: string; readonly content: string }[]): string {
+  return contentDigest("agent-depot-package-manifest-v1", files);
+}
+
+/** SHA-256 over the sorted paths and exact contents of `files`; `format` separates one use from another. */
+export function contentDigest(format: string, files: readonly { readonly path: string; readonly content: string | Uint8Array }[]): string {
   const sorted = [...files].sort((left, right) => left.path.localeCompare(right.path));
   const hash = createHash("sha256");
-  hash.update("agent-depot-package-manifest-v1\0", "utf8");
+  hash.update(`${format}\0`, "utf8");
   for (const file of sorted) {
     const pathBytes = Buffer.from(file.path, "utf8");
-    const contentBytes = Buffer.from(file.content, "utf8");
+    const contentBytes = typeof file.content === "string" ? Buffer.from(file.content, "utf8") : file.content;
     hash.update(`${pathBytes.byteLength}:`, "utf8");
     hash.update(pathBytes);
     hash.update(`${contentBytes.byteLength}:`, "utf8");

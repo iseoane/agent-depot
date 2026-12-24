@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,6 +27,7 @@ import { PackageStateStore } from "../src/package-state.js";
 import { runProcess } from "../src/process-runner.js";
 import type { ProjectSkillSelection } from "../src/project-manifest.js";
 import { createSourceContentAccess, skillTreeBaseline } from "../src/skill-discovery.js";
+import { BUILT_IN_SOURCE } from "../src/sources.js";
 import { assessUpdateBatch } from "../src/update-batch.js";
 
 const URL_PREFIX = "https://github.com/example/";
@@ -968,4 +969,320 @@ test("a Git that fails when asked for contents the copy lacks does not hide the 
     const files = await new GitSourceSnapshotAccess({ cachePath: cache, runner }).readSnapshot(source);
     assert.deepEqual(files.filter((file) => !file.unavailable).map((file) => file.path).sort(), [...HELD_BY_0_8_0].sort());
   });
+});
+
+const APPROVAL_FILES: Readonly<Record<string, string>> = {
+  ".claude-plugin/marketplace.json": JSON.stringify({
+    name: "market",
+    plugins: [
+      { name: "p", source: "./plugins/p", mcpServers: "./config/entry-mcp.json" },
+      { name: "bare", source: "./plugins/bare", hooks: ["./config/hooks.json"] },
+    ],
+  }),
+  "plugins/p/.claude-plugin/plugin.json": JSON.stringify({
+    name: "p",
+    version: "1.0.0",
+    hooks: ["./config/hooks.json"],
+    mcpServers: ["./config/mcp.json", "https://example.test/remote.mcpb", "../outside.json"],
+  }),
+  "plugins/p/.mcp.json": "{\"mcpServers\":{\"a\":{\"command\":\"run\"}}}\n",
+  "plugins/p/hooks/hooks.json": "{\"hooks\":{\"Stop\":[]}}\n",
+  "plugins/p/config/mcp.json": "{\"mcpServers\":{\"b\":{\"command\":\"run\"}}}\n",
+  "plugins/p/config/entry-mcp.json": "{\"mcpServers\":{}}\n",
+  "plugins/p/config/hooks.json": "{\"hooks\":{}}\n",
+  "plugins/p/scripts/run.sh": "echo one\n",
+  "plugins/bare/.mcp.json": "{\"mcpServers\":{}}\n",
+  "plugins/bare/config/hooks.json": "{\"hooks\":{}}\n",
+  "plugins/outside.json": "{}\n",
+};
+
+const HOST_ACTIONS = ["install", "update", "uninstall"] as const;
+
+function claudePackage(fixture: Fixture, pluginName: string): PackageSelection {
+  return { host: "claude", marketplaceRoot: "", pluginName, source: { kind: "external", url: fixture.source.url }, version: { policy: "latest" } };
+}
+
+/** Package operations over the fixture's copy with no Claude plugin installed; `commands` keeps what they would run. */
+function claudeOperations(fixture: Fixture, commands: string[] = []): PackageOperations {
+  const unused = async (): Promise<never> => { throw new Error("unused"); };
+  return createPackageOperations({
+    homeDirectory: path.join(fixture.root, "home"),
+    stateDirectory: path.join(fixture.root, "state"),
+    platform: "linux",
+    isWsl: false,
+    sourceContentAccess: createSourceContentAccess({ gitCachePath: fixture.cache }),
+    sourceOperations: {
+      addGitSource: unused, listSources: unused, refreshSource: unused, selectSources: unused,
+      resolveProjectSource: async () => fixture.source,
+      refreshProjectSource: async () => {
+        await refresh(fixture.cache, fixture.source);
+        return fixture.source;
+      },
+    },
+    resolveExecutable: async (name) => `/usr/bin/${name}`,
+    runner: async (command, args) => {
+      commands.push([command, ...args].join(" "));
+      return { code: 0, signal: null, stdout: Buffer.alloc(0), stderr: "", outputTooLarge: false };
+    },
+    readHostStateFile: async () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); },
+  });
+}
+
+async function approvals(packages: PackageOperations, selection: PackageSelection): Promise<string[]> {
+  const statuses: string[] = [];
+  for (const action of HOST_ACTIONS) statuses.push(await packages.approvalStatus(selection, action));
+  return statuses;
+}
+
+async function approveAll(packages: PackageOperations, selection: PackageSelection): Promise<void> {
+  for (const action of HOST_ACTIONS) await packages.approve(selection, action);
+}
+
+/** Commits `files`, removing those given as undefined, and refreshes the copy. */
+async function publish(fixture: Fixture, files: Readonly<Record<string, string | undefined>>): Promise<void> {
+  const written = Object.fromEntries(Object.entries(files).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  const removed = Object.keys(files).filter((file) => files[file] === undefined);
+  if (removed.length > 0) await git(["-C", fixture.upstream, "rm", "-q", "--", ...removed]);
+  await fixture.commit(written);
+  await refresh(fixture.cache, fixture.source);
+}
+
+const APPROVED = ["approved", "approved", "approved"];
+const NEEDS_APPROVAL = ["needs approval", "needs approval", "needs approval"];
+
+for (const [pluginName, covered] of [
+  ["p", [".mcp.json", "hooks/hooks.json", "config/mcp.json", "config/entry-mcp.json", "config/hooks.json"]],
+  ["bare", [".mcp.json", "config/hooks.json"]],
+] as const) {
+  test(`changing, removing or adding an MCP or hook file of the ${pluginName} Claude Package asks for approval again`, async () => {
+    await withUpstream(async (fixture) => {
+      await publish(fixture, APPROVAL_FILES);
+      const packages = claudeOperations(fixture);
+      const selection = claudePackage(fixture, pluginName);
+      await approveAll(packages, selection);
+      for (const name of covered) {
+        const file = `plugins/${pluginName}/${name}`;
+        for (const content of [`${APPROVAL_FILES[file]} \n`, undefined]) {
+          await publish(fixture, { [file]: content });
+          assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL, `${file} ${content === undefined ? "removed" : "changed"}`);
+          await publish(fixture, { [file]: APPROVAL_FILES[file]! });
+          assert.deepEqual(await approvals(packages, selection), APPROVED, `${file} restored`);
+        }
+      }
+      // The bare plugin has no default hook file yet.
+      if (pluginName === "bare") {
+        await publish(fixture, { "plugins/bare/hooks/hooks.json": "{\"hooks\":{}}\n" });
+        assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL);
+        await publish(fixture, { "plugins/bare/hooks/hooks.json": undefined });
+      }
+      await publish(fixture, { "plugins/p/scripts/run.sh": "echo two\n", "plugins/outside.json": "{\"changed\":true}\n", "plugins/bare/notes.txt": "new\n" });
+      assert.deepEqual(await approvals(packages, selection), APPROVED);
+    });
+  });
+}
+
+test("an MCP file changed between preview and execution makes the plan stale and runs nothing", async () => {
+  await withUpstream(async (fixture) => {
+    await publish(fixture, APPROVAL_FILES);
+    const commands: string[] = [];
+    const packages = claudeOperations(fixture, commands);
+    const selection = claudePackage(fixture, "p");
+    const plan = await packages.planLifecycle(selection, "install");
+    await packages.approve(selection, "install");
+    await publish(fixture, { "plugins/p/config/mcp.json": "{}\n" });
+
+    const result = await packages.executeLifecycle(plan, true);
+    assert.deepEqual(result, { status: "stale plan", reason: "The files the approval covers changed since the plan was shown" });
+    assert.deepEqual(commands, []);
+  });
+});
+
+/** Commits a symbolic link at `file` in place of what was there, without one in the working tree, and refreshes. */
+async function publishLink(fixture: Fixture, file: string, target: string): Promise<void> {
+  const blob = await runProcess("git", ["-C", fixture.upstream, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(target), captureStdout: true });
+  assert.equal(blob.code, 0, blob.stderr);
+  await git(["-C", fixture.upstream, "rm", "-rq", "--", file]);
+  await git(["-C", fixture.upstream, "update-index", "--add", "--cacheinfo", `120000,${blob.stdout.toString("utf8").trim()},${file}`]);
+  await git(["-C", fixture.upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "link"]);
+  await refresh(fixture.cache, fixture.source);
+}
+
+/** Every operation that would approve or run a Host command refuses with `reason`; inspect answers with it. */
+async function assertRefused(
+  packages: PackageOperations,
+  selection: PackageSelection,
+  plan: Awaited<ReturnType<PackageOperations["planLifecycle"]>>,
+  reason: RegExp,
+): Promise<void> {
+  for (const action of HOST_ACTIONS) {
+    await assert.rejects(packages.approvalStatus(selection, action), reason);
+    await assert.rejects(packages.approve(selection, action), reason);
+  }
+  await assert.rejects(packages.executeLifecycle(plan, true), reason);
+  const inspection: { readonly approval: string; readonly approvalReason?: string } = await packages.inspect(selection);
+  assert.equal(inspection.approval, "needs approval");
+  assert.match(inspection.approvalReason ?? "", reason);
+}
+
+const UNREADABLE: readonly (readonly [string, (fixture: Fixture) => Promise<void>, RegExp])[] = [
+  ["a declared file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/config/mcp.json", "../scripts/run.sh"),
+    /The file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
+  ["a default file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/.mcp.json", "scripts/run.sh"),
+    /The file "plugins\/p\/\.mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
+  ["the plugin manifest is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/.claude-plugin/plugin.json", "../manifest.json"),
+    /The file "plugins\/p\/\.claude-plugin\/plugin\.json" of Package "p" cannot be read: it is not a regular file/u],
+  ["a declared path has a backslash", (fixture) => publish(fixture, {
+    "plugins/p/.claude-plugin/plugin.json": JSON.stringify({ name: "p", hooks: "./config\\hooks.json" }),
+  }), /The file "plugins\/p\/config\\+hooks\.json" of Package "p" cannot be read: its path has a backslash or a control character/u],
+  ["a directory above a file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/hooks", "config"),
+    /The file "plugins\/p\/hooks\/hooks\.json" of Package "p" cannot be read: "plugins\/p\/hooks" is a symbolic link/u],
+  ["a declared path is a directory", (fixture) => publish(fixture, { "plugins/p/config/mcp.json": undefined })
+    .then(() => publish(fixture, { "plugins/p/config/mcp.json/inner.json": "{}\n" })),
+    /The file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
+  ["a declared file is over the size limit", (fixture) => publish(fixture, { "plugins/p/config/mcp.json": "x".repeat(16 * 1024 * 1024 + 1) }),
+    /The file "plugins\/p\/config\/mcp\.json" of Package "p" cannot be read: .*16777217 bytes; the limit is 16777216 bytes/u],
+];
+
+for (const [label, change, reason] of UNREADABLE) {
+  test(`a Claude Package where ${label} is neither approved nor run`, async () => {
+    await withUpstream(async (fixture) => {
+      await publish(fixture, APPROVAL_FILES);
+      const commands: string[] = [];
+      const packages = claudeOperations(fixture, commands);
+      const selection = claudePackage(fixture, "p");
+      const plan = await packages.planLifecycle(selection, "install");
+      await approveAll(packages, selection);
+      await change(fixture);
+
+      for (const action of HOST_ACTIONS) await assert.rejects(packages.planLifecycle(selection, action), reason);
+      await assertRefused(packages, selection, plan, reason);
+      assert.deepEqual(commands, []);
+
+      await packages.approve(selection, "select");
+      assert.deepEqual(await packages.executeLifecycle(await packages.planLifecycle(selection, "select"), true), { status: "selected" });
+      await packages.forget(selection, true);
+      assert.deepEqual(await packages.list(), []);
+    });
+  });
+}
+
+test("a plugin manifest that the snapshot leaves out is covered by the approval", async () => {
+  await withUpstream(async (fixture) => {
+    const manifest = "deprecated/p/.claude-plugin/plugin.json";
+    await publish(fixture, {
+      ".claude-plugin/marketplace.json": JSON.stringify({ name: "market", plugins: [{ name: "p", source: "./deprecated/p" }] }),
+      [manifest]: JSON.stringify({ name: "p", mcpServers: { a: { command: "one" } } }),
+    });
+    const packages = claudeOperations(fixture);
+    const selection = claudePackage(fixture, "p");
+    await approveAll(packages, selection);
+    await publish(fixture, { [manifest]: JSON.stringify({ name: "p", mcpServers: { a: { command: "two" } } }) });
+    assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL);
+  });
+});
+
+/** Commits a file by name alone, because some names cannot exist in the working tree of every platform. */
+async function publishByName(fixture: Fixture, file: string, content: string): Promise<void> {
+  const blob = await runProcess("git", ["-C", fixture.upstream, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(content), captureStdout: true });
+  assert.equal(blob.code, 0, blob.stderr);
+  await git(["-C", fixture.upstream, "update-index", "--add", "--cacheinfo", `100644,${blob.stdout.toString("utf8").trim()},${file}`]);
+  await git(["-C", fixture.upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "by name"]);
+  await refresh(fixture.cache, fixture.source);
+}
+
+test("a declared file with an unusual name is covered by the approval", { skip: process.platform === "win32" ? "Windows cannot hold these names" : false }, async () => {
+  await withUpstream(async (fixture) => {
+    await publish(fixture, {
+      ".claude-plugin/marketplace.json": JSON.stringify({ name: "market", plugins: [{ name: "p", source: "./" }] }),
+      ".claude-plugin/plugin.json": JSON.stringify({ name: "p", hooks: [":odd.json", "./x://y.json", "./spaced.json ", "/rooted.json"] }),
+    });
+    const packages = claudeOperations(fixture);
+    const selection = claudePackage(fixture, "p");
+    for (const file of [":odd.json", "x:/y.json", "spaced.json ", "spaced.json", "rooted.json"]) {
+      await approveAll(packages, selection);
+      await publishByName(fixture, file, "{}\n");
+      assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL, JSON.stringify(file));
+    }
+  });
+});
+
+const SNAPSHOT_MANIFESTS = [
+  ".claude-plugin/marketplace.json", ".claude-plugin/plugin.json", ".claude/agents/helper.md", ".mcp.json",
+  "alpha/SKILL.md", "package.json", "plugins/p/.claude-plugin/plugin.json",
+];
+const DECLARED_BY_P = ["plugins/p/config/mcp.json", "plugins/p/config/entry-mcp.json", "plugins/p/config/hooks.json"];
+
+for (const [label, held, missing] of [
+  ["declared", ["plugins/p/.mcp.json", "plugins/p/hooks/hooks.json"], "plugins/p/config/mcp.json"],
+  ["default", ["plugins/p/hooks/hooks.json", ...DECLARED_BY_P], "plugins/p/.mcp.json"],
+] as const) {
+  test(`a ${label} file whose contents cannot be downloaded voids an earlier approval`, async () => {
+    await withUpstream(async (fixture) => {
+      await publish(fixture, APPROVAL_FILES);
+      const commands: string[] = [];
+      const packages = claudeOperations(fixture, commands);
+      const selection = claudePackage(fixture, "p");
+      const plan = await packages.planLifecycle(selection, "install");
+      await approveAll(packages, selection);
+      const head = await git(["--git-dir", fixture.copy, "rev-parse", "HEAD"]);
+      await holdOnly(fixture.copy, head, [...SNAPSHOT_MANIFESTS, ...held]);
+      fixture.offline();
+      // Another cache path, so the snapshot read before is not reused from memory.
+      const cache = path.join(fixture.root, "damaged");
+      await cp(fixture.cache, cache, { recursive: true });
+      const later = claudeOperations({ ...fixture, cache }, commands);
+
+      await assertRefused(later, selection, plan,
+        new RegExp(`The file "${missing.replaceAll(".", "\\.")}" of Package "p" cannot be read: `, "u"));
+      assert.deepEqual(commands, []);
+
+      fixture.online();
+      assert.deepEqual(await approvals(later, selection), APPROVED);
+    });
+  });
+}
+
+test("the brief read of a missing file neither prompts nor waits long", async () => {
+  await withUpstream(async (fixture) => {
+    await publish(fixture, APPROVAL_FILES);
+    const runner = new HangingDownloads();
+    const prompts: (string | undefined)[] = [];
+    const access = new GitSourceSnapshotAccess({
+      cachePath: fixture.cache,
+      runner: {
+        run: (...args) => runner.run(...args),
+        runBinary: async (command, args, options) => {
+          if (args.includes("fetch")) prompts.push(options?.env?.GIT_TERMINAL_PROMPT);
+          return runner.runBinary(command, args, options);
+        },
+      },
+    });
+    await assert.rejects(access.readFileBytes(fixture.source, "plugins/p/config/mcp.json", { brief: true }), /could not be downloaded/u);
+    assert.deepEqual(prompts, ["0"]);
+    assert.ok(runner.timeouts[0]! <= 10_000, String(runner.timeouts[0]));
+  });
+});
+
+test("the built-in Source gives a file's bytes and tells a missing one from one that is not regular", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-builtin-bytes-"));
+  try {
+    const bytes = Buffer.from([0x7b, 0xff, 0x00, 0x7d]);
+    await mkdir(path.join(root, "plugin", "dir"), { recursive: true });
+    await writeFile(path.join(root, "plugin", "a.json"), bytes);
+    const access = createSourceContentAccess({ builtInRoot: root });
+    const read = (file: string) => access.readFileBytes!(BUILT_IN_SOURCE, file);
+
+    assert.deepEqual(await read("plugin/a.json"), bytes);
+    assert.equal(await read("plugin/absent.json"), undefined);
+    assert.equal(await read("plugin/a.json/below"), undefined);
+    await assert.rejects(read("plugin/dir"), /it is not a regular file/u);
+    if (process.platform !== "win32") {
+      await symlink("a.json", path.join(root, "plugin", "link.json"));
+      await symlink("plugin", path.join(root, "alias"));
+      await assert.rejects(read("plugin/link.json"), /it is not a regular file/u);
+      await assert.rejects(read("alias/a.json"), /"alias" is a symbolic link/u);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

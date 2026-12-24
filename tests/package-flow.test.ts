@@ -111,6 +111,10 @@ async function createHarness(options: {
 
   const contentAccess: SourceContentAccess = {
     readSnapshot: async () => Object.freeze(files.map((file) => Object.freeze({ ...file }))),
+    readFileBytes: async (_source, filePath) => {
+      const file = files.find((candidate) => candidate.path === filePath);
+      return file === undefined ? undefined : Buffer.from(file.content, "utf8");
+    },
     readResolvedVersion: async () => Object.freeze({ kind: "git-commit" as const, commit }),
     isCommitAncestor: async (_source, older, newer) => older === COMMIT && newer === NEXT_COMMIT,
   };
@@ -331,6 +335,18 @@ test("a receipt covers the exact action argv, so another action needs its own ap
     assert.equal(await harness.operations.approvalStatus(selection, "update"), "needs approval");
   });
 });
+
+for (const [label, files, selection, digest] of [
+  ["Pi Package", piFiles("1.0.0"), piSelection(), "bdc21ee5bbb6312b0144bef2515b57475f39baf1aa969396cc564c5d55e52257"],
+  ["Claude Package without MCP or hook files", claudeFiles(), claudeSelection(), "c12d5f3d160f595bee1d79b521b1c9e8e1d66dce9ea7237645bf2c6449cd2585"],
+] as const) {
+  test(`a ${label} keeps the approval digest it had before MCP and hook files were covered`, async () => {
+    await withHarness({ files }, async (harness) => {
+      await harness.operations.approve(selection, "install");
+      assert.deepEqual(await readdir(path.join(harness.stateDirectory, "package-approvals")), [`${digest}.json`]);
+    });
+  });
+}
 
 test("a host state that already satisfies install sets skipExecution and runs nothing", async () => {
   await withHarness({}, async (harness) => {

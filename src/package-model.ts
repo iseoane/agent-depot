@@ -72,6 +72,8 @@ export interface BundleDescriptor {
   readonly installable: boolean;
   /** Keys the approval receipt. sha256 over the bundle's raw manifest bytes, sorted by path. */
   readonly manifestDigest: string;
+  /** Where an installable Claude Package may keep MCP or hook files, relative to the Source root. */
+  readonly mcpHookFileCandidates?: readonly string[];
 }
 
 /** A version Agent Depot can state about the available bundle. */
@@ -110,6 +112,8 @@ export interface PackageInspection {
    */
   readonly installedCommitIsAncestor?: CommitAncestry;
   readonly approval: "approved" | "needs approval";
+  /** Why the current declaration cannot be approved. */
+  readonly approvalReason?: string;
   readonly updateReason?: string;
   readonly drift?: string;
 }
@@ -126,6 +130,7 @@ export interface PackagePlanOrigin {
   readonly manifestDigest: string;
   readonly installId: string;
   readonly resolvedCommit?: string;
+  readonly mcpHookFilesDigest?: string;
 }
 
 export interface PackageLifecyclePlan {
@@ -139,6 +144,8 @@ export interface PackageLifecyclePlan {
   readonly cwd: string;
   readonly environment: string;
   readonly origin: PackagePlanOrigin;
+  /** The MCP and hook files the approval covers besides the manifests. */
+  readonly mcpHookFiles?: readonly string[];
   /** Host state already satisfies the action. The plan runs nothing. */
   readonly skipExecution?: boolean;
 }
@@ -172,6 +179,8 @@ export interface PackageDeclaration {
   readonly ref?: string;
   readonly coordinates: PackageCoordinates;
   readonly manifestDigest: string;
+  /** Absent for a plan that runs no Host command and for a Package without these files. */
+  readonly mcpHookFilesDigest?: string;
   readonly argv: readonly (readonly string[])[];
 }
 

@@ -419,6 +419,12 @@ function packagePreviewItem(row: PackageUpdateRow, { plan, approval }: PreparedP
     { kind: "field", label: `Components (${descriptor.components.length})`, value: "" },
     ...descriptor.components.map((component): PreviewRow => ({ kind: "text", text: describePackageComponent(component), indent: 1 })),
   ];
+  if (plan.mcpHookFiles !== undefined) {
+    rows.push(
+      { kind: "field", label: "Other files the approval covers", value: "" },
+      ...plan.mcpHookFiles.map((file): PreviewRow => ({ kind: "text", text: file, indent: 1 })),
+    );
+  }
   if (plan.commands.length === 0) {
     rows.push({ kind: "text", text: "This action runs no host command." }, { kind: "field", label: "Working directory", value: plan.cwd });
   }

@@ -96,6 +96,11 @@ export interface SourceSkillTreeSnapshot {
 /** Reads one immutable view of a Source without refreshing or changing it. */
 export interface SourceContentAccess {
   readSnapshot(source: Source): Promise<readonly SourceContentFile[]>;
+  /**
+   * One file's exact bytes, or undefined when the Source has no such file. It may download the contents;
+   * with `brief` that download neither prompts nor waits long.
+   */
+  readonly readFileBytes?: (source: Source, filePath: string, options?: { readonly brief?: boolean }) => Promise<Uint8Array | undefined>;
   readonly readSkillTree?: (source: Source, skillPath: string) => Promise<readonly SkillTreeFile[]>;
   readonly readSkillTreeSnapshot?: (source: Source, skillPath: string) => Promise<SourceSkillTreeSnapshot>;
   /** Downloads in one batch the contents of several Skill directories; names the paths still missing them. */
@@ -162,6 +167,11 @@ export class NodeSourceContentAccess implements SourceContentAccess {
       return readDirectorySnapshot(this.builtInRoot, this.readFile);
     }
     return this.gitSnapshots.readSnapshot(source);
+  }
+
+  async readFileBytes(source: Source, filePath: string, options?: { readonly brief?: boolean }): Promise<Uint8Array | undefined> {
+    if (source.kind === "builtin") return readDirectoryFileBytes(this.builtInRoot, filePath, this.readBinaryFile);
+    return this.gitSnapshots.readFileBytes(source, filePath, options);
   }
 
   async readSkillTree(source: Source, skillPath: string): Promise<readonly SkillTreeFile[]> {
@@ -702,6 +712,33 @@ async function readDirectorySnapshot(
     files.push({ path: relativePath, content: await readTextFile(absolutePath) });
   }
   return Object.freeze(files);
+}
+
+/** `readFileBytes` over a directory, with the outcomes of a Git Source. */
+async function readDirectoryFileBytes(
+  root: string,
+  relativePath: string,
+  readBinaryFile: (filePath: string) => Promise<Uint8Array>,
+): Promise<Uint8Array | undefined> {
+  const segments = validateSkillDirectoryPath(relativePath).split("/");
+  let current = root;
+  for (const [index, segment] of segments.entries()) {
+    current = path.join(current, segment);
+    const information = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (information === undefined) return undefined;
+    if (index < segments.length - 1) {
+      if (information.isSymbolicLink()) throw new Error(`${JSON.stringify(segments.slice(0, index + 1).join("/"))} is a symbolic link`);
+      if (!information.isDirectory()) return undefined;
+    } else if (!information.isFile()) {
+      throw new Error("it is not a regular file");
+    } else if (information.size > SKILL_TREE_LIMITS.maxFileBytes) {
+      throw new Error(oversizedFileMessage("Source file", relativePath, information.size, SKILL_TREE_LIMITS.maxFileBytes));
+    }
+  }
+  return readBinaryFile(current);
 }
 
 async function walkDirectory(

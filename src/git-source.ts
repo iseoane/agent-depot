@@ -1100,36 +1100,80 @@ export class GitSourceSnapshotAccess {
     const safePath = validateSkillDirectoryPath(path);
     const destination = await this.requireMirror(source);
     const commit = await this.readResolvedCommit(source);
+    const entry = await this.treeEntry(destination, commit, safePath);
+    if (entry === undefined || !isRegularFile(entry)) return undefined;
+    const [{ size }] = await this.withBlobSizes(source, destination, [entry]);
+    assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
+    return await this.read([
+      "--git-dir", destination, "cat-file", "blob", entry.objectId,
+    ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
+  }
+
+  /**
+   * One file's exact bytes at `path`, or undefined when the commit has no such file. Fails for a path that
+   * exists but is no regular file or reaches through a link or submodule, and for contents it cannot get.
+   * With `brief` a missing content is downloaded without a prompt and with a short wait.
+   */
+  async readFileBytes(source: GitSource, path: string, { brief = false } = {}): Promise<Uint8Array | undefined> {
+    const safePath = validateSkillDirectoryPath(path);
+    const destination = await this.requireMirror(source);
+    const commit = await this.readResolvedCommit(source);
+    const segments = safePath.split("/");
+    let entry: TreeEntry | undefined;
+    for (let depth = 1; depth <= segments.length; depth += 1) {
+      const prefix = segments.slice(0, depth).join("/");
+      entry = await this.treeEntry(destination, commit, prefix);
+      if (entry === undefined) return undefined;
+      if (depth === segments.length) break;
+      // A Host follows a link or fills a submodule, so what lies below is unknown here.
+      if (entry.mode === "120000") throw new Error(`${JSON.stringify(prefix)} is a symbolic link`);
+      if (entry.type === "commit") throw new Error(`${JSON.stringify(prefix)} is a submodule`);
+      if (entry.type !== "tree") return undefined;
+    }
+    if (entry === undefined || !isRegularFile(entry)) throw new Error("it is not a regular file");
+    let size: number | undefined;
+    try {
+      size = brief
+        ? (await this.optionalBlobSizes(source, destination, [entry.objectId])).get(entry.objectId)
+        : (await this.withBlobSizes(source, destination, [entry]))[0]!.size;
+    } catch (error) {
+      throw new Error(`its contents could not be downloaded (${asError(error).message})`, { cause: error });
+    }
+    if (size === undefined) throw new Error("its contents could not be downloaded");
+    assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
+    return await this.readBinary([
+      "--no-replace-objects", "--git-dir", destination, "cat-file", "blob", entry.objectId,
+    ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
+  }
+
+  /** The entry at exactly `path` in `commit`, from the trees alone. */
+  private async treeEntry(destination: string, commit: string, path: string): Promise<TreeEntry | undefined> {
     const tree = await this.read([
-      "--git-dir", destination, "ls-tree", "-z", commit, "--", safePath,
+      "--literal-pathspecs", "--git-dir", destination, "ls-tree", "-z", commit, "--", path,
     ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
     for (const record of tree.split("\0")) {
-      if (!record) {
-        continue;
-      }
       const separator = record.indexOf("\t");
-      if (separator < 0) {
-        continue;
-      }
-      const [mode, objectType, objectId] = record.slice(0, separator).split(" ");
-      const relativePath = record.slice(separator + 1);
-      if (relativePath !== safePath) {
-        continue;
-      }
-      if (objectType !== "blob" || (mode !== "100644" && mode !== "100755")) {
-        return undefined;
-      }
-      if (!objectId || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)) {
+      if (separator < 0 || record.slice(separator + 1) !== path) continue;
+      const [mode, type, objectId] = record.slice(0, separator).split(" ");
+      const entry = { mode: mode!, type: type!, objectId: objectId ?? "" };
+      // Only the object of a regular file is read.
+      if (isRegularFile(entry) && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(entry.objectId)) {
         throw new Error("Git Source returned an unsafe object reference");
       }
-      const [{ size }] = await this.withBlobSizes(source, destination, [{ objectId }]);
-      assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
-      return await this.read([
-        "--git-dir", destination, "cat-file", "blob", objectId,
-      ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
+      return entry;
     }
     return undefined;
   }
+}
+
+interface TreeEntry {
+  readonly mode: string;
+  readonly type: string;
+  readonly objectId: string;
+}
+
+function isRegularFile({ type, mode }: TreeEntry): boolean {
+  return type === "blob" && (mode === "100644" || mode === "100755");
 }
 
 export function defaultGitSourceCachePath(

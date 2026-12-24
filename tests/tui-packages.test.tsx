@@ -398,3 +398,39 @@ test("a Package row is not markable for bulk actions", async (t) => {
   await waitForFrame(f.view.lastFrame, /Packages act from their own row; marking is not supported/);
   assert.ok(!f.view.lastFrame()!.includes("[x]"), "no Package row is marked");
 });
+
+test("the install preview lists the MCP and hook files the approval covers, with control characters escaped", async (t) => {
+  const f = await fixture(t, {
+    planLifecycle: async (_selection, action) => {
+      const preview: PackageLifecyclePlan & { readonly mcpHookFiles: readonly string[] } = { ...plan(action), mcpHookFiles: [".mcp.json", "hooks/x\u001b[2J\u202e.json"] };
+      return preview;
+    },
+  });
+  await waitForFrame(f.view.lastFrame, /Packages \(user-global\) \(1\)/);
+  await revealPackage(f.view);
+  f.view.stdin.write("i");
+  await waitForFrame(f.view.lastFrame, /Package install confirmation/);
+  const preview = squash((await pageToEnd(f.view.lastFrame, f.view.stdin)).join("\n"));
+  assert.ok(preview.includes("Otherfilestheapprovalcovers:"), preview);
+  assert.ok(preview.includes(".mcp.json"), preview);
+  assert.ok(preview.includes("hooks/x\\x1b[2J\\u202e.json"), preview);
+  assert.ok(!preview.includes("\u202e"));
+});
+
+test("a Package row says why its declaration cannot be approved", async (t) => {
+  const f = await fixture(t, {
+    inspect: async (): Promise<PackageInspection> => {
+      const inspection: PackageInspection & { readonly approvalReason: string } = {
+        descriptor,
+        installed: { kind: "installed", version: "1.0.0" },
+        approval: "needs approval",
+        approvalReason: "The file \".mcp.json\" cannot be read",
+      };
+      return inspection;
+    },
+  });
+  await waitForFrame(f.view.lastFrame, /Packages \(user-global\) \(1\)/);
+  await revealPackage(f.view);
+  const frame = await waitForFrame(f.view.lastFrame, /needs approval:/);
+  assert.ok(squash(frame).includes("needsapproval:Thefile\".mcp.json\"cannotberead"), frame);
+});
