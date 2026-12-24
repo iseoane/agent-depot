@@ -9,6 +9,7 @@ import {
 import { findInstalledBundle, readHostInstallView, type HostInstallView } from "./package-host-state.js";
 import {
   packageSelectionFor,
+  quoteName,
   selectionKey,
   type BundleDescriptor,
   type PackageSelection,
@@ -193,7 +194,7 @@ export function assertSkillNotPackageOwned(skillPath: string, owned: BundleOwned
     return;
   }
   throw new Error(
-    `Package-owned Skill ${JSON.stringify(skillPath)} is provided by the ${owner.host} Package ${JSON.stringify(owner.name)}; ` +
+    `Package-owned Skill ${quoteName(skillPath)} is provided by the ${owner.host} Package ${quoteName(owner.name)}; ` +
     "it cannot be installed, adopted, or removed as a loose Skill, and no path was changed",
   );
 }

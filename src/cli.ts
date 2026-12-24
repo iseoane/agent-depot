@@ -13,7 +13,7 @@ import { appThenLines, describeAppResult, describeManualCompletion, runAppComman
 import { runMcpCommand } from "./mcp-cli.js";
 import { createMcpOperations, type McpOperations } from "./mcp-flow.js";
 import { createPackageOperations, type PackageOperations } from "./package-flow.js";
-import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, printPackageLine, printEscapedText, runPackageCommand } from "./package-cli.js";
+import { describeLifecyclePlan, describePackageResult, describePackageUpdateCheck, packageSelectionMatches, planWithRefresh, printPackageLine, printEscapedText, runPackageCommand, withEscapedErrors } from "./package-cli.js";
 import { formatPackageSelection, selectionKey, type PackageSelection, type PackageUpdateCheck } from "./package-model.js";
 import { EXPORT_USAGE, IMPORT_USAGE, runProfileExport, runProfileImport } from "./profile-cli.js";
 import { escapeControlText } from "./control-text.js";
@@ -277,7 +277,7 @@ const COMMANDS = new Map<string, CommandHandler>([
     ...(dependencies.sourceContentAccess === undefined ? {} : { sourceContentAccess: dependencies.sourceContentAccess }),
   }), output)],
   ["install", async (values, { operations, dependencies, output, progress }) => {
-    await runInstall(values, operations, dependencies, output, progress);
+    await withEscapedErrors(() => runInstall(values, operations, dependencies, output, progress));
     return 0;
   }],
   ["update", (values, { operations, dependencies, output, progress }) => runUpdate(values, operations, dependencies, output, progress)],
@@ -300,7 +300,7 @@ const COMMANDS = new Map<string, CommandHandler>([
     return 0;
   }],
   ["uninstall", async (values, { operations, dependencies, output, progress }) => {
-    await runUninstall(values, operations, dependencies, output, progress);
+    await withEscapedErrors(() => runUninstall(values, operations, dependencies, output, progress));
     return 0;
   }],
   ["discover", async (values, { operations, output }) => {
