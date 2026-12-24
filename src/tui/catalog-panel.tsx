@@ -6,6 +6,7 @@ import { packageMemberNotice, packageOwnedSkillNotice, packageOwnerBadge } from 
 import { hasUnmanagedCopy, type InstalledSkills } from "./catalog-installs.js";
 import type { FilterState } from "./catalog-filter.js";
 import { describeRow, memberRowParts, singleLine, skillKey, truncateDescription, UNMANAGED_MARKER, type NodeData } from "./catalog-tree.js";
+import { MemberPreviewPanel } from "./member-install.js";
 import { isPackageMode, PackagePanel } from "./package-actions.js";
 import { BorderPanel, DecisionPrompt, HostChecklist, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry } from "./preview-window.js";
@@ -105,6 +106,8 @@ export function ActionPanel({ mode }: { readonly mode: ActionMode }) {
   switch (mode.kind) {
     case "browse":
       return null;
+    case "member-preview":
+      return <MemberPreviewPanel mode={mode} />;
     case "host":
       return (
         <BorderPanel title={`Skill selection · ${mode.skills.length} selected`}>
@@ -155,7 +158,7 @@ export function ActionPanel({ mode }: { readonly mode: ActionMode }) {
     }
     case "busy":
       return (
-        <BorderPanel title="Skill install">
+        <BorderPanel title={mode.title ?? "Skill install"}>
           <Working label={mode.label} since={mode.startedAt} />
           {(mode.done ?? []).length > 0 ? <Text color={theme.muted}>{mode.done!.length} finished</Text> : null}
         </BorderPanel>

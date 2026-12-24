@@ -3,13 +3,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AgentCandidate, AgentDiscovery } from "../agent-discovery.js";
 import {
-  describeAgentInstallPlan, describeAgentRemovalPlan,
-  type AgentInstallation, type AgentInstallPlan, type AgentRemovalPlan,
+  describeAgentRemovalPlan,
+  type AgentInstallation, type AgentRemovalPlan,
 } from "../agent-flow.js";
 import type { Source, SourceOperations } from "../sources.js";
 import { agentOperationsOf, type TuiEnvironment } from "./environment.js";
 import { errorText } from "./batch.js";
 import { useKeys } from "./keys.js";
+import { handleMemberPreviewKey, MemberPreviewPanel, startAgentInstall, type MemberInstallHost, type MemberPreviewMode } from "./member-install.js";
 import { answerPaged, moveCursor } from "./mode-keys.js";
 import { BorderPanel, ListFooter, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome } from "./preview-window.js";
@@ -28,7 +29,7 @@ interface AgentRow {
 type Mode =
   | { readonly kind: "browse" }
   | Busy
-  | { readonly kind: "install"; readonly plan: AgentInstallPlan; readonly cursor: number }
+  | MemberPreviewMode
   | { readonly kind: "remove"; readonly plan: AgentRemovalPlan; readonly cursor: number };
 
 interface Loaded {
@@ -56,13 +57,6 @@ function rowLabel({ candidate, installation }: AgentRow): string {
   const state = installation === undefined ? "" : installation.status === "ok" ? "  [installed]" : `  [installed, ${installation.status}]`;
   const detail = candidate === undefined ? "its Source no longer offers it" : candidate.description;
   return `${name}  ${host}${state}  ${detail}`;
-}
-
-function installChrome(plan: AgentInstallPlan): PreviewChrome {
-  const { name } = plan.candidate;
-  return plan.outcome === "conflict"
-    ? { title: "Install Agent definition", action: `Overwrite the existing file with ${name}`, consequence: `Overwrite the existing file with ${name}? y/n` }
-    : { title: "Install Agent definition", action: `Install ${name}`, consequence: `Install ${name}? y/n` };
 }
 
 function removeChrome(plan: AgentRemovalPlan): PreviewChrome {
@@ -111,25 +105,12 @@ export function AgentsView({ operations, environment = {}, onCapturingChange, li
     setMode({ kind: "browse" });
   };
 
-  const startInstall = async (candidate: AgentCandidate) => {
-    setMessage(undefined);
-    setMode(busy(`Refreshing the Source and preparing the install of ${candidate.name}…`));
-    try {
-      let source = loaded!.sources.find((entry) => entry.id === candidate.sourceId)!;
-      let current = candidate;
-      if (source.kind === "git") {
-        source = await operations.refreshSource(source.id);
-        const fresh = (await agents.discover([source])).candidates.find((entry) => entry.path === candidate.path);
-        if (fresh === undefined) throw new Error(`${candidate.path} is no longer offered by Source ${source.id}`);
-        current = fresh;
-      }
-      const plan = await agents.planInstall(source, current);
-      if (!mounted.current) return;
-      if (plan.outcome === "unchanged") await finish({ kind: "ok", text: `${candidate.name} is already installed and unchanged` });
-      else setMode({ kind: "install", plan, cursor: 0 });
-    } catch (error) {
-      await finish({ kind: "error", text: errorText(error) });
-    }
+  const installHost: MemberInstallHost = {
+    setMode,
+    browse: () => setMode({ kind: "browse" }),
+    setMessage,
+    isMounted: () => mounted.current,
+    finish,
   };
 
   const startRemoval = async (installation: AgentInstallation) => {
@@ -138,18 +119,6 @@ export function AgentsView({ operations, environment = {}, onCapturingChange, li
     try {
       const plan = await agents.planRemoval(installation.host, installation.destination);
       if (mounted.current) setMode({ kind: "remove", plan, cursor: 0 });
-    } catch (error) {
-      await finish({ kind: "error", text: errorText(error) });
-    }
-  };
-
-  const confirmInstall = async (plan: AgentInstallPlan) => {
-    setMode(busy(`Installing ${plan.candidate.name}…`));
-    try {
-      const result = await agents.install(plan, { overwrite: plan.outcome === "conflict" });
-      await finish(result.status === "refused"
-        ? { kind: "error", text: result.reason! }
-        : { kind: "ok", text: `Installed ${plan.candidate.name} (${plan.candidate.host}): ${plan.destination}` });
     } catch (error) {
       await finish({ kind: "error", text: errorText(error) });
     }
@@ -169,18 +138,20 @@ export function AgentsView({ operations, environment = {}, onCapturingChange, li
   };
 
   const rows = loaded?.rows ?? [];
-  const installPreviewLines = mode.kind === "install" ? describeAgentInstallPlan(mode.plan) : [];
   const removePreviewLines = mode.kind === "remove" ? describeAgentRemovalPlan(mode.plan) : [];
 
   useKeys((input, key) => {
     const current = modeRef.current;
     if (current.kind === "busy") return;
-    if (current.kind === "install" || current.kind === "remove") {
-      const lines = current.kind === "install" ? describeAgentInstallPlan(current.plan) : describeAgentRemovalPlan(current.plan);
-      const chrome = current.kind === "install" ? installChrome(current.plan) : removeChrome(current.plan);
-      answerPaged(previewGeometry(lines, current.cursor, chrome), current.cursor, input, key, {
+    if (current.kind === "member-preview") {
+      handleMemberPreviewKey(installHost, previewGeometry, current, input, key);
+      return;
+    }
+    if (current.kind === "remove") {
+      const lines = describeAgentRemovalPlan(current.plan);
+      answerPaged(previewGeometry(lines, current.cursor, removeChrome(current.plan)), current.cursor, input, key, {
         moveTo: (next) => setMode({ ...current, cursor: next }),
-        yes: () => { void (current.kind === "install" ? confirmInstall(current.plan) : confirmRemoval(current.plan)); },
+        yes: () => { void confirmRemoval(current.plan); },
         no: () => { setMessage({ kind: "ok", text: "Cancelled; nothing changed" }); setMode({ kind: "browse" }); },
       });
       return;
@@ -192,12 +163,15 @@ export function AgentsView({ operations, environment = {}, onCapturingChange, li
     }
     const row = rows[cursorRef.current];
     if (input === "r") void load();
-    else if ((input === "i" || key.return) && row?.candidate !== undefined) void startInstall(row.candidate);
+    else if ((input === "i" || key.return) && row?.candidate !== undefined) {
+      const source = loaded!.sources.find((entry) => entry.id === row.candidate!.sourceId)!;
+      void startAgentInstall(installHost, { operations, agents }, source, row.candidate);
+    }
     else if (input === "u" && row?.installation !== undefined) void startRemoval(row.installation);
     else if (input === "i" || input === "u") setMessage({ kind: "error", text: input === "i" ? "Select an Agent definition a Source offers to install" : "Select an installed Agent definition to remove" });
   });
 
-  if (mode.kind === "install") return <PagedPreview lines={installPreviewLines} viewport={previewGeometry(installPreviewLines, mode.cursor, installChrome(mode.plan))} />;
+  if (mode.kind === "member-preview") return <MemberPreviewPanel mode={mode} />;
   if (mode.kind === "remove") return <PagedPreview lines={removePreviewLines} viewport={previewGeometry(removePreviewLines, mode.cursor, removeChrome(mode.plan))} />;
   const window = computeWindow(rows.length, cursor, height);
   return (

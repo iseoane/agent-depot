@@ -1,4 +1,5 @@
 import type { AgentCandidate, AgentHost } from "../agent-discovery.js";
+import type { AgentInstallation } from "../agent-flow.js";
 import type { McpServerDeclaration } from "../mcp-discovery.js";
 import { selectionKey, type PackageHost } from "../package-model.js";
 import type { BundleEntry } from "./catalog-tree.js";
@@ -105,4 +106,14 @@ export function mergeMembers(
     .map(([, { sourceId, name, packages }]): McpRow => ({ sourceId, name, packages }));
 
   return { agents: [...looseAgents, ...packageOnlyAgents], mcpServers: [...looseServers, ...packageOnlyServers] };
+}
+
+/** Leaves out the loose agents installed from their Source and path; one whose file is missing stays. */
+export function withoutInstalledAgents(members: CatalogMembers, installed: readonly AgentInstallation[]): CatalogMembers {
+  const present = installed.filter((entry) => entry.status !== "missing");
+  return {
+    ...members,
+    agents: members.agents.filter(({ sourceId, loose }) =>
+      !present.some((entry) => entry.sourceId === sourceId && entry.sourcePath === loose?.path)),
+  };
 }

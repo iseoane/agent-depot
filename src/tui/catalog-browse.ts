@@ -27,6 +27,10 @@ export interface CatalogBrowseContext {
   readonly toggleAll: () => void;
   /** Starts the shared Package lifecycle for the highlighted bundle. */
   readonly startPackage: (target: PackageTarget) => void;
+  /** Starts the install of a loose agent, as the Agents view does. */
+  readonly startAgent: (sourceId: string, agent: { readonly name: string; readonly path: string }) => void;
+  /** Starts the install of a loose MCP server. */
+  readonly startMcp: (sourceId: string, name: string) => void;
   /** Starts the shared App lifecycle for an approved, verified-absent recipe. */
   readonly startApp: (entry: AppEntry) => void;
   setMessage(message: ViewMessage | undefined): void;
@@ -78,15 +82,18 @@ function markRepository(context: CatalogBrowseContext, row: Row | undefined, vis
   setMarked(next);
 }
 
-/** `i` on an agent or MCP server only says where it is installed from; the Catalog does not install it. */
-function memberInstallHint(context: CatalogBrowseContext, data: Extract<NodeData, { kind: "agent" | "mcp" }>): string {
-  if (data.kind === "agent" && data.row.loose !== undefined) return "Install this agent from the Agents view (6).";
-  if (data.kind === "mcp" && data.row.transport !== undefined) {
-    return `Install it with: agent-depot mcp install ${data.row.sourceId} ${singleLine(data.row.name)} --host claude`;
+/** `i` on an agent or MCP server: a loose one is installed; one only Packages bring says which Package installs it. */
+function installMember(context: CatalogBrowseContext, data: Extract<NodeData, { kind: "agent" | "mcp" }>): void {
+  context.setMessage(undefined);
+  if (data.kind === "agent" && data.row.loose !== undefined) {
+    context.startAgent(data.row.sourceId, { name: data.row.name, path: data.row.loose.path });
+  } else if (data.kind === "mcp" && data.row.transport !== undefined) {
+    context.startMcp(data.row.sourceId, data.row.name);
+  } else {
+    const { packages } = data.row;
+    const installed = packages.filter((entry) => context.installedPackages.has(selectionKey(entry.selection)));
+    context.setMessage({ kind: "error", text: singleLine(packageMemberAction(packages.map((entry) => entry.descriptor), installed.map((entry) => entry.descriptor))) });
   }
-  const { packages } = data.row;
-  const installed = packages.filter((entry) => context.installedPackages.has(selectionKey(entry.selection)));
-  return singleLine(packageMemberAction(packages.map((entry) => entry.descriptor), installed.map((entry) => entry.descriptor)));
 }
 
 /** `i`: installs the highlighted bundle, or the marked Skills that are listed, or the highlighted one. */
@@ -104,7 +111,7 @@ function chooseHosts(context: CatalogBrowseContext, row: Row): void {
     return;
   }
   if (data.kind === "agent" || data.kind === "mcp") {
-    context.setMessage({ kind: "error", text: memberInstallHint(context, data) });
+    installMember(context, data);
     return;
   }
   // Only what is listed installs: marks on Skills hidden by the filter are ignored.

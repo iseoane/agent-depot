@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The preview and `package inspect` of a Claude Package name its agents, MCP servers and hook events, also when they sit in the plugin's default locations or inline in its manifest. Commands, arguments, headers and variable values are not shown. A cached copy made by 0.8.0 keeps working offline and names them by file until it can download those files.
-- The Catalog lists the agents and MCP servers of each Source in its own groups, both the loose ones and those a Package brings, which are marked with that Package. `i` on one says where to install it from.
+- The Catalog lists the agents and MCP servers of each Source in its own groups, both the loose ones and those a Package brings, which are marked with that Package. `i` on a loose one installs it there after a preview and a confirmation: an agent file as `agent install` writes it, after which it leaves the Catalog, or an MCP server in Claude Code as `mcp install` adds it. `i` on one that only a Package brings names that Package.
 
 ### Changed
 
