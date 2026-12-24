@@ -18,6 +18,7 @@ import type { SkillCandidate } from "../src/skill-discovery.js";
 import { createSourceOperations, type Source, type SourceOperations } from "../src/sources.js";
 import { App } from "../src/tui/app.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
+import { startAgentInstall, startMcpInstall, type MemberInstallHost, type MemberPreviewMode } from "../src/tui/member-install.js";
 import { createViewRetention } from "../src/tui/view-retention.js";
 import { confirmAtEnd, resizeTerminal } from "./preview-footer.js";
 import { deferCleanup } from "./test-cleanup.js";
@@ -529,4 +530,48 @@ test("when the refresh moved the commit, the Catalog reads its Source content ag
   await type(f, "i", /Destination:/u);
   await cancel(f, "n");
   await waitForFrame(f.view.lastFrame, /newcomer/u);
+});
+
+test("a line break in a name or path adds no line to the texts of an install", async (t) => {
+  const x = await installFixture(t);
+  const texts: string[] = [];
+  let preview: MemberPreviewMode | undefined;
+  const host: MemberInstallHost = {
+    setMode: (mode) => {
+      if (mode.kind === "busy") texts.push(mode.label);
+      else preview = mode;
+    },
+    browse: () => {},
+    setMessage: () => {},
+    isMounted: () => true,
+    finish: async (result) => { texts.push(result.text); },
+  };
+  const confirm = async () => { texts.push(preview!.running, (await preview!.confirm()).text); };
+  const agents = createAgentOperations({
+    homeDirectory: x.environment.homeDirectory,
+    stateDirectory: path.join(x.environment.projectRoot, "state"),
+    sourceContentAccess: { readSnapshot: async () => [{ path: agentPath("split"), content: "---\nname: \"two\\nlines\"\ndescription: d\n---\nBody\n" }] },
+  });
+  const flow = { operations: x.operations, agents };
+  const definitionRow = { name: "two\nlines", path: agentPath("split") };
+  await startAgentInstall(host, flow, one, definitionRow);
+  await confirm();
+  await startAgentInstall(host, flow, one, definitionRow);
+  await startAgentInstall(host, flow, one, { name: "two\nlines", path: ".claude/agents/go\nne.md" });
+
+  const requested: string[] = [];
+  const server = { transport: "stdio", target: "npx", variables: [] };
+  const mcp = {
+    planInstall: async (sourceId: string, name: string) => {
+      requested.push(name);
+      return { action: "install", name, host: "claude", sourceId, server };
+    },
+    execute: async () => ({ status: "installed" }),
+  } as unknown as McpOperations;
+  await startMcpInstall(host, { operations: x.operations, mcp }, one, "two\nlines");
+  await confirm();
+
+  assert.deepEqual(requested, ["two\nlines"], "the Host gets the name as declared");
+  assert.equal(texts.length, 10, texts.join("|"));
+  assert.deepEqual(texts.filter((text) => /[\r\n]/u.test(text)), []);
 });
