@@ -6,19 +6,24 @@ Integration: initiative-branch
 
 ## J001
 
-- Status: in-progress
+- Status: completed
 - Size: M (one core inventory with its preview, plus one offline risk for existing copies)
 - Objective: The preview and inspection of a Claude Package name the agents, MCP servers and hooks it brings, also when they sit in the plugin's default locations or inline in its manifest.
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Dispatch the worker with brief r2.
+- Next step: None.
 
 ### Acceptance
 
 - The preview of a Claude Package lists its agents and MCP servers by name and its hooks by event, in the CLI and the TUI.
 - A copy made by 0.8.0 still gives its Skills and Packages without network.
 - No agent or MCP server of a Package becomes installable on its own.
+
+### Evidence
+
+- Merged into initiative/I0048; review V003 passed (merge risk medium), job-tier stamp on 221ef96514f0c6452c7fc699b5f042bd677da2ae, CI run 51561904928 green on the exact head with Windows
+- merge risk: medium (V003)
 
 ## J002
 
@@ -28,7 +33,7 @@ Integration: initiative-branch
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief on the integrated J001.
+- Next step: Wait for the operator's instruction (Decisions 2026-12-24), then prepare the brief on the integrated J001.
 
 ### Acceptance
 
@@ -61,7 +66,7 @@ Integration: initiative-branch
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Prepare the brief on the integrated J001.
+- Next step: Wait for the operator's instruction (Decisions 2026-12-24), then prepare the brief on the integrated J001.
 
 ### Acceptance
 
@@ -75,3 +80,7 @@ Integration: initiative-branch
 - 2026-12-24: Coordinator, observed in the operator's cached copies: `isSWF` declares an MCP server inline in its plugin manifest, `pstack-claude` has 4 agents in its plugin, and `impeccable` offers the same 5 agent names loose and in its plugin (4 files identical, 1 different).
 - 2026-12-24: Coordinator, from the Claude Code plugin reference: a plugin's agents are in `agents/`, recursively, and a manifest `agents` value replaces that folder; its MCP servers are in `.mcp.json`, and what the manifest declares is added to it, as a path, an inline object or a list of both.
 - 2026-12-24: Question to the operator: start the whole initiative, include hooks in J001 (P1), and leave out the approval change (P2)? Answer: "1 si 2 ok incluyelos! y la mejora incluyela tambien!". This starts every job of the initiative, adds hooks to J001 and adds the approval change as J004. Accepted consequence, shown before the answer: some Packages must be approved once more. Publishing a version is not included.
+- 2026-12-24: Operator: "cuando este todo ok, saca patch release" and "y haces retro". Order: the four jobs, the retrospective before the initiative PR (as in I0047), merge on green CI, close, then release 0.8.1. This accepts the retrospective and authorizes that publication; adopting each retrospective proposal is still the operator's decision.
+- 2026-12-24: Coordinator, after J001 review V001 (three blocking findings, corrected in A002): a component folder declared with a trailing slash is now recognized for every kind, Skills included. The brief excluded changes to which Skills a Package owns; this one is accepted because the same line caused both faults and the old behavior was a fault.
+- 2026-12-24: Coordinator, after J001 review V002: the same trailing slash correction lets a marketplace entry whose `source` ends in a slash find its plugin, which changes its `manifestDigest`, so such a Package must be approved again. Accepted: the earlier result was a fault and the change asks for approval, never skips it.
+- 2026-12-24: Operator: "antes de arrancara el resto de jobs para y avisame". After J001 is integrated, stop and tell the operator; J002, J003 and J004 start only on a new instruction.
