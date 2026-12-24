@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The preview and `package inspect` of a Claude Package name its agents, MCP servers and hook events, also when they sit in the plugin's default locations or inline in its manifest. Commands, arguments, headers and variable values are not shown. A cached copy made by 0.8.0 keeps working offline and names them by file until it can download those files.
+- The Catalog lists the agents and MCP servers of each Source in its own groups, both the loose ones and those a Package brings, which are marked with that Package. `i` on a loose one installs it there after a preview and a confirmation: an agent file as `agent install` writes it, after which it leaves the Catalog, or an MCP server in Claude Code as `mcp install` adds it. `i` on one that only a Package brings names that Package.
+
+### Changed
+
+- The approval of a Claude Package also covers its `.mcp.json`, its `hooks/hooks.json` and the files its manifest or marketplace entry declares for MCP servers and hooks. Packages with these files must be approved once more. When one of them cannot be read, `install`, `update` and `uninstall` are refused, and `package inspect` says why.
+- A Git Source refresh also downloads the agent files, `.mcp.json` and `hooks/hooks.json` of each Claude plugin.
+- The CLI prints control characters in Package names, descriptions, errors and Host output as visible escapes: in every `package` command, in the Package lines of `update`, in `import` and in progress messages. A name can no longer hide or add a line of the preview you approve.
+
+### Fixed
+
+- A Package component folder declared with a trailing slash, such as `./skills/`, is recognized: its Skills are named and belong to the Package. The same holds for a plugin `source` in a marketplace, and such a Package must be approved again.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

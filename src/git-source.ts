@@ -54,6 +54,8 @@ export interface GitSnapshotCommandRunner {
 export interface GitSourceSnapshotFile {
   readonly path: string;
   readonly content: string;
+  /** A plugin file that the copy lacks and that could not be downloaded; `content` is empty. */
+  readonly unavailable?: true;
 }
 
 export interface GitSourceSkillTreeFile {
@@ -126,6 +128,28 @@ export function isSourceSnapshotFile(relativePath: string, scopeDirectory?: stri
   return relativePath === root;
 }
 
+/** The plugin root of a `.claude-plugin/plugin.json` path ("" for the Source root); undefined for any other path. */
+export function pluginRootForPath(filePath: string): string | undefined {
+  const marker = ".claude-plugin/plugin.json";
+  if (filePath === marker) return "";
+  return filePath.endsWith(`/${marker}`) ? filePath.slice(0, -marker.length - 1) : undefined;
+}
+
+/** The directories of a listing that hold a Claude plugin manifest. */
+export function claudePluginRoots(paths: readonly string[]): readonly string[] {
+  return paths.map(pluginRootForPath).filter((root) => root !== undefined);
+}
+
+/** A file a snapshot carries because of the plugin it sits in: an agent, `.mcp.json` or `hooks/hooks.json`. */
+export function isPluginSnapshotFile(relativePath: string, pluginRoots: readonly string[]): boolean {
+  return pluginRoots.some((root) => {
+    const prefix = root === "" ? "" : `${root}/`;
+    if (!relativePath.startsWith(prefix)) return false;
+    const inPlugin = relativePath.slice(prefix.length);
+    return (inPlugin.startsWith("agents/") && inPlugin.endsWith(".md")) || inPlugin === ".mcp.json" || inPlugin === "hooks/hooks.json";
+  });
+}
+
 export class GitSourceAccessError extends Error {
   constructor(source: GitSource, reason: string) {
     super(`Unable to refresh Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`);
@@ -141,8 +165,8 @@ export type CommitAncestry = boolean | { readonly unavailable: string };
 
 /** The cache lacks what an operation needs and it could not be downloaded. */
 export class GitSourceDownloadError extends Error {
-  constructor(source: GitSource, reason: string, what = "files") {
-    super(`Unable to download ${what} of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`);
+  constructor(source: GitSource, reason: string, what = "files", options?: ErrorOptions) {
+    super(`Unable to download ${what} of Git Source ${JSON.stringify(source.id)} from ${JSON.stringify(source.url)}: ${reason}`, options);
     this.name = "GitSourceDownloadError";
   }
 }
@@ -159,6 +183,8 @@ function gitFailureDetail(result: ProcessRunResult): string {
 const MINIMUM_GIT = { major: 2, minor: 29 } as const;
 /** Git's exit code for a usage error, such as an option it does not know. */
 const GIT_USAGE_ERROR = 129;
+/** How the error of a Git command that ran out of time starts. */
+const GIT_TIMED_OUT = "git command timed out";
 
 /** The error of a failed Git command; an option that Git refuses is explained when its version is too old. */
 async function gitCommandError(command: string, result: ProcessRunResult): Promise<Error> {
@@ -181,7 +207,7 @@ class NodeGitCommandRunner implements GitCommandRunner {
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
     });
     if (result.timedOut) {
-      throw new Error(`git command timed out after ${Math.round((options.timeoutMs ?? 0) / 1000)} s`);
+      throw new Error(`${GIT_TIMED_OUT} after ${Math.round((options.timeoutMs ?? 0) / 1000)} s`);
     }
     if (result.code !== 0) {
       throw await gitCommandError(command, result);
@@ -205,7 +231,7 @@ class NodeGitSnapshotCommandRunner implements GitSnapshotCommandRunner {
     if (result.outputTooLarge) {
       throw new RefusedListingError("git command output exceeds the safe size limit");
     }
-    if (result.timedOut) throw new Error("git command timed out");
+    if (result.timedOut) throw new Error(GIT_TIMED_OUT);
     if (result.code !== 0) {
       throw await gitCommandError(command, result);
     }
@@ -252,6 +278,9 @@ const SILENT_DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
 const PROMPTING_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
 /** A reader outlasts both attempts of the download it waits for. */
 const DOWNLOAD_LOCK_TIMEOUT_MS = SILENT_DOWNLOAD_TIMEOUT_MS + PROMPTING_DOWNLOAD_TIMEOUT_MS + 60_000;
+/** Reading a Source waits at most this long for the lock, and as long again for the download, of files it can do without. */
+const OPTIONAL_DOWNLOAD_TIMEOUT_MS = 10_000;
+const OPTIONAL_DOWNLOAD_PAUSE_MS = 5 * 60_000;
 const SOURCE_LOCK_OWNER_FILE = "owner.json";
 /** A deletion reports a held copy instead of waiting for its holder. */
 const COPY_DELETION_LOCK_TIMEOUT_MS = 1_000;
@@ -279,6 +308,8 @@ const SOURCE_RECOVERY_MUTEX_MAX_AGE_MS = 60_000;
 const SOURCE_LOCK_OWNERLESS_MAX_AGE_MS = 10 * 60_000;
 
 const contentDownloads = new Set<Promise<unknown>>();
+/** Until when each runner skips the downloads of optional files; an injected runner has its own network. */
+const optionalDownloadsPausedUntil = new WeakMap<GitSnapshotCommandRunner, number>();
 let credentialPromptsForbidden = false;
 
 /**
@@ -317,6 +348,12 @@ function trackDownload<T>(work: Promise<T>): Promise<T> {
   const forget = () => contentDownloads.delete(work);
   work.then(forget, forget);
   return work;
+}
+
+interface SnapshotEntry {
+  readonly path: string;
+  readonly objectId: string;
+  readonly optional: boolean;
 }
 
 /** Keeps one light copy per Source: the file listing and manifests of each selected commit. */
@@ -556,10 +593,11 @@ export class GitSourceSnapshotAccess {
   }
 
   /** Sizes of the requested blobs that the mirror holds; a missing one has no entry. */
-  private async localBlobSizes(destination: string, objectIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
-    const output = await this.readBinary(["--no-replace-objects", "--git-dir", destination, "cat-file", "--batch-check"], {
+  private async localBlobSizes(destination: string, objectIds: readonly string[], gitOptions: readonly string[] = [], attempt?: GitCommandRunnerOptions): Promise<ReadonlyMap<string, number>> {
+    const output = await this.readBinary([...gitOptions, "--no-replace-objects", "--git-dir", destination, "cat-file", "--batch-check"], {
       stdin: Buffer.from(objectIds.map((objectId) => `${objectId}\n`).join("")),
       maxOutputBytes: objectIds.length * 130,
+      ...attempt,
     });
     return decodeBatchCheck(output, objectIds);
   }
@@ -582,10 +620,10 @@ export class GitSourceSnapshotAccess {
   }
 
   /** Runs one download under the Source lock and names the Source in its failure. */
-  private downloadLocked<T>(source: GitSource, destination: string, work: () => Promise<T>, what?: string): Promise<T> {
+  private downloadLocked<T>(source: GitSource, destination: string, work: () => Promise<T>, what?: string, lockTimeoutMs = DOWNLOAD_LOCK_TIMEOUT_MS): Promise<T> {
     return trackDownload((async () => {
       try {
-        const lock = await acquireSourceLock(`${destination}.lock`, {}, DOWNLOAD_LOCK_TIMEOUT_MS);
+        const lock = await acquireSourceLock(`${destination}.lock`, {}, lockTimeoutMs);
         try {
           await lock.assertHeld();
           return await work();
@@ -593,7 +631,7 @@ export class GitSourceSnapshotAccess {
           await lock.release();
         }
       } catch (error) {
-        throw new GitSourceDownloadError(source, error instanceof Error ? error.message : "the Git command failed", what);
+        throw new GitSourceDownloadError(source, error instanceof Error ? error.message : "the Git command failed", what, { cause: error });
       }
     })());
   }
@@ -604,11 +642,11 @@ export class GitSourceSnapshotAccess {
    */
   private async ensureBlobs(destination: string, objectIds: readonly string[], attempt?: GitCommandRunnerOptions): Promise<ReadonlyMap<string, number>> {
     // Another reader may have downloaded them while this one waited for the lock.
-    const held = await this.localBlobSizes(destination, objectIds);
+    const held = await this.localBlobSizes(destination, objectIds, [], attempt);
     const missing = objectIds.filter((objectId) => !held.has(objectId));
     if (missing.length === 0) return held;
     await this.fetchBlobs(destination, missing, attempt);
-    const sizes = await this.localBlobSizes(destination, objectIds);
+    const sizes = await this.localBlobSizes(destination, objectIds, [], attempt);
     if (sizes.size < objectIds.length) throw new Error("the files are still missing after the download");
     return sizes;
   }
@@ -927,14 +965,17 @@ export class GitSourceSnapshotAccess {
     return this.revParseCommit(source, destination, ref);
   }
 
-  /** The files a snapshot of `commit` carries, from the listing alone. */
-  private async listSnapshotEntries(destination: string, commit: string, directory: string | undefined): Promise<readonly { path: string; objectId: string }[]> {
+  /**
+   * The files a snapshot of `commit` carries, from the listing alone. `optional` marks those carried only
+   * for their plugin: a copy made before they were carried lacks them.
+   */
+  private async listSnapshotEntries(destination: string, commit: string, directory: string | undefined): Promise<readonly SnapshotEntry[]> {
     const tree = await this.read([
       "--no-replace-objects", "--git-dir", destination, "ls-tree", "-r", "-z", commit,
       ...(directory === undefined ? [] : ["--", directory]),
     ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
     if (tree !== "" && !tree.endsWith("\0")) throw new Error("Truncated Git snapshot listing");
-    const listed: { path: string; objectId: string }[] = [];
+    const blobs: { mode: string; path: string; objectId: string }[] = [];
     for (const record of tree.split("\0")) {
       if (!record) continue;
       const separator = record.indexOf("\t");
@@ -943,14 +984,58 @@ export class GitSourceSnapshotAccess {
       const relativePath = record.slice(separator + 1);
       if (mode === "120000" || type !== "blob" || !relativePath
         || (directory !== undefined && !relativePath.startsWith(`${directory}/`))
-        || !isSourceSnapshotFile(relativePath, directory)
         || relativePath.split("/").slice(0, -1).some(segment => EXCLUDED_LIFECYCLE_SEGMENTS.has(segment))) continue;
+      blobs.push({ mode, path: relativePath, objectId });
+    }
+    const pluginRoots = claudePluginRoots(blobs.map((blob) => blob.path));
+    const listed: SnapshotEntry[] = [];
+    for (const { mode, path: relativePath, objectId } of blobs) {
+      const optional = !isSourceSnapshotFile(relativePath, directory);
+      if (optional && !isPluginSnapshotFile(relativePath, pluginRoots)) continue;
       if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)
         || !["100644", "100755"].includes(mode)) throw new RefusedListingError("Unsafe Git snapshot entry");
-      listed.push({ path: relativePath, objectId });
+      listed.push({ path: relativePath, objectId, optional });
       if (listed.length > SOURCE_SNAPSHOT_LIMITS.maxFiles) throw new RefusedListingError("Git snapshot exceeds file count limit");
     }
     return listed;
+  }
+
+  /** The listed entries whose contents the copy holds, with their sizes, after downloading the ones it lacks. */
+  private async heldSnapshotEntries(source: GitSource, destination: string, listed: readonly SnapshotEntry[]) {
+    const required = await this.withBlobSizes(source, destination, listed.filter((entry) => !entry.optional));
+    const optional = listed.filter((entry) => entry.optional);
+    if (optional.length === 0) return required;
+    const sizes = await this.optionalBlobSizes(source, destination, [...new Set(optional.map((entry) => entry.objectId))]);
+    return [...required, ...optional.flatMap((entry) => {
+      const size = sizes.get(entry.objectId);
+      return size === undefined ? [] : [{ ...entry, size }];
+    })];
+  }
+
+  /**
+   * Sizes of the blobs of optional files that the copy holds after one brief download of the ones it lacks.
+   * It never prompts or fails. After one that ran out of time, or found the Source lock busy, no Source
+   * tries again for a while, so a load of all of them waits once; a refresh still downloads the files.
+   */
+  private async optionalBlobSizes(source: GitSource, destination: string, objectIds: readonly string[]): Promise<ReadonlyMap<string, number>> {
+    let held: ReadonlyMap<string, number> = new Map();
+    try {
+      // Without a transport, a Git that ignores GIT_NO_LAZY_FETCH cannot download a missing blob here.
+      held = await this.localBlobSizes(destination, objectIds, ["-c", "protocol.allow=never"]);
+    } catch {
+      // Such a Git fails on the first missing blob, so the copy lacks at least one.
+    }
+    if (held.size === objectIds.length || Date.now() < (optionalDownloadsPausedUntil.get(this.runner) ?? 0)) return held;
+    const attempt = { ...NO_PROMPT_REFRESH_OPTIONS, timeoutMs: OPTIONAL_DOWNLOAD_TIMEOUT_MS };
+    try {
+      return await this.downloadLocked(source, destination, () => this.ensureBlobs(destination, objectIds, attempt), undefined, OPTIONAL_DOWNLOAD_TIMEOUT_MS);
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (cause instanceof SourceLockBusyError || (cause instanceof Error && cause.message.startsWith(GIT_TIMED_OUT))) {
+        optionalDownloadsPausedUntil.set(this.runner, Date.now() + OPTIONAL_DOWNLOAD_PAUSE_MS);
+      }
+      return held;
+    }
   }
 
   async readSnapshot(source: GitSource): Promise<readonly GitSourceSnapshotFile[]> {
@@ -962,13 +1047,15 @@ export class GitSourceSnapshotAccess {
     return reuseSourceSnapshot(this.runner, key, async () => {
       const listed = await this.listSnapshotEntries(destination, commit, directory);
       if (listed.length === 0) return Object.freeze([]);
-      const entries = await this.withBlobSizes(source, destination, listed);
+      const entries = await this.heldSnapshotEntries(source, destination, listed);
       assertListedBlobSizes(entries, SOURCE_SNAPSHOT_LIMITS, { file: "Source file", total: "Git snapshot" });
       const output = await this.readBinary(["--no-replace-objects", "--git-dir", destination, "cat-file", "--batch"], {
         stdin: Buffer.from(entries.map(entry => `${entry.objectId}\n`).join("")),
         maxOutputBytes: SOURCE_SNAPSHOT_LIMITS.maxTotalBytes + entries.length * 130,
       });
-      return decodeSnapshotBatch(output, entries);
+      const contents = new Map(decodeSnapshotBatch(output, entries).map((file) => [file.path, file]));
+      return Object.freeze(listed.map((entry) =>
+        contents.get(entry.path) ?? Object.freeze({ path: entry.path, content: "", unavailable: true as const })));
     }, path.resolve(destination));
   }
 
@@ -1013,36 +1100,80 @@ export class GitSourceSnapshotAccess {
     const safePath = validateSkillDirectoryPath(path);
     const destination = await this.requireMirror(source);
     const commit = await this.readResolvedCommit(source);
+    const entry = await this.treeEntry(destination, commit, safePath);
+    if (entry === undefined || !isRegularFile(entry)) return undefined;
+    const [{ size }] = await this.withBlobSizes(source, destination, [entry]);
+    assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
+    return await this.read([
+      "--git-dir", destination, "cat-file", "blob", entry.objectId,
+    ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
+  }
+
+  /**
+   * One file's exact bytes at `path`, or undefined when the commit has no such file. Fails for a path that
+   * exists but is no regular file or reaches through a link or submodule, and for contents it cannot get.
+   * With `brief` a missing content is downloaded without a prompt and with a short wait.
+   */
+  async readFileBytes(source: GitSource, path: string, { brief = false } = {}): Promise<Uint8Array | undefined> {
+    const safePath = validateSkillDirectoryPath(path);
+    const destination = await this.requireMirror(source);
+    const commit = await this.readResolvedCommit(source);
+    const segments = safePath.split("/");
+    let entry: TreeEntry | undefined;
+    for (let depth = 1; depth <= segments.length; depth += 1) {
+      const prefix = segments.slice(0, depth).join("/");
+      entry = await this.treeEntry(destination, commit, prefix);
+      if (entry === undefined) return undefined;
+      if (depth === segments.length) break;
+      // A Host follows a link or fills a submodule, so what lies below is unknown here.
+      if (entry.mode === "120000") throw new Error(`${JSON.stringify(prefix)} is a symbolic link`);
+      if (entry.type === "commit") throw new Error(`${JSON.stringify(prefix)} is a submodule`);
+      if (entry.type !== "tree") return undefined;
+    }
+    if (entry === undefined || !isRegularFile(entry)) throw new Error("it is not a regular file");
+    let size: number | undefined;
+    try {
+      size = brief
+        ? (await this.optionalBlobSizes(source, destination, [entry.objectId])).get(entry.objectId)
+        : (await this.withBlobSizes(source, destination, [entry]))[0]!.size;
+    } catch (error) {
+      throw new Error(`its contents could not be downloaded (${asError(error).message})`, { cause: error });
+    }
+    if (size === undefined) throw new Error("its contents could not be downloaded");
+    assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
+    return await this.readBinary([
+      "--no-replace-objects", "--git-dir", destination, "cat-file", "blob", entry.objectId,
+    ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
+  }
+
+  /** The entry at exactly `path` in `commit`, from the trees alone. */
+  private async treeEntry(destination: string, commit: string, path: string): Promise<TreeEntry | undefined> {
     const tree = await this.read([
-      "--git-dir", destination, "ls-tree", "-z", commit, "--", safePath,
+      "--literal-pathspecs", "--git-dir", destination, "ls-tree", "-z", commit, "--", path,
     ], { maxOutputBytes: SKILL_TREE_LIMITS.maxListingBytes });
     for (const record of tree.split("\0")) {
-      if (!record) {
-        continue;
-      }
       const separator = record.indexOf("\t");
-      if (separator < 0) {
-        continue;
-      }
-      const [mode, objectType, objectId] = record.slice(0, separator).split(" ");
-      const relativePath = record.slice(separator + 1);
-      if (relativePath !== safePath) {
-        continue;
-      }
-      if (objectType !== "blob" || (mode !== "100644" && mode !== "100755")) {
-        return undefined;
-      }
-      if (!objectId || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(objectId)) {
+      if (separator < 0 || record.slice(separator + 1) !== path) continue;
+      const [mode, type, objectId] = record.slice(0, separator).split(" ");
+      const entry = { mode: mode!, type: type!, objectId: objectId ?? "" };
+      // Only the object of a regular file is read.
+      if (isRegularFile(entry) && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(entry.objectId)) {
         throw new Error("Git Source returned an unsafe object reference");
       }
-      const [{ size }] = await this.withBlobSizes(source, destination, [{ objectId }]);
-      assertListedBlobSizes([{ path: safePath, size }], SKILL_TREE_LIMITS, { file: "Source file", total: "Source file" });
-      return await this.read([
-        "--git-dir", destination, "cat-file", "blob", objectId,
-      ], { maxOutputBytes: SKILL_TREE_LIMITS.maxFileBytes });
+      return entry;
     }
     return undefined;
   }
+}
+
+interface TreeEntry {
+  readonly mode: string;
+  readonly type: string;
+  readonly objectId: string;
+}
+
+function isRegularFile({ type, mode }: TreeEntry): boolean {
+  return type === "blob" && (mode === "100644" || mode === "100755");
 }
 
 export function defaultGitSourceCachePath(

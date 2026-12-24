@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
+import type { AgentInstallation } from "../agent-flow.js";
 import {
   defaultProjectManifestPath,
   parseProjectManifest,
@@ -39,7 +40,7 @@ import {
 } from "../skill-removal.js";
 import type { Source, SourceOperations } from "../sources.js";
 import { scanUserGlobalSkillInventory } from "../user-global-skill-inventory.js";
-import type { TuiEnvironment } from "./environment.js";
+import { agentOperationsOf, type TuiEnvironment } from "./environment.js";
 
 export type InstallScope = "project" | "user-global";
 
@@ -50,6 +51,8 @@ export interface InstalledSkills {
   readonly sources: readonly Source[];
   /** Names of Skills that exist unmanaged on disk (directories or symlinks under the global roots). */
   readonly unmanagedNames: ReadonlySet<string>;
+  /** Managed Agent definitions; empty when they cannot be read. */
+  readonly agents?: readonly AgentInstallation[];
 }
 
 export const NO_INSTALLED: InstalledSkills = { global: [], project: [], sources: [], unmanagedNames: new Set() };
@@ -68,10 +71,11 @@ export async function loadInstalledSkills(
   operations: SourceOperations,
   environment: TuiEnvironment,
 ): Promise<InstalledSkills> {
-  const [global, project, sources] = await Promise.all([
+  const [global, project, sources, agents] = await Promise.all([
     operations.listUserGlobalInstallations?.().catch(() => []) ?? [],
     manifestStoreOf(environment).load().then((manifest) => manifest.skills, () => []),
     operations.listSources().catch(() => []),
+    (async () => agentOperationsOf(environment).list())().catch(() => []),
   ]);
   const unmanagedNames = await scanUserGlobalSkillInventory({
     homeDirectory: homeOf(environment),
@@ -81,7 +85,7 @@ export async function loadInstalledSkills(
     (inventory) => new Set([...inventory.unmanaged, ...inventory.symlinks].map((entry) => entry.name)),
     () => new Set<string>(),
   );
-  return { global, project, sources, unmanagedNames };
+  return { global, project, sources, unmanagedNames, agents };
 }
 
 /** Whether an unmanaged copy with the Skill's directory name exists on disk (the name an install would use). */

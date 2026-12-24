@@ -315,6 +315,13 @@ test("CLI Package filters parse on export and import and need Package operations
   assert.deepEqual(imported.filter(line => /^(?:added|skipped|failed):/u.test(line)), ["added: Package pi plugins/demo from https://example.test/demo.git (latest; saved selection)"]);
   await assert.rejects(runProfileImport([file], operations, apps, () => {}, { homeDirectory: home }),
     /Profile import requires Package operations/);
+
+  const refusing = { ...importOperations, planLifecycle: async () => { throw new Error("The pi Package \"a\u001b[2J\u202eb\" would duplicate\na Skill"); } };
+  const refused: string[] = [];
+  assert.equal(await runProfileImport([file, "--yes"], operations, apps, line => refused.push(line),
+    { homeDirectory: home, packageOperations: refusing }), 1);
+  assert.ok(refused.at(-2)?.endsWith("; The pi Package \"a\\x1b[2J\\u202eb\" would duplicate"), refused.join("\n"));
+  assert.equal(refused.at(-1), "a Skill");
 });
 
 test("CLI export keeps stdout JSON-only, previews on stderr, and supports file output and filters", async t => {

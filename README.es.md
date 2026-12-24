@@ -1181,8 +1181,25 @@ Package git:<source-id>::claude:.#pstack: pstack
 ```
 
 Cada línea de componente indica un tipo, una propiedad (`skill-category` o
-`host-only`), un efecto y las rutas declaradas. Las definiciones de agente y los
-servidores MCP aparecen como `host-only`: Agent Depot los informa y los deja al Host.
+`host-only`), un efecto y las rutas. Los agentes, los servidores MCP y los hooks
+aparecen como `host-only`: Agent Depot los informa y los deja al Host.
+
+En un plugin de Claude, esas mismas líneas, en la CLI y en la TUI, nombran lo que trae
+el plugin:
+
+- **Agentes** (`agents=`): los archivos `.md` de la carpeta `agents/` del plugin y sus
+  subcarpetas, o solo lo que declare la clave `agents` del manifiesto. Un agente se
+  nombra por el `name` de su frontmatter o, si no lo tiene, por su nombre de archivo.
+- **Servidores MCP** (`servers=`): los nombres del `.mcp.json` del plugin y de
+  `mcpServers` en el manifiesto. No se muestran comandos, argumentos, cabeceras ni
+  valores de variables.
+- **Hooks** (`events=`): los nombres de evento de `hooks/hooks.json` y de `hooks` en el
+  manifiesto. No se muestran sus comandos.
+
+Un archivo declarado que esté en otro sitio se muestra por su ruta. Una copia en caché
+hecha por una versión anterior carece de estos archivos hasta que pueda descargarlos:
+mientras tanto los agentes se nombran por sus archivos, y los servidores MCP y los
+hooks por las rutas de sus archivos.
 
 ### Seleccionar, aprobar y ejecutar una acción de ciclo de vida
 
@@ -1195,6 +1212,19 @@ acción, por lo que aprobar `install` no autoriza `update`. `--yes` confirma la
 ejecución y nunca sustituye a la aprobación. Planificar una acción de ciclo de vida
 refresca primero la Source Git de la selección, de modo que el manifiesto
 previsualizado es el que usan los comandos.
+
+En un Package de Claude la aprobación cubre los manifiestos y además los archivos que
+contienen sus servidores MCP y hooks: `.mcp.json` y `hooks/hooks.json` del plugin, y
+cada archivo que su manifiesto o su entrada del marketplace declare en `mcpServers` o
+`hooks`. Cambiar, añadir o quitar uno de ellos vuelve a pedir aprobación, y la
+previsualización los enumera. Los scripts que llama un hook y los demás archivos no
+quedan cubiertos. Tampoco lo queda un archivo que solo declare el `plugin.json` de un
+plugin situado bajo un directorio `beta`, `deprecated`, `in-progress` o `retired`; ese
+`plugin.json` sí. Si uno de estos archivos no se puede leer (no se puede descargar su
+contenido, supera el límite de tamaño, su ruta tiene una barra invertida o no es un
+archivo normal, como un enlace simbólico), `install`, `update` y `uninstall` se rechazan indicando el archivo y el
+motivo, y `package inspect` muestra el mismo motivo. `select` y `forget` siguen
+funcionando.
 
 ```sh
 # Paquete de Pi en la raíz del repositorio
@@ -1216,7 +1246,8 @@ descriptor, el inventario de componentes con su propiedad y efecto, cada comando
 Host con el nombre de su ejecutable, las coordenadas registradas que la acción puede
 cambiar (`affects`), el directorio de trabajo, el entorno y cualquier advertencia.
 Inmediatamente antes de la ejecución, Agent Depot vuelve a derivar la declaración y se
-detiene con `stale plan` si el manifiesto, el commit, la identidad de instalación o
+detiene con `stale plan` si el manifiesto, otro archivo que cubra la aprobación, el
+commit, la identidad de instalación o
 los comandos ordenados cambiaron desde la previsualización. Cuando el Host ya informa
 del bundle como instalado, el plan no ejecuta ningún comando y solo registra la
 selección.
@@ -1526,6 +1557,19 @@ ese directorio de proyecto.
 
 **Comportamiento del Catalog.**
 
+- Bajo cada repositorio, el Catalog agrupa sus Packages, Skills, agentes y
+  servidores MCP. Los agentes y servidores MCP son los que ofrecen los comandos
+  `agent discover` y `mcp discover`, más los que trae un Package instalable; los
+  ficheros de otras carpetas y los rechazados no se listan. Una etiqueta y una línea
+  bajo la lista nombran el Package que trae una fila, y ese miembro solo se instala
+  con él. Un nombre ofrecido suelto y también por un Package es una sola fila. Un
+  agente de Codex u OpenCode nunca se fusiona con el agente de un Package. No se
+  muestran comandos, URL, argumentos ni valores de variables, y abrir el Catalog no
+  ejecuta ningún comando de un Host.
+- `i` instala un agente suelto, o añade a Claude Code un servidor MCP suelto. Un agente
+  instalado deja el Catalog y lo gestiona la vista Agents (`6`); uno cuyo archivo falta
+  sigue listado. Un servidor MCP sigue listado, porque conocer su estado requiere un
+  comando del Host.
 - Los grupos del Catalog muestran nombres de repositorio en lugar de ID de Git opacos.
   Catalog e Installations empiezan con todos los grupos contraídos. Usa Enter o la
   flecha derecha para abrir un grupo. Un filtro del Catalog expande automáticamente las
@@ -1540,7 +1584,7 @@ ese directorio de proyecto.
 | Vista | Propósito |
 | --- | --- |
 | 1 Sources | Sources de Git (sus skills y Packages) y App recipes del usuario en una sola lista, con tipos `skills`/`app` y acciones contextuales. |
-| 2 Catalog | Skills y Packages disponibles, además de App recipes aplicables y aprobadas cuya ausencia se ha verificado. La instalación de una App tiene una previsualización y confirmación separadas. Las recipes inválidas o sin aprobar permanecen en Sources; un estado de App desconocido nunca se trata como ausencia. Los Packages que el Host confirma como instalados se ocultan; los seleccionados o con estado desconocido siguen visibles. Los Skills propiedad de Packages conservan su comportamiento actual. |
+| 2 Catalog | Skills y Packages disponibles, los servidores MCP y los agentes aún sin instalar de cada Source, además de App recipes aplicables y aprobadas cuya ausencia se ha verificado. La instalación de una App tiene una previsualización y confirmación separadas. Las recipes inválidas o sin aprobar permanecen en Sources; un estado de App desconocido nunca se trata como ausencia. Los Packages que el Host confirma como instalados se ocultan; los seleccionados o con estado desconocido siguen visibles. Los Skills propiedad de Packages conservan su comportamiento actual. |
 | 3 Installations | Apps cuya instalación está confirmada, instalaciones de Skills gestionadas (globales de usuario y de proyecto), selecciones de Packages con pertenencia al Host y evidencia de versión mostradas por separado, y Skills globales de usuario no gestionados. Un registro de instalación de App permanece visible aunque caduque la aprobación de la recipe, pero sus acciones siguen exigiendo aprobación vigente. |
 | 4 Updates | Skills gestionados en el ámbito de proyecto y global de usuario, además de Apps y Packages globales de usuario instalados con una versión más reciente disponible. Las Apps desconocidas o no verificadas no se tratan como instaladas. |
 | 5 Profile | Exporta o importa elecciones portables globales de usuario. Consulta el [flujo de Profile](#flujo-de-profile) para ver la lista completa y los pasos del selector de archivos. |
@@ -1552,7 +1596,7 @@ confirmar):
 | Vista | Teclas |
 | --- | --- |
 | Sources | `j`/`k` recorren Sources de Git y App recipes. `Enter` abre el Catalog para una Source de Git o previsualiza/aprueba una App recipe. Aprobarla no instala la App. `n` añade una Source de Git o guía la creación de recipes; `r` refresca Sources o recarga el estado de las recipes; `d` elimina. `space`/`a` solo marcan Sources de Git. Las previsualizaciones de refresco muestran todas las Sources seleccionadas; revisa cada fila física antes de `y`. `n` cancela. |
-| Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. Una instalación en colisión pide `s` omitir, `o` sobrescribir o `r` instalar con otro nombre antes de escribir nada; `r` comprueba el nombre y previsualiza la instalación con alias, y solo se aplica a ese Skill. `/` filtra y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
+| Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. Una instalación en colisión pide `s` omitir, `o` sobrescribir o `r` instalar con otro nombre antes de escribir nada; `r` comprueba el nombre y previsualiza la instalación con alias, y solo se aplica a ese Skill. En la fila de un agente o servidor MCP suelto, `i` instala solo esa fila, nunca los Skills marcados: refresca la Source, muestra la previsualización de `agent install` o `mcp install` y solo con `y` escribe el archivo del agente o ejecuta el comando `claude mcp`; `n` o `Esc` cancelan. Un archivo de agente distinto que ya exista solo se reemplaza tras la pregunta de sobrescritura. En una fila que solo traen Packages, `i` nombra el Package con el que se instala; `space` y `a` solo marcan Skills. `/` filtra por nombre (y por descripción en Skills y agentes sueltos) y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
 | Installations | `Enter`/flechas expanden y contraen. En filas globales de usuario, `u` inicia la desinstalación de una App o de un Skill gestionado, o elimina un Skill no gestionado; los Skills de proyecto no se pueden eliminar. `h` o `i` añade Hosts a una instalación de Skill global de usuario, y `A` o `Enter` adopta un Skill no gestionado. `space` marca una hoja y `a` marca todas las hojas visibles; las acciones por lotes omiten las instalaciones de proyecto con un motivo. En una fila de App, `u` previsualiza la desinstalación y `h` selecciona setup/teardown; las recipes modificadas deben aprobarse de nuevo antes de ejecutar comandos. En una fila de Package, `i` previsualiza el plan de instalación congelado y lo ejecuta, aprobando antes el recibo si falta; `Enter` solo aprueba la declaración de instalación, `U` actualiza, `u` desinstala y `f` olvida el registro de selección. Cada una abre su propio panel, que se pagina cuando es más alto que el terminal: las flechas o PageUp/PageDown avanzan una página visible, `j`/`k` una fila, y `Review N of M` con la ventana de filas indica dónde estás. `y` y `n` responden desde cualquier página. Las filas de Package no se pueden marcar para acciones por lotes. |
 | Updates | Las actualizaciones se agrupan por Source, con Packages y Skills bajo cada Source y las Apps al final; cada grupo empieza contraído. `→`/`←` y `Enter` expanden y contraen un grupo, y `←` sobre una fila selecciona su grupo. `space` marca una actualización, o todas las actualizaciones disponibles del grupo resaltado, aunque esté contraído. `a` marca todas las actualizaciones disponibles, y `t`/`p`/`g` selecciona todo, el ámbito de proyecto o el global de usuario. `u` previsualiza las filas marcadas desde cualquier lugar, y `Enter` sobre una fila de actualización también; ninguna aplica actualizaciones. `r` vuelve a comprobar, y `Enter` o `→`/`←` sobre la línea "cannot be checked" la pliegan o despliegan. En una previsualización, las flechas o PageUp/PageDown avanzan una página visible y `j`/`k` una fila. Revisa todas las filas antes de `y`; `n` cancela. Las filas desconocidas son informativas. Packages y Apps son solo globales de usuario; los Packages necesitan aprobación de acción antes de ejecutar una actualización. |
 | Profile | Pulsa `e` para exportar o `i` para importar. Consulta el [flujo de Profile](#flujo-de-profile) para ver la navegación, la selección, las previsualizaciones y las cancelaciones. |

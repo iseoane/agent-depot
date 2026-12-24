@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 import type { AppOperations } from "./app-flow.js";
 import { buildProfileExport, requireProfileExportSelection, writeProfileExport, type ProfileFilters } from "./profile-export.js";
+import { escapeControlText } from "./control-text.js";
+import { printEscapedText } from "./package-cli.js";
+import { onOneLine } from "./package-model.js";
 import { applyProfileImport, buildProfileImport, type ProfileImportEnvironment } from "./profile-import.js";
 import { serializeProfile, type ProfilePackageOperations } from "./profile.js";
 import { NO_PROGRESS, type Progress } from "./progress.js";
@@ -68,7 +71,7 @@ function parseProfileOptions(values: readonly string[], importing: boolean) {
 }
 
 export async function runProfileImport(values: readonly string[], operations: SourceOperations, apps: AppOperations,
-  output: (line: string) => void, environment: ProfileImportEnvironment = {}, progress: Progress = NO_PROGRESS): Promise<number> {
+  print: (line: string) => void, environment: ProfileImportEnvironment = {}, progress: Progress = NO_PROGRESS): Promise<number> {
   const file = values[0];
   if (!file || file.startsWith("--")) throw new CliUsageError(`Usage: ${IMPORT_USAGE}`);
   const { filters, confirmed } = parseProfileOptions(values.slice(1), true);
@@ -77,10 +80,11 @@ export async function runProfileImport(values: readonly string[], operations: So
   try { input = JSON.parse(content); }
   catch (error) { throw new Error(`${file}: invalid JSON (${error instanceof Error ? error.message : String(error)})`); }
   const plan = await progress.run("Building import preview", () => buildProfileImport(input, operations, apps, filters, environment.packageOperations), { mayPrompt: true });
-  for (const line of plan.preview) output(line);
-  if (!confirmed) { output("Import not confirmed; rerun with --yes. Nothing was written."); return 0; }
+  // The profile, the Sources and the Hosts write these texts.
+  for (const line of plan.preview) print(escapeControlText(line));
+  if (!confirmed) { print("Import not confirmed; rerun with --yes. Nothing was written."); return 0; }
   // Skill and Package items refresh their Git Sources, and git may ask for credentials on the terminal.
-  const results = await progress.run("Applying import", () => applyProfileImport(plan, operations, apps, confirmed, output, environment), { mayPrompt: true });
-  for (const result of results) output(`${result.status}: ${result.item.label}${result.detail ? `; ${result.detail}` : ""}`);
+  const results = await progress.run("Applying import", () => applyProfileImport(plan, operations, apps, confirmed, line => printEscapedText(line, print), environment), { mayPrompt: true });
+  for (const result of results) printEscapedText(`${result.status}: ${onOneLine(result.item.label)}${result.detail ? `; ${result.detail}` : ""}`, print);
   return results.some(result => result.status === "failed") ? 1 : 0;
 }

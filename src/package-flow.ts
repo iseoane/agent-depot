@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { sameAppVersion } from "./app-version.js";
 import { createPortableExecutableResolver } from "./executable-resolution.js";
+import { readMcpHookFiles, type McpHookFiles } from "./package-approval-files.js";
 import { claudeMarketplaceName, discoverBundlesInSnapshot } from "./package-bundles.js";
 import { sourceBundleScope } from "./package-content.js";
 import {
@@ -41,6 +42,7 @@ import {
   type PackageSelection,
   type PackageUpdateCheck,
   type PackageVersionEvidence,
+  quoteName,
 } from "./package-model.js";
 import {
   defaultPackageStateDirectory,
@@ -118,6 +120,8 @@ interface DerivedPlan {
   readonly digest: string;
   readonly bundle: DerivedBundle;
   readonly available?: PackageVersionEvidence;
+  /** Why this plan must be neither approved nor run. */
+  readonly refusal?: string;
 }
 
 interface OutcomeContext {
@@ -211,15 +215,23 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     action: PackageAction,
     bundle: DerivedBundle,
     view: HostInstallView,
+    { brief = false } = {},
   ): Promise<DerivedPlan> {
     const commands = Object.freeze(
       planHostSteps(action, bundle.descriptor, selection, view, bundle.marketplace)
         .map((argv) => toCommand(argv, action)),
     );
+    // Only Host commands install MCP servers and hooks.
+    const outcome = commands.length === 0 ? undefined : await readBundleMcpHookFiles(bundle, brief);
+    const mcpHooks = outcome === undefined || "unreadable" in outcome ? undefined : outcome;
+    const refusal = outcome !== undefined && "unreadable" in outcome
+      ? unreadableReason(bundle.descriptor, outcome.unreadable)
+      : undefined;
     const origin: PackagePlanOrigin = Object.freeze({
       manifestDigest: bundle.descriptor.manifestDigest,
       installId: hostInstallId(bundle.descriptor, selection, view, bundle.marketplace),
       ...(bundle.resolvedCommit === undefined ? {} : { resolvedCommit: bundle.resolvedCommit }),
+      ...(mcpHooks?.digest === undefined ? {} : { mcpHookFilesDigest: mcpHooks.digest }),
     });
     const installed = findInstalledBundle(view, bundle.descriptor, selection);
     const plan: PackageLifecyclePlan = Object.freeze({
@@ -232,16 +244,27 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       cwd: home,
       environment: isWsl ? "linux (WSL)" : platform,
       origin,
+      ...(mcpHooks === undefined || mcpHooks.paths.length === 0 ? {} : { mcpHookFiles: mcpHooks.paths }),
       ...(actionSatisfied(action, selection, installed) ? { skipExecution: true } : {}),
     });
-    const declaration = declarationFor(selection, bundle.descriptor, commands);
+    const declaration = declarationFor(selection, bundle.descriptor, commands, mcpHooks?.digest);
     return Object.freeze({
       plan,
       declaration,
       digest: packageApprovalDigest(declaration),
       bundle,
       ...(bundle.available === undefined ? {} : { available: bundle.available }),
+      ...(refusal === undefined ? {} : { refusal }),
     });
+  }
+
+  /** `brief` keeps a download from prompting or waiting long. */
+  async function readBundleMcpHookFiles(bundle: DerivedBundle, brief: boolean): Promise<McpHookFiles | undefined> {
+    const candidates = bundle.descriptor.mcpHookFileCandidates;
+    if (candidates === undefined) return undefined;
+    const read = contentAccess.readFileBytes?.bind(contentAccess);
+    return await readMcpHookFiles(candidates, bundle.files,
+      read === undefined ? undefined : (filePath) => read(bundle.source, filePath, { brief }));
   }
 
   /**
@@ -270,8 +293,8 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       return;
     }
     throw new PackagePlanError(
-      `The ${descriptor.host} Package ${JSON.stringify(descriptor.name)} would duplicate ${conflicts.length === 1 ? "a Skill" : "Skills"} ` +
-      `already managed as portable installations (${conflicts.map(conflict => JSON.stringify(conflict.path)).join(", ")}); ` +
+      `The ${descriptor.host} Package ${quoteName(descriptor.name)} would duplicate ${conflicts.length === 1 ? "a Skill" : "Skills"} ` +
+      `already managed as portable installations (${conflicts.map(conflict => quoteName(conflict.path)).join(", ")}); ` +
       "forget those installations first. No path was changed.",
     );
   }
@@ -284,7 +307,11 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     const source = refresh ? await refreshSourceFor(selection) : await resolveSourceFor(selection.source);
     const bundle = await deriveBundle(selection, source);
     await assertNoPortableSkillConflicts(bundle.descriptor, selection.source, action);
-    return await planFromBundle(selection, action, bundle, await readHostView());
+    const derived = await planFromBundle(selection, action, bundle, await readHostView());
+    if (derived.refusal !== undefined) {
+      throw new PackagePlanError(`${derived.refusal}. Nothing was approved or run.`);
+    }
+    return derived;
   }
 
   /** Without `downloadHistory` the inspection stays offline and may not know whether the commits are ordered. */
@@ -293,6 +320,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     let drift: string | undefined;
     let approval: PackageApprovalStatus = "needs approval";
     let installId: string | undefined;
+    let approvalReason: string | undefined;
     const view = await readHostView();
     try {
       bundle = await deriveBundle(selection, await resolveSourceFor(selection.source));
@@ -301,8 +329,10 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
     }
     if (bundle !== undefined) {
       try {
-        const derived = await planFromBundle(selection, "install", bundle, view);
-        approval = await state.approvalStatus(derived.digest);
+        const derived = await planFromBundle(selection, "install", bundle, view, { brief: true });
+        approvalReason = derived.refusal;
+        // An earlier receipt says nothing about files that cannot be read now.
+        if (approvalReason === undefined) approval = await state.approvalStatus(derived.digest);
         installId = derived.plan.origin.installId;
       } catch (error) {
         drift ??= reasonOf(error);
@@ -331,6 +361,7 @@ export function createPackageOperations(environment: PackageEnvironment = {}): P
       ...(bundle?.resolvedCommit === undefined ? {} : { availableCommit: bundle.resolvedCommit }),
       ...(installedCommitIsAncestor === undefined ? {} : { installedCommitIsAncestor }),
       approval,
+      ...(approvalReason === undefined ? {} : { approvalReason }),
       ...((drift ?? identityDrift) === undefined ? {} : { drift: drift ?? identityDrift }),
     });
   }
@@ -650,16 +681,26 @@ function marketplaceResolution(
   return Object.freeze(name === undefined ? {} : { marketplaceName: name });
 }
 
+/** One line of plain text: the path, the name and the failure come from the Source or Git, and the view that shows it escapes it. */
+function unreadableReason(
+  descriptor: BundleDescriptor,
+  unreadable: { readonly path: string; readonly reason: string },
+): string {
+  return `The file ${quoteName(unreadable.path)} of Package ${quoteName(descriptor.name)} cannot be read: ${unreadable.reason.replace(/\s+/gu, " ").trim()}`;
+}
+
 function declarationFor(
   selection: PackageSelection,
   descriptor: BundleDescriptor,
   commands: readonly PackageCommand[],
+  mcpHookFilesDigest: string | undefined,
 ): PackageDeclaration {
   const source = declarationSource(selection.source);
   return Object.freeze({
     ...source,
     coordinates: coordinatesOf(selection),
     manifestDigest: descriptor.manifestDigest,
+    ...(mcpHookFilesDigest === undefined ? {} : { mcpHookFilesDigest }),
     argv: Object.freeze(commands.map((command) => Object.freeze([command.executable, ...command.args]))),
   });
 }
@@ -720,13 +761,16 @@ function actionSatisfied(
   }
 }
 
-/** The exact recheck issue 08 pins: manifest digest, install id, resolved commit, ordered steps. */
+/** The exact recheck issue 08 pins: manifest digest, install id, digest of the MCP and hook files, resolved commit, ordered steps. */
 function planDifference(plan: PackageLifecyclePlan, fresh: DerivedPlan): string | undefined {
   if (fresh.plan.origin.manifestDigest !== plan.origin.manifestDigest) {
     return "The bundle manifest changed since the plan was shown";
   }
   if (fresh.plan.origin.installId !== plan.origin.installId) {
     return "The host install identity changed since the plan was shown";
+  }
+  if (fresh.plan.origin.mcpHookFilesDigest !== plan.origin.mcpHookFilesDigest) {
+    return "The files the approval covers changed since the plan was shown";
   }
   if (fresh.plan.origin.resolvedCommit !== plan.origin.resolvedCommit) {
     return "The resolved Source commit changed since the plan was shown";

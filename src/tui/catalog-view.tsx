@@ -6,17 +6,20 @@ import type { SourceOperations } from "../sources.js";
 import { createAppOperations, type AppEntry } from "../app-flow.js";
 import { BROWSE, type ActionMode } from "./catalog-actions.js";
 import { handleCatalogBrowseKey, type CatalogBrowseContext } from "./catalog-browse.js";
-import { filterSkills } from "./catalog-filter.js";
+import { filterMembers, filterSkills } from "./catalog-filter.js";
+import { NO_MEMBERS, withoutInstalledAgents } from "./catalog-members.js";
 import { handleCatalogActionKey, type CatalogFlowContext } from "./catalog-flow.js";
 import { isInstalled } from "./catalog-installs.js";
 import { AppPanel, handleAppKey, startAppAction, type AppActionHost, type AppMode } from "./app-actions.js";
-import { ActionPanel, CatalogHeader, InstallConfirmPanel, CatalogRowLine, CatalogSelectionHelp } from "./catalog-panel.js";
+import { ActionPanel, CatalogHeader, InstallConfirmPanel, CatalogRowLine, CatalogSelectionHelp, selectionHelpText } from "./catalog-panel.js";
+import { escapeControlText } from "../control-text.js";
 import { packageOwnedSkillNotice } from "./catalog-ownership.js";
-import { packageOperationsOf, type TuiEnvironment } from "./environment.js";
+import { agentOperationsOf, mcpOperationsOf, packageOperationsOf, type TuiEnvironment } from "./environment.js";
+import { handleMemberPreviewKey, MemberPreviewPanel, startAgentInstall, startMcpInstall, type MemberInstallHost } from "./member-install.js";
 import { handlePackageKey, isPackageMode, PackagePanel, startPackageAction, type PackageActionHost, type PackageContext } from "./package-actions.js";
 import { ListFooter, Working } from "./panel-parts.js";
 import { useCatalogApps, useCatalogFilter, useCatalogSkills, useInstalledSkills } from "./catalog-state.js";
-import { buildTree, leavesOf, openByDefault, skillKey, type NodeData } from "./catalog-tree.js";
+import { buildTree, leavesOf, openByDefault, singleLine, skillKey, type NodeData } from "./catalog-tree.js";
 import { theme } from "./theme.js";
 import { useTreeNavigation } from "./tree-navigation.js";
 import { installedChangedBy, type ActionKind } from "./reload-scope.js";
@@ -96,6 +99,8 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   const skills = state.status === "ready" ? state.skills : [];
   const installable = useMemo(() => skills.filter((skill) => !isInstalled(skill, installed)), [state, installed]);
   const visible = useMemo(() => filterSkills(installable, filter.filter.query), [installable, filter.filter.query]);
+  const members = state.status === "ready" ? state.members : NO_MEMBERS;
+  const visibleMembers = useMemo(() => filterMembers(withoutInstalledAgents(members, installed.agents ?? []), filter.filter.query), [members, installed, filter.filter.query]);
   const visibleApps = useMemo(() => {
     if (appCatalog.status !== "ready") return [];
     const query = filter.filter.query.trim().toLowerCase();
@@ -107,15 +112,20 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     state.status === "ready" ? state.bundles : [],
     state.status === "ready" ? state.activeBundles : [],
     visibleApps,
-  ), [visible, state, visibleApps]);
+    visibleMembers,
+  ), [visible, state, visibleApps, visibleMembers]);
   const navigation = useTreeNavigation<NodeData>(roots, (nodes) => openByDefault(nodes, filter.queryRef.current));
   // Discovering again starts the list over.
   const { restart } = navigation;
   useEffect(restart, [operations, sourceId, all, restart]);
   const { rows, index } = navigation;
-  const helpLines = state.status === "ready"
-    ? Math.max(1, ...state.activeBundles.map((owner) => wrappedLineCount(packageOwnedSkillNotice(owner), Math.max(columns, 1))))
-    : 1;
+  // Every help text a row can show, so the list keeps its height as the selection moves.
+  const helpTexts = state.status === "ready" ? [
+    ...state.activeBundles.map((owner) => singleLine(packageOwnedSkillNotice(owner))),
+    ...members.agents.map((row) => selectionHelpText({ kind: "agent", row }) ?? ""),
+    ...members.mcpServers.map((row) => selectionHelpText({ kind: "mcp", row }) ?? ""),
+  ] : [];
+  const helpLines = Math.max(1, ...helpTexts.map((text) => wrappedLineCount(escapeControlText(text), Math.max(columns, 1))));
   const height = useListHeight(listHeight, 6 + helpLines);
 
   // A reload that ends an action continues that action's clock.
@@ -181,6 +191,26 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     },
   };
   const packageContext: PackageContext = { packages, manage: packageHost, previewGeometry };
+  /** A preview refreshes its Source, so leaving it in any way reads the content again if the commit moved. */
+  const memberHost = (kind: "agent" | "mcp"): MemberInstallHost => ({
+    setMode: (mode) => setAction(mode.kind === "busy" ? { ...mode, title: kind === "agent" ? "Agent definition install" : "MCP server install" } : mode),
+    browse: () => {
+      setAction(BROWSE);
+      rediscoverIfMoved();
+    },
+    setMessage,
+    isMounted: () => mounted.current,
+    finish: async (result) => {
+      // An MCP server install changes nothing the Catalog keeps: its state needs a Host command.
+      if (kind === "agent") await reloadAfter("agent");
+      else rediscoverIfMoved();
+      if (!mounted.current) return;
+      setMessage(result);
+      setAction(BROWSE);
+    },
+  });
+  // A row comes from the discovery held in `state`, so its Source is there.
+  const sourceOf = (id: string) => (state.status === "ready" ? state.sources : []).find((source) => source.id === id)!;
   const browse: CatalogBrowseContext = {
     navigation,
     height,
@@ -188,8 +218,11 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     filter,
     canWiden: sourceId !== undefined,
     ready: state.status === "ready" && appCatalog.status === "ready",
+    installedPackages: state.status === "ready" ? state.installedPackages : new Set<string>(),
     toggleAll: () => setAll((value) => !value),
     startPackage: (target) => void startPackageAction(packageContext, target, "i"),
+    startAgent: (id, agent) => void startAgentInstall(memberHost("agent"), { operations, agents: agentOperationsOf(env) }, sourceOf(id), agent),
+    startMcp: (id, name) => void startMcpInstall(memberHost("mcp"), { operations, mcp: mcpOperationsOf(env, operations) }, sourceOf(id), name),
     startApp: (entry: AppEntry) => void startAppAction({ apps, manage: appManage, previewGeometry }, [entry], "i"),
     setMessage,
     setAction,
@@ -201,6 +234,8 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     else {
       const mode = actionRef.current;
       if (isPackageMode(mode)) handlePackageKey(packageContext, mode, input, key);
+      // The busy mode takes no key, so only the preview needs the host of its kind.
+      else if (mode.kind === "member-preview") handleMemberPreviewKey(memberHost(mode.member), previewGeometry, mode, input, key);
       else if (mode.kind !== "browse") handleCatalogActionKey(flow, mode, input, key);
       else if (filter.filterRef.current.editing) filter.handleEditKey(input, key, navigation.restart);
       else handleCatalogBrowseKey(browse, input, key);
@@ -216,6 +251,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
   if (appMode !== undefined) return <AppPanel mode={appMode} />;
   // A paged declaration owns the view: rows of the tree above it would not be counted in its height.
   if (isPackageMode(action)) return <PackagePanel mode={action} />;
+  if (action.kind === "member-preview") return <MemberPreviewPanel mode={action} />;
   if (action.kind === "confirm-install" || action.kind === "alias-preview") return <InstallConfirmPanel mode={action} />;
 
   return (
@@ -223,7 +259,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
       {refreshing ? <Working label="Refreshing catalog (last data shown)…" since={refreshingSince} /> : null}
       {state.warnings.map((warning) => <Text key={warning} color={theme.warning}>{warning}</Text>)}
       {appCatalog.status === "ready" && appCatalog.error ? <Text color={theme.error}>Apps unavailable: {appCatalog.error}</Text> : null}
-      <CatalogHeader scope={scope} listed={visible.length} installable={installable.length} total={skills.length} appCount={visibleApps.length} filter={filter.filter} />
+      <CatalogHeader scope={scope} listed={visible.length} installable={installable.length} total={skills.length} membersListed={visibleMembers.agents.length + visibleMembers.mcpServers.length} appCount={visibleApps.length} filter={filter.filter} />
       {rows.slice(window.start, window.end).map((row, offset) => (
         <CatalogRowLine key={row.node.id} row={row} selected={window.start + offset === index} marked={marks.marked.has(row.node.id)} installed={installed} />
       ))}

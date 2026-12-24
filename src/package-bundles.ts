@@ -9,7 +9,10 @@ import {
   type PackageComponentOwnership,
   type PackageHost,
   type PackageVersionEvidence,
+  quoteName,
 } from "./package-model.js";
+import { pluginRootForPath } from "./git-source.js";
+import { pluginMembers } from "./package-plugin-members.js";
 import {
   EXCLUDED_LIFECYCLE_SEGMENTS,
   type SourceContentFile,
@@ -48,15 +51,17 @@ export function parsePiPackageManifest(raw: string, root: string): BundleDescrip
 
 /**
  * Reads one Claude Code plugin manifest. `name` is required. Component paths
- * are relative to the plugin root. The marketplace binding is added by
+ * are relative to the plugin root; `files`, the snapshot, names what the plugin
+ * brings from its default locations and files. The marketplace binding is added by
  * `parseClaudeMarketplace` or `discoverBundlesInSnapshot`, which own the
  * `marketplaceRoot` coordinate.
  */
-export function parseClaudePluginManifest(raw: string, root: string): BundleDescriptor {
+export function parseClaudePluginManifest(raw: string, root: string, files: readonly SourceContentFile[] = []): BundleDescriptor {
   const pluginRoot = normalizeRoot(root);
   const manifest = parseJsonObject(raw);
   const name = requiredName(manifest, "plugin.json");
-  const components = resolveComponentPaths(pluginRoot, buildComponentInventory("claude", manifest));
+  const { components, warnings } = withPluginMembers(
+    resolveComponentPaths(pluginRoot, buildComponentInventory("claude", manifest)), manifest, pluginRoot, files);
   const version = manifestVersionEvidence(manifest.version, "bundle");
   return Object.freeze({
     host: "claude",
@@ -64,7 +69,7 @@ export function parseClaudePluginManifest(raw: string, root: string): BundleDesc
     name,
     ...(version === undefined ? {} : { version }),
     components,
-    warnings: Object.freeze([]),
+    warnings,
     installable: true,
     manifestDigest: manifestDigest([{ path: manifestPathFor(pluginRoot, ".claude-plugin/plugin.json"), content: raw }]),
   });
@@ -82,6 +87,7 @@ export function parseClaudeMarketplace(
   raw: string,
   root: string,
   readPluginManifest: (pluginRoot: string) => string | undefined,
+  files: readonly SourceContentFile[] = [],
 ): readonly BundleDescriptor[] {
   const marketplaceRoot = normalizeRoot(root);
   const marketplace = parseJsonObject(raw);
@@ -105,6 +111,7 @@ export function parseClaudeMarketplace(
       metadataPluginRoot,
       raw,
       readPluginManifest,
+      files,
     ));
   }
   return Object.freeze(descriptors);
@@ -182,16 +189,16 @@ export function discoverBundlesInSnapshot(
     if (marketplaceRoot === undefined) {
       continue;
     }
-    descriptors.push(...parseClaudeMarketplace(file.content, marketplaceRoot, readPluginManifest));
+    descriptors.push(...parseClaudeMarketplace(file.content, marketplaceRoot, readPluginManifest, files));
   }
 
   for (const [pluginRoot, raw] of pluginManifests) {
     if (boundPluginRoots.has(pluginRoot)) {
       continue;
     }
-    const descriptor = parseClaudePluginManifest(raw, pluginRoot);
+    const descriptor = parseClaudePluginManifest(raw, pluginRoot, files);
     descriptors.push({ ...withWarnings(descriptor, [
-      `Claude plugin ${JSON.stringify(pluginRoot)} has no in-repo marketplace binding; it is not installable`,
+      `Claude plugin ${quoteName(pluginRoot)} has no in-repo marketplace binding; it is not installable`,
     ]), installable: false });
   }
 
@@ -370,6 +377,7 @@ interface MarketplaceDescriptorParts {
   readonly marketplaceRaw: string;
   readonly warnings: readonly string[];
   readonly installable: boolean;
+  readonly mcpHookFileCandidates?: readonly string[];
 }
 
 function buildMarketplaceDescriptor(
@@ -379,6 +387,7 @@ function buildMarketplaceDescriptor(
   metadataPluginRoot: string,
   marketplaceRaw: string,
   readPluginManifest: (pluginRoot: string) => string | undefined,
+  files: readonly SourceContentFile[],
 ): BundleDescriptor {
   const entryName = requiredName(entry, label);
   if (entry.source === undefined) {
@@ -389,14 +398,14 @@ function buildMarketplaceDescriptor(
   if (resolution.kind === "command") {
     return marketplaceOnlyDescriptor({
       entry, entryName, marketplaceRoot, marketplaceRaw,
-      warnings: [`marketplace entry ${JSON.stringify(entryName)} uses a command source, which Agent Depot will not run; it is not installable`],
+      warnings: [`marketplace entry ${quoteName(entryName)} uses a command source, which Agent Depot will not run; it is not installable`],
       installable: false,
     });
   }
   if (resolution.kind === "external") {
     return marketplaceOnlyDescriptor({
       entry, entryName, marketplaceRoot, marketplaceRaw,
-      warnings: [`marketplace entry ${JSON.stringify(entryName)} points outside the registered repository; it is not installable`],
+      warnings: [`marketplace entry ${quoteName(entryName)} points outside the registered repository; it is not installable`],
       installable: false,
     });
   }
@@ -406,15 +415,20 @@ function buildMarketplaceDescriptor(
   if (pluginRaw === undefined) {
     return marketplaceOnlyDescriptor({
       entry, entryName, marketplaceRoot, marketplaceRaw,
-      warnings: [`marketplace entry ${JSON.stringify(entryName)} has no plugin manifest at ${manifestPathFor(pluginRoot, ".claude-plugin/plugin.json")}`],
+      warnings: [`marketplace entry ${quoteName(entryName)} has no plugin manifest at ${manifestPathFor(pluginRoot, ".claude-plugin/plugin.json")}`],
       installable: true,
+      // The snapshot leaves out a manifest that is a link or lies in an excluded directory; the Host still reads it.
+      mcpHookFileCandidates: [
+        manifestPathFor(pluginRoot, ".claude-plugin/plugin.json"),
+        ...mcpHookFileCandidates(pluginRoot, [entry]),
+      ],
     });
   }
 
-  const plugin = parseClaudePluginManifest(pluginRaw, pluginRoot);
-  const warnings: string[] = [];
+  const plugin = parseClaudePluginManifest(pluginRaw, pluginRoot, files);
+  const warnings: string[] = [...plugin.warnings];
   if (plugin.name !== entryName) {
-    warnings.push(`marketplace entry name ${JSON.stringify(entryName)} differs from plugin manifest name ${JSON.stringify(plugin.name)}`);
+    warnings.push(`marketplace entry name ${quoteName(entryName)} differs from plugin manifest name ${quoteName(plugin.name)}`);
   }
   const entryVersion = manifestVersionEvidence(entry.version, "marketplace-entry");
   const version = plugin.version ?? entryVersion;
@@ -426,6 +440,7 @@ function buildMarketplaceDescriptor(
     components: plugin.components,
     warnings: Object.freeze(warnings),
     installable: true,
+    mcpHookFileCandidates: mcpHookFileCandidates(pluginRoot, [parseJsonObject(pluginRaw), entry]),
     manifestDigest: manifestDigest([
       { path: manifestPathFor(marketplaceRoot, ".claude-plugin/marketplace.json"), content: marketplaceRaw },
       { path: manifestPathFor(pluginRoot, ".claude-plugin/plugin.json"), content: pluginRaw },
@@ -443,8 +458,34 @@ function marketplaceOnlyDescriptor(parts: MarketplaceDescriptorParts): BundleDes
     components: resolveComponentPaths(parts.marketplaceRoot, buildComponentInventory("claude", parts.entry)),
     warnings: Object.freeze(parts.warnings),
     installable: parts.installable,
+    ...(parts.mcpHookFileCandidates === undefined ? {} : { mcpHookFileCandidates: parts.mcpHookFileCandidates }),
     manifestDigest: manifestDigest([{ path: manifestPathFor(parts.marketplaceRoot, ".claude-plugin/marketplace.json"), content: parts.marketplaceRaw }]),
   });
+}
+
+/**
+ * The files whose MCP servers and hooks the Host runs: the two default locations and every path the
+ * manifests declare under `mcpServers` or `hooks`. Inline values are part of the manifests themselves.
+ */
+function mcpHookFileCandidates(pluginRoot: string, manifests: readonly Record<string, unknown>[]): readonly string[] {
+  const declared = manifests
+    .flatMap((manifest) => [manifest.mcpServers, manifest.hooks].flat())
+    .filter((value): value is string => typeof value === "string" && !/^[a-z][a-z0-9+.-]*:\/\//iu.test(value));
+  // Whether the Host trims a path is unknown, so both names count.
+  return dedupeStrings([".mcp.json", "hooks/hooks.json", ...declared, ...declared.map((file) => file.trim())]
+    .flatMap((file) => fileInside(normalizeRoot(pluginRoot), file)));
+}
+
+/**
+ * The file a declared path names, none when it lies outside the plugin. Unlike `normalizeComponentPath` it
+ * leaves out no other path: a file left out here changes without a new approval.
+ */
+function fileInside(pluginRoot: string, declared: string): readonly string[] {
+  const file = path.posix.join(pluginRoot, declared).replace(/\/+$/u, "");
+  const inside = pluginRoot === ""
+    ? file !== "" && file !== "." && file !== ".." && !file.startsWith("../")
+    : file.startsWith(`${pluginRoot}/`);
+  return inside ? [file.replace(/^\/+/u, "")] : [];
 }
 
 type MarketplaceSourceResolution =
@@ -512,6 +553,25 @@ function conventionalPiBundle(
 function hasPiPackageKeyword(raw: string): boolean {
   const keywords = parseJsonObject(raw).keywords;
   return Array.isArray(keywords) && keywords.some((keyword) => keyword === "pi-package");
+}
+
+/** Adds the agents, MCP servers and hook events a plugin brings to its declared components. */
+function withPluginMembers(
+  declared: readonly PackageComponent[],
+  manifest: Record<string, unknown>,
+  pluginRoot: string,
+  files: readonly SourceContentFile[],
+): { readonly components: readonly PackageComponent[]; readonly warnings: readonly string[] } {
+  const found = pluginMembers(declared, manifest, pluginRoot, files);
+  const components = declared.filter((component) => !found.members.has(component.kind));
+  for (const [kind, { paths, names }] of found.members) {
+    if (paths.length === 0 && names.length === 0) continue;
+    components.push(Object.freeze({
+      ...makeComponent(kind, paths),
+      ...(names.length === 0 ? {} : { memberNames: Object.freeze(names) }),
+    }));
+  }
+  return { components: sortComponents(components), warnings: Object.freeze(found.warnings) };
 }
 
 function pruneConventionalComponents(descriptor: BundleDescriptor, files: readonly SourceContentFile[]): BundleDescriptor {
@@ -582,12 +642,17 @@ function globToRegExp(pattern: string): RegExp {
 }
 
 function manifestDigest(files: readonly { readonly path: string; readonly content: string }[]): string {
+  return contentDigest("agent-depot-package-manifest-v1", files);
+}
+
+/** SHA-256 over the sorted paths and exact contents of `files`; `format` separates one use from another. */
+export function contentDigest(format: string, files: readonly { readonly path: string; readonly content: string | Uint8Array }[]): string {
   const sorted = [...files].sort((left, right) => left.path.localeCompare(right.path));
   const hash = createHash("sha256");
-  hash.update("agent-depot-package-manifest-v1\0", "utf8");
+  hash.update(`${format}\0`, "utf8");
   for (const file of sorted) {
     const pathBytes = Buffer.from(file.path, "utf8");
-    const contentBytes = Buffer.from(file.content, "utf8");
+    const contentBytes = typeof file.content === "string" ? Buffer.from(file.content, "utf8") : file.content;
     hash.update(`${pathBytes.byteLength}:`, "utf8");
     hash.update(pathBytes);
     hash.update(`${contentBytes.byteLength}:`, "utf8");
@@ -645,7 +710,7 @@ function normalizeComponentPath(entry: string): string {
   if (trimmed === "" || trimmed.includes("\\")) {
     return "";
   }
-  const normalized = path.posix.normalize(trimmed.replace(/^\.\//u, ""));
+  const normalized = path.posix.normalize(trimmed.replace(/^\.\//u, "")).replace(/\/$/u, "");
   if (normalized === "." || normalized === ".." || normalized.startsWith("../") || normalized.startsWith("/")) {
     return "";
   }
@@ -673,15 +738,6 @@ function resolveBundlePath(root: string, componentPath: string): string {
 
 function marketplaceRootForPath(filePath: string): string | undefined {
   const marker = ".claude-plugin/marketplace.json";
-  if (filePath === marker) {
-    return "";
-  }
-  const suffix = `/${marker}`;
-  return filePath.endsWith(suffix) ? normalizeRoot(filePath.slice(0, -suffix.length)) : undefined;
-}
-
-function pluginRootForPath(filePath: string): string | undefined {
-  const marker = ".claude-plugin/plugin.json";
   if (filePath === marker) {
     return "";
   }

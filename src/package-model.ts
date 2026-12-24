@@ -1,4 +1,5 @@
 import type { CommitAncestry } from "./git-source.js";
+import { quoteText } from "./preview-model.js";
 import type { ProjectHost, ProjectSource, VersionPolicy } from "./project-manifest.js";
 
 /** V1 bundle hosts. Codex and OpenCode packaging stays recognized but deferred. */
@@ -38,6 +39,20 @@ export interface PackageComponent {
   readonly effect: PackageComponentEffect;
   readonly paths: readonly string[];
   readonly skillNames?: readonly string[];
+  /** The names a Claude plugin brings in this kind: agents, MCP servers or hook events. */
+  readonly memberNames?: readonly string[];
+}
+
+const MEMBER_LABELS: Partial<Record<PackageComponentKind, string>> = {
+  agents: "agents",
+  "mcp-servers": "servers",
+  hooks: "events",
+};
+
+/** `agents=a, b` for a component whose members are named, or undefined. The names are untrusted text. */
+export function componentMemberList(component: PackageComponent): string | undefined {
+  const label = MEMBER_LABELS[component.kind];
+  return label === undefined || component.memberNames === undefined ? undefined : `${label}=${component.memberNames.join(", ")}`;
 }
 
 /** The single list of categories Agent Depot reports but never manages. */
@@ -58,6 +73,8 @@ export interface BundleDescriptor {
   readonly installable: boolean;
   /** Keys the approval receipt. sha256 over the bundle's raw manifest bytes, sorted by path. */
   readonly manifestDigest: string;
+  /** Where an installable Claude Package may keep MCP or hook files, relative to the Source root. */
+  readonly mcpHookFileCandidates?: readonly string[];
 }
 
 /** A version Agent Depot can state about the available bundle. */
@@ -96,6 +113,8 @@ export interface PackageInspection {
    */
   readonly installedCommitIsAncestor?: CommitAncestry;
   readonly approval: "approved" | "needs approval";
+  /** Why the current declaration cannot be approved. */
+  readonly approvalReason?: string;
   readonly updateReason?: string;
   readonly drift?: string;
 }
@@ -112,6 +131,7 @@ export interface PackagePlanOrigin {
   readonly manifestDigest: string;
   readonly installId: string;
   readonly resolvedCommit?: string;
+  readonly mcpHookFilesDigest?: string;
 }
 
 export interface PackageLifecyclePlan {
@@ -125,6 +145,8 @@ export interface PackageLifecyclePlan {
   readonly cwd: string;
   readonly environment: string;
   readonly origin: PackagePlanOrigin;
+  /** The MCP and hook files the approval covers besides the manifests. */
+  readonly mcpHookFiles?: readonly string[];
   /** Host state already satisfies the action. The plan runs nothing. */
   readonly skipExecution?: boolean;
 }
@@ -158,6 +180,8 @@ export interface PackageDeclaration {
   readonly ref?: string;
   readonly coordinates: PackageCoordinates;
   readonly manifestDigest: string;
+  /** Absent for a plan that runs no Host command and for a Package without these files. */
+  readonly mcpHookFilesDigest?: string;
   readonly argv: readonly (readonly string[])[];
 }
 
@@ -195,9 +219,22 @@ export function describeBundleInSource(coordinates: PackageCoordinates): string 
     : `claude ${coordinates.pluginName}${coordinates.marketplaceRoot === "" ? "" : `@${coordinates.marketplaceRoot}`}`;
 }
 
+/** `text` with a line break written as `\n`: a name inside text that may span lines must not start one. */
+export function onOneLine(text: string): string {
+  return text.replace(/\r?\n/gu, "\\n");
+}
+
+/**
+ * `text` in double quotes on one line, for a message or an argv. Other control characters stay raw for the view that prints it, which
+ * escapes them once; `JSON.stringify` would write them out here and the view would then show them as typed text.
+ */
+export function quoteName(text: string): string {
+  return onOneLine(quoteText(text));
+}
+
 /** Host, root and Source in prose. Unlike `formatPackageSelection` it cannot be mistaken for a CLI token. */
 export function describePackageInSource(selection: PackageSelection): string {
-  return `${describeBundleInSource(selection)} from ${sourceToken(selection.source)}`;
+  return onOneLine(`${describeBundleInSource(selection)} from ${sourceToken(selection.source)}`);
 }
 
 /** The token the CLI prints for a Source: the built-in id, the URL or the local path. */

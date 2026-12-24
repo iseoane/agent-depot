@@ -1,5 +1,6 @@
 import stringWidth from "string-width";
 
+import { escapeControlText } from "./control-text.js";
 import { animationEnabled, formatElapsed, SPINNER_FRAMES, SPINNER_TICK_MS, STATIC_GLYPH } from "./tui/working-model.js";
 
 /** The slice of a stream progress needs; `process.stderr` satisfies it. Progress never writes to stdout. */
@@ -156,7 +157,8 @@ export function createProgress(options: ProgressOptions = {}): Progress {
 
   async function run<T>(label: string, work: () => Promise<T>, runOptions: { readonly mayPrompt?: boolean } = {}): Promise<T> {
     if (active) return work();
-    const text = withEllipsis(label);
+    // Labels name Packages, Skills and Apps, whose text a Source wrote.
+    const text = withEllipsis(escapeControlText(label));
     if (verbose || stream.isTTY !== true || !animationEnabled(env) || runOptions.mayPrompt === true) {
       // Not animated: one persistent line, so logs and pipes stay readable and nothing needs erasing.
       stream.write(`${stream.isTTY === true ? `${STATIC_GLYPH} ` : ""}${text}\n`);

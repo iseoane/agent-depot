@@ -1,5 +1,5 @@
-/** What an action touched: one Skill, App or Package flow. */
-export type ActionKind = "skill" | "app" | "package";
+/** What an action touched: one Skill, App, Package or Agent definition flow. */
+export type ActionKind = "skill" | "app" | "package" | "agent";
 
 /**
  * The state a view shows, by what changes it. Source content is not a kind: it changes only when
@@ -18,6 +18,8 @@ const CHANGED_BY: Record<ActionKind, readonly DataKind[]> = {
   skill: ["skills"],
   app: ["apps"],
   package: ["packages", "skills"],
+  // Installed agents are loaded and kept with the installed Skills.
+  agent: ["skills"],
 };
 
 /**

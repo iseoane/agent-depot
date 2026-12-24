@@ -1110,8 +1110,22 @@ Package git:<source-id>::claude:.#pstack: pstack
 ```
 
 Each component line names a kind, an ownership (`skill-category` or `host-only`),
-an effect and the declared paths. Agent definitions and MCP servers appear as
-`host-only`: Agent Depot reports them and leaves them to the Host.
+an effect and the paths. Agents, MCP servers and hooks appear as `host-only`: Agent
+Depot reports them and leaves them to the Host.
+
+For a Claude plugin, the same lines, in the CLI and the TUI, name what the plugin brings:
+
+- **Agents** (`agents=`): the `.md` files of the plugin's `agents/` folder and its
+  subfolders, or only what the manifest's `agents` key declares. An agent is named by its
+  frontmatter `name`, or else by its file name.
+- **MCP servers** (`servers=`): the names in the plugin's `.mcp.json` and in the
+  manifest's `mcpServers`. Commands, arguments, headers and variable values are not shown.
+- **Hooks** (`events=`): the event names of `hooks/hooks.json` and of the manifest's
+  `hooks`. Their commands are not shown.
+
+A declared file that lies elsewhere is shown by its path. A cached copy made by an
+earlier version lacks these files until it can download them again: meanwhile agents
+are named by their files, and MCP servers and hooks by their file paths.
 
 ### Select, approve and run a lifecycle action
 
@@ -1124,6 +1138,18 @@ one action, so approving `install` does not authorize `update`. `--yes` confirms
 execution and never substitutes for approval. Planning a lifecycle action
 refreshes the selection's Git Source first, so the previewed manifest is the one
 the commands derive from.
+
+For a Claude Package the approval covers the manifests and also the files that hold
+its MCP servers and hooks: the plugin's `.mcp.json` and `hooks/hooks.json`, and every
+file its manifest or marketplace entry declares under `mcpServers` or `hooks`.
+Changing, adding or removing one of them asks for approval again, and the preview
+lists them. Scripts that a hook calls and other files are not covered. Neither is a
+file that only the `plugin.json` of a plugin below a `beta`, `deprecated`,
+`in-progress` or `retired` directory declares; that `plugin.json` itself is. If one of
+these files cannot be read (its contents cannot be downloaded, it is over the size
+limit, its path has a backslash, or it is not a regular file, such as a symbolic
+link), `install`, `update` and `uninstall` are refused with the file and the reason,
+and `package inspect` shows the same reason. `select` and `forget` still work.
 
 ```sh
 # Pi package at the repository root
@@ -1144,8 +1170,8 @@ shows the resolved origin and commit, the descriptor, the component inventory wi
 ownership and effect, every Host command with its executable name, the
 recorded coordinates the action can change (`affects`), the working directory, the
 environment, and any warning. Immediately before execution, Agent Depot re-derives
-the declaration and stops with `stale plan` if the manifest, commit, install
-identity or ordered commands changed since the preview. When the Host already
+the declaration and stops with `stale plan` if the manifest, another file the
+approval covers, commit, install identity or ordered commands changed since the preview. When the Host already
 reports the bundle installed, the plan runs no command and only records the
 selection.
 
@@ -1429,6 +1455,18 @@ directory.
 
 **Catalog behavior.**
 
+- Under each repository the Catalog groups its Packages, Skills, agents and MCP
+  servers. Agents and MCP servers are those the `agent discover` and `mcp discover`
+  commands offer, plus those an installable Package brings; files in other folders
+  and rejected files are not listed. A badge and a line below the list name the
+  Package that brings a row, and such a member is installed only with it. A name
+  offered both loose and by a Package is one row. A Codex or OpenCode agent never
+  merges with a Package's agent. Commands, URLs, arguments and variable values are
+  not shown, and opening the Catalog runs no Host command.
+- `i` installs a loose agent, or adds a loose MCP server to Claude Code. An installed
+  agent leaves the Catalog and the Agents view (`6`) manages it; one whose file is
+  missing stays listed. An MCP server stays listed, because knowing its state takes a
+  Host command.
 - Catalog groups show repository names instead of opaque Git IDs. Catalog and
   Installations start with all groups collapsed. Use Enter or the right arrow to open a
   group. A Catalog filter automatically expands matching Sources.
@@ -1442,7 +1480,7 @@ directory.
 | View | Purpose |
 | --- | --- |
 | 1 Sources | Git Sources (their skills and Packages) and user-owned App recipes in one list, with `skills`/`app` kinds and contextual actions. |
-| 2 Catalog | Available Skills and Packages, plus applicable approved App recipes verified as not installed. App installation has a separate preview and confirmation. Invalid or unapproved recipes remain in Sources; unknown App state is never treated as absence. Host-confirmed installed Packages are hidden; selected-only or unknown-state Packages remain visible. Package-owned Skills keep their existing behavior. |
+| 2 Catalog | Available Skills and Packages, the MCP servers and the not yet installed agents of each Source, plus applicable approved App recipes verified as not installed. App installation has a separate preview and confirmation. Invalid or unapproved recipes remain in Sources; unknown App state is never treated as absence. Host-confirmed installed Packages are hidden; selected-only or unknown-state Packages remain visible. Package-owned Skills keep their existing behavior. |
 | 3 Installations | Confirmed installed Apps, managed Skill installations (user-global and project), Package selections with Host membership and version evidence shown separately, and unmanaged user-global Skills. App installation records remain visible if recipe approval later expires, but recipe actions still require current approval. |
 | 4 Updates | Managed Skills in project and user-global scope, plus user-global installed Apps and Packages with a newer version available. Unknown or unverified Apps are not treated as installed. |
 | 5 Profile | Export or import portable user-global choices. See [Profile workflow](#profile-workflow) for the complete checklist and file-picker steps. |
@@ -1453,7 +1491,7 @@ Keys per view (prompts also accept `Esc` to cancel and `y`/`n` to confirm):
 | View | Keys |
 | --- | --- |
 | Sources | `j`/`k` move through Git Sources and App recipes. `Enter` opens the Catalog for a Git Source or previews/approves an App recipe. Approval does not install the App. `n` adds a Git Source or guides recipe authoring; `r` refreshes Sources or reloads recipe status; `d` removes. `space`/`a` mark Git Sources only. Refresh previews show every selected Source; review every physical row before `y`. `n` cancels. |
-| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip, `o` overwrite or `r` install under a new name before writing anything; `r` checks the name and previews the alias install, and applies only to that Skill. `/` filters and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
+| Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip, `o` overwrite or `r` install under a new name before writing anything; `r` checks the name and previews the alias install, and applies only to that Skill. On a loose agent or MCP server row, `i` installs only that row, never the marked Skills: it refreshes the Source, shows the preview that `agent install` or `mcp install` shows, and writes the agent file or runs the `claude mcp` command only on `y`; `n` or `Esc` cancels. A different agent file already there is replaced only through the overwrite question. On a row that only Packages bring, `i` names the Package to install it with; `space` and `a` mark Skills only. `/` filters by name (and by description for Skills and loose agents) and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
 | Installations | `Enter`/arrows expand and collapse. On user-global rows, `u` starts an App or managed Skill uninstall, or removes an unmanaged Skill; project Skills cannot be removed. `h` or `i` adds Hosts to a user-global Skill installation, and `A` or `Enter` adopts an unmanaged Skill. `space` marks a leaf and `a` marks all visible leaves; bulk actions skip project installations with a reason. On an App row, `u` previews uninstall and `h` selects setup/teardown; changed recipes must be approved again before commands run. On a Package row, `i` previews the frozen install plan and runs it, approving the receipt first when it is missing; `Enter` approves the install declaration only, `U` updates, `u` uninstalls, and `f` forgets the selection record. Each of these opens its own panel, which pages when it is taller than the terminal: arrows or PageUp/PageDown move by a visible page, `j`/`k` by one row, and `Review N of M` with the row window shows where you are. `y` and `n` answer from any page. Package rows are not markable for bulk actions. |
 | Updates | Updates are grouped by Source, with Packages and Skills below each Source and Apps last; every group starts collapsed. `→`/`←` and `Enter` expand and collapse a group, and `←` on a row selects its group. `space` marks an update, or every available update in the highlighted group, even when it is collapsed. `a` marks all available updates, and `t`/`p`/`g` selects all, project, or user-global scope. `u` previews the marked rows from anywhere, and `Enter` on an update row does too; neither applies updates. `r` checks again, and `Enter` or `→`/`←` on the "cannot be checked" line fold or unfold it. In a preview, arrows or PageUp/PageDown move by a visible page and `j`/`k` move one row. Review every row before `y`; `n` cancels. Unknown rows are informational. Packages and Apps are user-global only; Packages need action approval before update execution. |
 | Profile | Press `e` to export or `i` to import. See [Profile workflow](#profile-workflow) for navigation, selection, previews, and cancellation. |

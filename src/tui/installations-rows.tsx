@@ -31,6 +31,7 @@ function PackageDetails({ row }: { readonly row: PackageRow }) {
       <Text color={theme.value}>  available </Text><Text color={row.available === "unknown" ? theme.warning : theme.version}>{row.available}</Text>
       <Text color={theme.warning}>  {status}</Text>
       {row.updateReason === undefined ? null : <Text color={theme.warning}>  {row.updateReason}</Text>}{row.drift === undefined ? null : <Text color={theme.warning}>  drift: {row.drift}</Text>}
+      {row.approvalReason === undefined ? null : <Text color={theme.warning}>  needs approval: {row.approvalReason}</Text>}
     </Text>
   );
 }

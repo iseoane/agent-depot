@@ -17,6 +17,7 @@ import type {
   PackageSelection,
   PackageVersionEvidence,
 } from "./package-model.js";
+import { quoteName } from "./package-model.js";
 import { parsePortableInstallationMethod } from "./project-manifest.js";
 
 /** A plan that cannot be derived safely fails closed with its reason. */
@@ -149,7 +150,7 @@ function assertHostCommand(action: PackageAction, descriptor: BundleDescriptor, 
   }
   if (!isInstallable(descriptor)) {
     throw new PackagePlanError(
-      `The bundle ${JSON.stringify(descriptor.name)} is not installable (${descriptor.warnings.join("; ")})`,
+      `The bundle ${quoteName(descriptor.name)} is not installable (${descriptor.warnings.join("; ")})`,
     );
   }
   if (descriptor.host === "claude" && action !== "uninstall" && selection.version.policy === "fixed") {
@@ -319,7 +320,7 @@ function claudePluginName(input: StepTemplateInput): string {
 function claudeMarketplaceName(input: StepTemplateInput): string {
   if (input.marketplaceName === undefined || input.marketplaceName === "") {
     throw new PackagePlanError(
-      `Naming the marketplace for ${JSON.stringify(claudePluginName(input))} requires the name declared in the Source's .claude-plugin/marketplace.json`,
+      `Naming the marketplace for ${quoteName(claudePluginName(input))} requires the name declared in the Source's .claude-plugin/marketplace.json`,
     );
   }
   return input.marketplaceName;

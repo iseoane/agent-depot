@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -15,7 +16,8 @@ import {
   parsePiPackageManifest,
 } from "../src/package-bundles.js";
 import { DEFERRED_COMPONENT_KINDS, type BundleDescriptor } from "../src/package-model.js";
-import type { SourceContentFile } from "../src/skill-discovery.js";
+import { createSourceContentAccess, type SourceContentFile } from "../src/skill-discovery.js";
+import { describePackageComponent } from "../src/tui/package-rows.js";
 
 async function readFixtureFiles(fixtureName: string): Promise<readonly SourceContentFile[]> {
   const root = path.resolve("tests", "fixtures", "packages", fixtureName);
@@ -296,4 +298,147 @@ test("the marketplace name is read from the marketplace's own manifest", () => {
   assert.equal(claudeMarketplaceName(JSON.stringify({ name: "  " })), undefined);
   assert.equal(claudeMarketplaceName(JSON.stringify({ owner: { name: "Example" } })), undefined);
   assert.throws(() => claudeMarketplaceName("{ not json"), PackageManifestError);
+});
+
+const PLUGIN = "plugins/p";
+
+/** The `p` plugin in a subfolder, with `manifest` added to its name and `files` below its root. */
+function pluginWith(manifest: Record<string, unknown>, files: Readonly<Record<string, string>>): BundleDescriptor {
+  const entries = Object.entries({ ".claude-plugin/plugin.json": JSON.stringify({ name: "p", ...manifest }), ...files })
+    .map(([file, content]) => ({ path: `${PLUGIN}/${file}`, content }));
+  return discoverBundlesInSnapshot(entries)[0]!;
+}
+
+function componentOf(descriptor: BundleDescriptor, kind: string) {
+  return descriptor.components.find((component) => component.kind === kind);
+}
+
+function membersOf(descriptor: BundleDescriptor, kind: string) {
+  return componentOf(descriptor, kind)?.memberNames;
+}
+
+const agentFile = (name: string) => `---\nname: ${name}\ndescription: Helps\ntools:\n  - Read\n---\nBody\n`;
+const inlineServer = { command: "secret-command", args: ["secret-argument"], env: { TOKEN: "secret-value" } };
+
+test("agents in the default folder and its subfolders are named from their frontmatter or their file", () => {
+  const descriptor = pluginWith({}, {
+    "agents/alpha.md": agentFile("alpha-agent"),
+    "agents/deep/beta.md": "---\ndescription: No name\n---\n",
+    "agents/notes.txt": "not an agent",
+  });
+  assert.deepEqual(membersOf(descriptor, "agents"), ["alpha-agent", "beta"]);
+  assert.deepEqual(componentOf(descriptor, "agents")?.paths, [`${PLUGIN}/agents`]);
+  assert.equal(componentOf(descriptor, "agents")?.ownership, "host-only");
+});
+
+test("an agents key replaces the default folder", () => {
+  const descriptor = pluginWith({ agents: ["./custom/one.md", "./agents/alpha.md"] }, {
+    "agents/alpha.md": agentFile("alpha-agent"),
+    "agents/ignored.md": agentFile("ignored"),
+  });
+  assert.deepEqual(membersOf(descriptor, "agents"), ["alpha-agent", "one"]);
+});
+
+test("MCP servers of an inline object and of .mcp.json are named once, and nothing else of them", () => {
+  const descriptor = pluginWith({ mcpServers: { inline: inlineServer, shared: inlineServer } }, {
+    ".mcp.json": JSON.stringify({ mcpServers: { filed: inlineServer, shared: inlineServer } }),
+  });
+  assert.deepEqual(membersOf(descriptor, "mcp-servers"), ["filed", "inline", "shared"]);
+  assert.doesNotMatch(descriptor.components.map(describePackageComponent).join("\n"), /secret/u);
+});
+
+test("MCP servers are read from a file without the wrapper and from a declared list of paths and objects", () => {
+  const flat = pluginWith({}, { ".mcp.json": JSON.stringify({ flat: inlineServer }) });
+  assert.deepEqual(membersOf(flat, "mcp-servers"), ["flat"]);
+  const listed = pluginWith({ mcpServers: ["./.claude-plugin/marketplace.json", { inline: inlineServer }, "./elsewhere.json"] }, {
+    ".claude-plugin/marketplace.json": JSON.stringify({ name: "m", plugins: [], mcpServers: { carried: inlineServer } }),
+  });
+  assert.deepEqual(membersOf(listed, "mcp-servers"), ["carried", "inline"]);
+  assert.ok(componentOf(listed, "mcp-servers")?.paths.includes(`${PLUGIN}/elsewhere.json`));
+});
+
+test("hook events of hooks/hooks.json and of an inline object are named once, without their commands", () => {
+  const event = [{ hooks: [{ type: "command", command: "secret-command" }] }];
+  const descriptor = pluginWith({ hooks: ["./hooks/hooks.json", { PreToolUse: event, Stop: event }] }, {
+    "hooks/hooks.json": JSON.stringify({ description: "d", hooks: { PreToolUse: event, PostToolUse: event } }),
+  });
+  assert.deepEqual(membersOf(descriptor, "hooks"), ["PostToolUse", "PreToolUse", "Stop"]);
+  const line = describePackageComponent(componentOf(descriptor, "hooks")!);
+  assert.match(line, /runs a host process/u);
+  assert.match(line, /PostToolUse, PreToolUse, Stop/u);
+  assert.doesNotMatch(line, /secret/u);
+});
+
+test("a hooks folder without hooks/hooks.json and no declaration is no hooks", () => {
+  const descriptor = pluginWith({}, { "hooks/run.sh": "echo", "agents/a.md": agentFile("a") });
+  assert.deepEqual(membersOf(descriptor, "agents"), ["a"]);
+  assert.equal(componentOf(descriptor, "hooks"), undefined);
+});
+
+test("malformed plugin files add a warning and keep the Package", () => {
+  const descriptor = pluginWith({}, {
+    ".mcp.json": "{nope",
+    "hooks/hooks.json": "[]",
+    "agents/broken.md": "no frontmatter",
+    "agents/quoted.md": "---\nname: \"open\n---\n",
+  });
+  assert.equal(descriptor.name, "p");
+  assert.deepEqual(membersOf(descriptor, "agents"), ["broken", "quoted"]);
+  for (const file of [".mcp.json", "hooks/hooks.json", "agents/broken.md", "agents/quoted.md"]) {
+    assert.ok(descriptor.warnings.some((warning) => warning.includes(`${PLUGIN}/${file}`)), file);
+  }
+});
+
+test("files whose contents are not available name agents from the file and keep the other paths", () => {
+  const missing = (file: string) => ({ path: `${PLUGIN}/${file}`, content: "", unavailable: true as const });
+  const files = [
+    { path: `${PLUGIN}/.claude-plugin/plugin.json`, content: "{\"name\":\"p\"}" },
+    missing("agents/alpha.md"), missing(".mcp.json"), missing("hooks/hooks.json"),
+  ];
+  const descriptor = discoverBundlesInSnapshot(files)[0]!;
+  assert.deepEqual(membersOf(descriptor, "agents"), ["alpha"]);
+  assert.deepEqual(componentOf(descriptor, "mcp-servers")?.paths, [`${PLUGIN}/.mcp.json`]);
+  assert.deepEqual(componentOf(descriptor, "hooks")?.paths, [`${PLUGIN}/hooks/hooks.json`]);
+  assert.deepEqual(descriptor.warnings.filter((warning) => !warning.includes("marketplace binding")), []);
+});
+
+test("the built-in Source reader carries the plugin files of plugin roots only", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-depot-builtin-plugin-"));
+  try {
+    const carried = ["p/.claude-plugin/plugin.json", "p/.mcp.json", "p/agents/deep/a.md", "p/hooks/hooks.json"];
+    for (const file of [...carried, "p/hooks/run.sh", "p/docs/x.md", "other/agents/a.md", "other/hooks/hooks.json", "other/.mcp.json"]) {
+      await mkdir(path.dirname(path.join(root, ...file.split("/"))), { recursive: true });
+      await writeFile(path.join(root, ...file.split("/")), "{}");
+    }
+    const files = await createSourceContentAccess({ builtInRoot: root })
+      .readSnapshot({ id: "builtin:agent-depot", kind: "builtin" } as never);
+    assert.deepEqual(files.map((file) => file.path).sort(), carried);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a hooks file that only lists modules declares no events and is not malformed", () => {
+  const descriptor = pluginWith({}, { "hooks/hooks.json": "{\"modules\":[\"./register.tsx\"]}", "agents/a.md": agentFile("a") });
+  assert.equal(componentOf(descriptor, "hooks"), undefined);
+  assert.deepEqual(descriptor.warnings.filter((warning) => warning.includes("hooks")), []);
+});
+
+test("a folder declared with a trailing slash names the same members as without it", () => {
+  for (const agents of ["./custom", "./custom/"]) {
+    const descriptor = pluginWith({ agents }, { "custom/one.md": agentFile("custom-agent") });
+    assert.deepEqual(membersOf(descriptor, "agents"), ["custom-agent"], agents);
+  }
+  for (const skills of ["./extra", "./extra/"]) {
+    const descriptor = pluginWith({ skills }, { "extra/one/SKILL.md": "---\nname: one\ndescription: One\n---\n" });
+    assert.deepEqual(componentOf(descriptor, "skills")?.skillNames, ["one"], skills);
+  }
+});
+
+test("a marketplace entry whose source ends in a slash finds its plugin", () => {
+  const bundles = discoverBundlesInSnapshot([
+    { path: ".claude-plugin/marketplace.json", content: JSON.stringify({ name: "m", plugins: [{ name: "p", source: "./plugins/p/" }] }) },
+    { path: "plugins/p/.claude-plugin/plugin.json", content: JSON.stringify({ name: "p" }) },
+  ]);
+  assert.deepEqual(bundles.map(({ name, installable, warnings }) => ({ name, installable, warnings })), [{ name: "p", installable: true, warnings: [] }]);
 });

@@ -2,10 +2,11 @@ import { Box } from "ink";
 import { Text } from "./safe-text.js";
 
 import { describeSkills, collisionNotice, HOST_CHOICES, installPreview, nextCollision, SCOPE_CHOICES, type ActionMode, type BatchItem } from "./catalog-actions.js";
-import { packageOwnedSkillNotice, packageOwnerBadge } from "./catalog-ownership.js";
+import { packageMemberNotice, packageOwnedSkillNotice, packageOwnerBadge } from "./catalog-ownership.js";
 import { hasUnmanagedCopy, type InstalledSkills } from "./catalog-installs.js";
 import type { FilterState } from "./catalog-filter.js";
-import { describeRow, singleLine, skillKey, truncateDescription, UNMANAGED_MARKER, type NodeData } from "./catalog-tree.js";
+import { describeRow, memberRowParts, singleLine, skillKey, truncateDescription, UNMANAGED_MARKER, type NodeData } from "./catalog-tree.js";
+import { MemberPreviewPanel } from "./member-install.js";
 import { isPackageMode, PackagePanel } from "./package-actions.js";
 import { BorderPanel, DecisionPrompt, HostChecklist, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry } from "./preview-window.js";
@@ -14,11 +15,13 @@ import type { VisibleRow } from "./tree.js";
 import { theme } from "./theme.js";
 
 /** Scope and counts, the filter line, and why the list may be empty. */
-export function CatalogHeader({ scope, listed, installable, total, appCount, filter }: {
+export function CatalogHeader({ scope, listed, installable, total, membersListed, appCount, filter }: {
   readonly scope: string;
   readonly listed: number;
   readonly installable: number;
   readonly total: number;
+  /** Agents and MCP servers listed, so an empty Skill list does not read as an empty Catalog. */
+  readonly membersListed: number;
   readonly appCount: number;
   readonly filter: FilterState;
 }) {
@@ -30,9 +33,9 @@ export function CatalogHeader({ scope, listed, installable, total, appCount, fil
       {filter.editing || filter.query !== "" ? (
         <Text>Filter: {filter.query}{filter.editing ? "_" : ""}</Text>
       ) : null}
-      {total === 0 ? <Text>No skills</Text> : null}
+      {total === 0 && membersListed === 0 ? <Text>No skills</Text> : null}
       {total > 0 && installable === 0 ? <Text>All skills are installed</Text> : null}
-      {installable > 0 && listed === 0 ? <Text>No matching skills</Text> : null}
+      {installable > 0 && listed === 0 && membersListed === 0 ? <Text>No matching skills</Text> : null}
     </>
   );
 }
@@ -52,6 +55,7 @@ export function CatalogRowLine({ row, selected, marked, installed }: {
       {selected ? "> " : "  "}{"  ".repeat(row.depth)}{data.kind === "skill" ? marked ? "[x] " : "[ ] " : ""}
       {data.kind === "skill" && ownedBy !== undefined
         ? <>{singleLine(data.skill.name)}<Text color={theme.marker}>{"  "}[{packageOwnerBadge(ownedBy)}]</Text>{"  "}{truncateDescription(data.skill.description)}{data.variant === true ? `  (${data.skill.path})` : ""}</>
+        : data.kind === "agent" || data.kind === "mcp" ? memberLabel(data)
         : data.kind === "app" ? `App ${data.row.entry.recipe?.name ?? data.row.entry.file}` : describeRow(row)}
       {data.kind === "app" ? (
         <><Text color={theme.legend}>{"  "}</Text><Text color={data.row.inspection.status === "not installed" ? theme.warning : theme.value}>{data.row.inspection.status}</Text></>
@@ -63,15 +67,29 @@ export function CatalogRowLine({ row, selected, marked, installed }: {
   );
 }
 
-/** Full Package ownership reason for the highlighted Skill, outside the one-line row. */
+/** A function, not a component: the row's `Text` escapes the strings of a fragment, not those a child component renders. */
+function memberLabel(data: Extract<NodeData, { kind: "agent" | "mcp" }>) {
+  const { name, badge, detail } = memberRowParts(data);
+  return <>{name}{badge === "" ? null : <Text color={theme.marker}>{"  "}{badge}</Text>}{detail === "" ? "" : `  ${detail}`}</>;
+}
+
+/** The Package reason shown below the list for a highlighted row, on one logical line, or undefined. */
+export function selectionHelpText(data: NodeData): string | undefined {
+  if (data.kind === "skill") return data.ownedBy === undefined ? undefined : singleLine(packageOwnedSkillNotice(data.ownedBy));
+  if ((data.kind !== "agent" && data.kind !== "mcp") || data.row.packages.length === 0) return undefined;
+  const loose = data.kind === "agent" ? data.row.loose !== undefined : data.row.transport !== undefined;
+  return singleLine(packageMemberNotice(data.row.packages.map((entry) => entry.descriptor), loose));
+}
+
+/** Full Package reason for the highlighted row, outside the one-line row. */
 export function CatalogSelectionHelp({ row, height }: {
   readonly row: VisibleRow<NodeData> | undefined;
   readonly height: number;
 }) {
-  const owner = row?.node.data.kind === "skill" ? row.node.data.ownedBy : undefined;
+  const help = row === undefined ? undefined : selectionHelpText(row.node.data);
   return (
     <Box flexDirection="column" minHeight={height}>
-      {owner === undefined ? null : <Text color={theme.marker}>{packageOwnedSkillNotice(owner)}</Text>}
+      {help === undefined ? null : <Text color={theme.marker}>{help}</Text>}
     </Box>
   );
 }
@@ -88,6 +106,8 @@ export function ActionPanel({ mode }: { readonly mode: ActionMode }) {
   switch (mode.kind) {
     case "browse":
       return null;
+    case "member-preview":
+      return <MemberPreviewPanel mode={mode} />;
     case "host":
       return (
         <BorderPanel title={`Skill selection · ${mode.skills.length} selected`}>
@@ -138,7 +158,7 @@ export function ActionPanel({ mode }: { readonly mode: ActionMode }) {
     }
     case "busy":
       return (
-        <BorderPanel title="Skill install">
+        <BorderPanel title={mode.title ?? "Skill install"}>
           <Working label={mode.label} since={mode.startedAt} />
           {(mode.done ?? []).length > 0 ? <Text color={theme.muted}>{mode.done!.length} finished</Text> : null}
         </BorderPanel>

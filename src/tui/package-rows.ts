@@ -11,6 +11,7 @@ import {
   type PackageSelection,
   type PackageUpdateCheck,
   type PackageVersionEvidence,
+  componentMemberList,
 } from "../package-model.js";
 import type { PackageApprovalStatus } from "../package-state.js";
 
@@ -83,6 +84,7 @@ export interface PackageRow {
   readonly updateReason?: string;
   readonly status: PackageRowStatus;
   readonly drift?: string;
+  readonly approvalReason?: string;
 }
 
 export function packageRow(record: InstalledPackage, inspection: PackageInspection): PackageRow {
@@ -107,6 +109,7 @@ export function packageRow(record: InstalledPackage, inspection: PackageInspecti
     status: packageRowStatus(assessment.status, inspection),
     ...(updateReason === undefined ? {} : { updateReason }),
     ...(inspection.drift === undefined ? {} : { drift: inspection.drift }),
+    ...(inspection.approvalReason === undefined ? {} : { approvalReason: inspection.approvalReason }),
   };
 }
 
@@ -127,7 +130,9 @@ export function describePackageComponent(component: PackageComponent): string {
   const risk = component.effect === "executable" ? "  runs a host process" : "";
   const ownership = component.ownership === "host-only" ? "  host-only: Agent Depot never manages it" : "";
   const paths = component.paths.length === 0 ? "" : `  ${component.paths.join(", ")}`;
-  return `${component.kind}  ${component.ownership}  ${component.effect}${risk}${ownership}${paths}`;
+  const list = componentMemberList(component);
+  const members = list === undefined ? "" : `  ${list}`;
+  return `${component.kind}  ${component.ownership}  ${component.effect}${risk}${ownership}${members}${paths}`;
 }
 
 /** The preview lines of one frozen plan: origin, inventory, argv, blast radius and approval state. */
@@ -141,6 +146,9 @@ export function packagePlanLines(plan: PackageLifecyclePlan, approval: PackageAp
     `Available: ${packageVersionLabel(descriptor.version)}`,
     `Components (${descriptor.components.length}):`,
     ...descriptor.components.map((component) => `  ${describePackageComponent(component)}`),
+    ...(plan.mcpHookFiles === undefined
+      ? []
+      : ["Other files the approval covers:", ...plan.mcpHookFiles.map((file) => `  ${file}`)]),
     ...(plan.commands.length === 0
       ? ["This action runs no host command."]
       : plan.commands.flatMap((command, position) => [

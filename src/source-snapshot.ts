@@ -96,6 +96,7 @@ export function decodeSnapshotBatch(output: Uint8Array, entries: readonly { path
 }
 
 // Default readers share immutable work; injected runners have separate cache domains.
+// A result that lacks contents is not retained, so the next read tries to download them.
 // Only small results are retained (4 MiB of UTF-8 data each), at least eight entries per runner and
 // one per Source it has read, up to sixteen: a scan of all Sources would otherwise evict its own entries.
 export const MIN_SNAPSHOT_ENTRIES = 8;
@@ -118,7 +119,8 @@ export function reuseSourceSnapshot(owner: object, key: string, load: () => Prom
   const capacity = Math.min(Math.max(sources.size, MIN_SNAPSHOT_ENTRIES), MAX_SNAPSHOT_ENTRIES);
   while (cache.size > capacity) cache.delete(cache.keys().next().value!);
   void pending.then(files => {
-    if (files.reduce((size, file) => size + Buffer.byteLength(file.content, "utf8"), 0) > 4 * 1024 * 1024) remove();
+    if (files.some((file) => file.unavailable)
+      || files.reduce((size, file) => size + Buffer.byteLength(file.content, "utf8"), 0) > 4 * 1024 * 1024) remove();
   }, remove);
   return pending;
 }
