@@ -1131,6 +1131,9 @@ const UNREADABLE: readonly (readonly [string, (fixture: Fixture) => Promise<void
     /MCP or hook file "plugins\/p\/\.mcp\.json" of Package "p" cannot be read: it is not a regular file/u],
   ["the plugin manifest is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/.claude-plugin/plugin.json", "../manifest.json"),
     /MCP or hook file "plugins\/p\/\.claude-plugin\/plugin\.json" of Package "p" cannot be read: it is not a regular file/u],
+  ["a declared path has a backslash", (fixture) => publish(fixture, {
+    "plugins/p/.claude-plugin/plugin.json": JSON.stringify({ name: "p", hooks: "./config\\hooks.json" }),
+  }), /file "plugins\/p\/config\\+hooks\.json" of Package "p" cannot be read: its path has a backslash or a control character/u],
   ["a directory above a file is a symbolic link", (fixture) => publishLink(fixture, "plugins/p/hooks", "config"),
     /MCP or hook file "plugins\/p\/hooks\/hooks\.json" of Package "p" cannot be read: "plugins\/p\/hooks" is a symbolic link/u],
   ["a declared path is a directory", (fixture) => publish(fixture, { "plugins/p/config/mcp.json": undefined })
@@ -1175,6 +1178,31 @@ test("a plugin manifest that the snapshot leaves out is covered by the approval"
     await approveAll(packages, selection);
     await publish(fixture, { [manifest]: JSON.stringify({ name: "p", mcpServers: { a: { command: "two" } } }) });
     assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL);
+  });
+});
+
+/** Commits a file by name alone, because some names cannot exist in the working tree of every platform. */
+async function publishByName(fixture: Fixture, file: string, content: string): Promise<void> {
+  const blob = await runProcess("git", ["-C", fixture.upstream, "hash-object", "-w", "--stdin"], { stdin: Buffer.from(content), captureStdout: true });
+  assert.equal(blob.code, 0, blob.stderr);
+  await git(["-C", fixture.upstream, "update-index", "--add", "--cacheinfo", `100644,${blob.stdout.toString("utf8").trim()},${file}`]);
+  await git(["-C", fixture.upstream, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "by name"]);
+  await refresh(fixture.cache, fixture.source);
+}
+
+test("a declared file with an unusual name is covered by the approval", { skip: process.platform === "win32" ? "Windows cannot hold these names" : false }, async () => {
+  await withUpstream(async (fixture) => {
+    await publish(fixture, {
+      ".claude-plugin/marketplace.json": JSON.stringify({ name: "market", plugins: [{ name: "p", source: "./" }] }),
+      ".claude-plugin/plugin.json": JSON.stringify({ name: "p", hooks: [":odd.json", "./x://y.json", "./spaced.json "] }),
+    });
+    const packages = claudeOperations(fixture);
+    const selection = claudePackage(fixture, "p");
+    for (const file of [":odd.json", "x:/y.json", "spaced.json ", "spaced.json"]) {
+      await approveAll(packages, selection);
+      await publishByName(fixture, file, "{}\n");
+      assert.deepEqual(await approvals(packages, selection), NEEDS_APPROVAL, JSON.stringify(file));
+    }
   });
 });
 
