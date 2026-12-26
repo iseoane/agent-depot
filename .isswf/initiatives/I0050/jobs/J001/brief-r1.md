@@ -24,15 +24,14 @@ The operator has many Git Sources and wants to group them by purpose. After this
 1. **File.** `source-categories.json` beside `sources.json`, never a field in `sources.json`: `parseState` and `parseGitSource` refuse unknown fields (`src/source-state.ts:66`, `src/source-state.ts:128`), so an earlier version could not read it. Shape: `version: 1`, an ordered list of category names, and the category of each Source by Source id. Its path comes from the directory of the injected `stateStore.path` (`src/sources.ts:177`), so a test with its own state never reaches the real file.
 2. **Module.** A new core module `src/source-categories.ts`, registered in the `core` zone of `.fallowrc.json`: the store, name validation, and one pure function that groups Sources by category (list order, only categories that have a listed Source, uncategorized last). The CLI list and both TUI views share that function.
 3. **Operations.** Optional members of `SourceOperations` (`src/sources.ts:115`), so existing fakes and embedders behave as today: read; assign one category to several Sources; clear several Sources; rename; remove. `withRefreshSession` (`src/source-refresh-session.ts:275`) spreads the operations, so confirm they reach the TUI; if `this` is lost there, bind them.
-4. **Starter list.** A missing file means these ten categories, in this order, and no assignment. Each has a description that helps to choose:
-   - Workflows: complete working methods for coding agents.
+4. **Starter list.** A missing file means these nine categories, in this order, and no assignment. Each has a description that helps to choose:
    - Development: code generation, repository analysis, tests, debugging, frontend, backend and mobile.
    - DevOps and infrastructure: deployment, containers, environment automation, databases and systems.
    - Data and analytics: dataset cleaning, queries, visualization, metrics and reports.
    - Research: search backed by sources, document analysis and conclusions.
    - Writing and content: texts, summaries, technical documentation, copywriting and multimedia.
    - UI/UX design: interfaces, visual systems, diagrams and creative work.
-   - Productivity and automation: connecting tools, task management and repetitive work.
+   - Productivity and automation: working methods for agents, connecting tools, task management and repetitive work.
    - Business and marketing: strategy, SEO, customer support, CRM and communications.
    - Security and compliance: code and configuration audits, risk detection and regulations.
 
@@ -106,7 +105,7 @@ Coverage: the new tests cover every criterion; no E2E journey does, because the 
 - Tests use temporary directories and inject their state paths. No test uses the network, the real cache or the real state.
 
 ## Dependencies, risks, pending decisions
-No dependency. Risks: lost state under concurrent writers (points 6 and 7) and a new state file on Windows, so the coordinator requires the Windows CI job on this branch before integration. No pending decision; the operator may still drop Workflows from the starter list.
+No dependency. Risks: lost state under concurrent writers (points 6 and 7) and a new state file on Windows, so the coordinator requires the Windows CI job on this branch before integration. No pending decision.
 `.isswf/project-setup.md` has no Start recipe; the CLI is exercised by its tests through `runCli`.
 
 ## Methodology
