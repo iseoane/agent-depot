@@ -313,7 +313,7 @@ test("after adding a repository the picker opens for it and Esc leaves it uncate
   const picker = await waitForFrame(view.lastFrame, /Category for example\/four/);
   assert.match(picker, new RegExp(`Added Git Source: ${four.id}`));
   view.stdin.write(ESC);
-  const frame = await waitForFrame(view.lastFrame, /four\.git/);
+  const frame = await waitForFrame(view.lastFrame, /builtin:agent-depot/);
   assert.match(frame, new RegExp(`Added Git Source: ${four.id}`));
   assert.deepEqual(listed(frame), ["one", "four"]);
   assert.deepEqual(h.assigned(), {});

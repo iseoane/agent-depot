@@ -205,6 +205,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     try {
       const loaded = await loadSources(operations);
       if (mounted.current) setState({ status: "ready", ...loaded });
+      return loaded;
     } catch (error) {
       if (mounted.current) setState({ status: "error", message: errorText(error) });
     }
@@ -277,7 +278,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   };
 
   /** Runs a mutating action in the busy mode, reports its outcome, if it has one, and reloads the list. */
-  const run = async (label: string, action: () => Promise<string | Message | undefined>, next: () => ModeEvent = () => ({ type: "done" })) => {
+  const run = async (label: string, action: () => Promise<string | Message | undefined>, next: (loaded: Loaded | undefined) => ModeEvent = () => ({ type: "done" })) => {
     dispatch({ type: "busy", label, startedAt: Date.now() });
     setMessage(undefined);
     let outcome: Message | undefined;
@@ -289,8 +290,8 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     }
     if (!mounted.current) return;
     setMessage(outcome);
-    await reload();
-    if (mounted.current) dispatch(next());
+    const loaded = await reload();
+    if (mounted.current) dispatch(next(loaded));
   };
 
   /** Marks the given ids, or unmarks them all when every one is already marked. */
@@ -315,6 +316,27 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     // Pins the highlight to its row's id, so it follows the Source when its group changes.
     select(resolveIndex(rowsRef.current, selectionRef.current));
     dispatch({ type: "category", pick: openCategoryPick(targets, categories.state.categories, categories.state.assignments) });
+  };
+
+  /** Registers a Git Source and, when it is new and has no category, asks for one. */
+  const addSource = (url: string) => {
+    const known = new Set(sourcesRef.current.map((source) => source.id));
+    let added: GitSource | undefined;
+    let notice = "";
+    void run("Adding Git Source…", async () => {
+      const source = await operations.addGitSource(url);
+      notice = `Added Git Source: ${source.id}`;
+      if (!known.has(source.id)) added = source;
+      return notice;
+    }, (loaded) => {
+      const state = loaded?.categories.state;
+      if (!added || !state || !operations.assignSourceCategory || !operations.clearSourceCategories || state.assignments.has(added.id)) {
+        return { type: "done" };
+      }
+      // Pins the highlight to its row's id, so it stays there when the choice regroups the list.
+      setSelection({ id: rowsRef.current[resolveIndex(rowsRef.current, selectionRef.current)]?.id, index: selectionRef.current.index });
+      return { type: "category", pick: openCategoryPick([added], state.categories, state.assignments, notice) };
+    });
   };
 
   const applyPick = (pick: CategoryPick, category: string | undefined) => {
@@ -384,7 +406,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       else if (key.return) {
         const url = typed.current.trim();
         if (url === "") return;
-        void run("Adding Git Source…", async () => `Added Git Source: ${(await operations.addGitSource(url)).id}`);
+        addSource(url);
       } else if (key.backspace || key.delete) {
         typed.current = typed.current.slice(0, -1);
         dispatch({ type: "edit", value: typed.current });
