@@ -12,6 +12,7 @@ import { rowStyle, theme } from "./theme.js";
 import { computeWindow, pageStep, useListHeight } from "./window.js";
 import { isYes, useKeys } from "./keys.js";
 import type { TuiEnvironment } from "./environment.js";
+import { sourceListLayout } from "./sources-lines.js";
 import { groupRecipeRows, useSourcesRecipes, type RecipeGroup } from "./sources-recipes.js";
 import { BorderPanel, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./preview-window.js";
@@ -223,9 +224,11 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       return row?.kind === "app" ? row.group.primary.entry.file : undefined;
     },
   });
+  const apps = groupRecipeRows(recipes.rows);
+  const layout = sourceListLayout(sources, apps.length);
   const rows: readonly SourceRow[] = [
-    ...sources.map((source): SourceRow => ({ id: source.id, kind: "skills", source })),
-    ...groupRecipeRows(recipes.rows).map((group): SourceRow => ({ id: `recipe:${group.primary.entry.file}`, kind: "app", group })),
+    ...layout.sources.map((source): SourceRow => ({ id: source.id, kind: "skills", source })),
+    ...apps.map((group): SourceRow => ({ id: `recipe:${group.primary.entry.file}`, kind: "app", group })),
   ];
   rowsRef.current = rows;
   const selected = resolveIndex(rows, selection);
@@ -398,7 +401,8 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   if (state.status === "loading") return <BorderPanel title="Sources"><Working label="Loading sources…" since={state.startedAt} /></BorderPanel>;
   if (state.status === "error") return <BorderPanel title="Source error"><Text color={theme.error}>{state.message}</Text></BorderPanel>;
 
-  const window = computeWindow(rows.length, selected, height);
+  const selectedLine = layout.lines.findIndex((line) => line.kind === "row" && line.index === selected);
+  const window = computeWindow(layout.lines.length, selectedLine, height);
   const now = refreshSession?.now() ?? 0;
   const selectedRefresh = selectedRow?.kind === "skills" ? refreshStates.get(selectedRow.source.id) : undefined;
   if (mode.kind === "confirm") return <Prompt mode={mode} previewGeometry={previewGeometry} />;
@@ -409,8 +413,10 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       <Text color={theme.muted}>{"      "}ID  KIND  LOCATION / STATUS</Text>
       {builtin ? <Text>{"    "}<Text color={theme.value}>{builtin.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>skills</Text><Text color={theme.legend}>  </Text><Text color={theme.warning}>included</Text></Text> : null}
       {rows.length === 0 && recipes.loadingSince === undefined ? <Text>No sources or App recipes · n to add</Text> : null}
-      {rows.slice(window.start, window.end).map((row, offset) => {
-        const index = window.start + offset;
+      {layout.lines.slice(window.start, window.end).map((line) => {
+        if (line.kind === "header") return <Text key={line.text} color={theme.title} wrap="truncate-end">{line.text}</Text>;
+        const index = line.index;
+        const row = rows[index]!;
         const id = row.kind === "skills" ? row.source.id : row.group.primary.entry.recipe?.name ?? row.group.primary.entry.file.split(/[\\/]/u).pop();
         return (
           <Text key={row.id} {...rowStyle(index === selected)}>
