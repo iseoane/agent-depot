@@ -295,3 +295,41 @@ test("category and Skill names with control characters and line breaks stay on o
   assert.ok(!picker.includes("\u001B[2J"), JSON.stringify(picker));
   view.unmount();
 });
+
+async function addRepository(view: View, url: string) {
+  view.stdin.write("n");
+  await waitForFrame(view.lastFrame, /Add: 1 Git Source/);
+  view.stdin.write("1");
+  await waitForFrame(view.lastFrame, /URL:/);
+  view.stdin.write(url);
+  await waitForFrame(view.lastFrame, (frame) => frame.includes(`URL: ${url}`));
+  view.stdin.write("\r");
+}
+
+test("after adding a repository the picker opens for it and Esc leaves it uncategorized", async () => {
+  const h = harness([one]);
+  const view = await open(h.operations);
+  await addRepository(view, four.url);
+  const picker = await waitForFrame(view.lastFrame, /Category for example\/four/);
+  assert.match(picker, new RegExp(`Added Git Source: ${four.id}`));
+  view.stdin.write(ESC);
+  const frame = await waitForFrame(view.lastFrame, /four\.git/);
+  assert.match(frame, new RegExp(`Added Git Source: ${four.id}`));
+  assert.deepEqual(listed(frame), ["one", "four"]);
+  assert.deepEqual(h.assigned(), {});
+  view.unmount();
+});
+
+for (const [when, h] of [
+  ["it already has a category", harness([one], state([[four, "Research"]]))],
+  ["categories are not available", harness([one], state(), { readSourceCategories: undefined })],
+] as const) {
+  test(`after adding a repository no picker opens when ${when}`, async () => {
+    const view = await open(h.operations);
+    await addRepository(view, four.url);
+    const frame = await waitForFrame(view.lastFrame, /Source action · complete/);
+    assert.doesNotMatch(frame, /Category for/);
+    assert.match(frame, /four\.git/);
+    view.unmount();
+  });
+}
