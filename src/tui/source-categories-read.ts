@@ -1,8 +1,6 @@
-import { escapeControlText } from "../control-text.js";
 import type { SourceCategories } from "../source-categories.js";
 import type { SourceOperations } from "../sources.js";
 import { singleLine } from "./catalog-tree.js";
-import { wrapText } from "./text-wrap.js";
 
 /** Neither member when the operations have no categories. */
 export type CategoriesRead = { readonly state?: SourceCategories; readonly error?: string };
@@ -17,7 +15,7 @@ export async function readCategories(operations: SourceOperations): Promise<Cate
   }
 }
 
-/** The warning of a failed read, one entry per terminal row so a list can give up exactly those rows. */
-export function categoriesWarning(error: string | undefined, columns: number): readonly string[] {
-  return error === undefined ? [] : wrapText(escapeControlText(singleLine(`Categories unavailable: ${error}`)), columns || 80);
+/** The warning of a failed read, on one logical line. */
+export function categoriesWarning(error: string | undefined): readonly string[] {
+  return error === undefined ? [] : [singleLine(`Categories unavailable: ${error}`)];
 }

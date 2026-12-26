@@ -15,9 +15,10 @@ import type { TuiEnvironment } from "./environment.js";
 import { pageToRow, sourceListLayout, type SourceListLine } from "./sources-lines.js";
 import { CategoryPicker, categoryPickKey, openCategoryPick, usePickerHeight, type CategoryPick } from "./sources-category-picker.js";
 import { singleLine } from "./catalog-tree.js";
+import { textRows } from "./text-wrap.js";
 import { categoriesWarning, readCategories, type CategoriesRead } from "./source-categories-read.js";
 import { groupRecipeRows, useSourcesRecipes, type RecipeGroup } from "./sources-recipes.js";
-import { BorderPanel, PagedPreview, Working } from "./panel-parts.js";
+import { BorderPanel, PagedPreview, RESULT_CHROME_ROWS, ResultPanel, useResultFit, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./preview-window.js";
 import { movePreviewCursor } from "./mode-keys.js";
 import { animationEnabled, formatElapsed } from "./working-model.js";
@@ -163,6 +164,9 @@ function confirmPreview(mode: Extract<Mode, { kind: "confirm" }>): { readonly li
     : { lines: removeSourcePreviewLines(mode.source, mode.copy), chrome: REMOVE_SOURCE_CHROME };
 }
 
+/** Rows of a result with one line of text, which the reserve of the list holds. */
+const ONE_ROW_RESULT = RESULT_CHROME_ROWS + 1;
+
 export function SourcesView({ operations, onCapturingChange, onOpenCatalog, listHeight, environment, onHintsChange, refreshSession }: SourcesViewProps) {
   const refreshStates = useRefreshStates(refreshSession);
   const { rows: terminalRows, columns } = useWindowSize();
@@ -264,8 +268,8 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   rowsRef.current = rows;
   linesRef.current = layout.lines;
   // Wrapped here so the list gives up exactly the rows the warning takes.
-  const warning = categoriesWarning(categories.error, columns);
-  const listRows = Math.max(height - warning.length, 1);
+  const warning = categoriesWarning(categories.error).flatMap((text) => textRows(text, columns || 80));
+  const { height: listRows, maxMessageRows } = useResultFit(message?.text, Math.max(height - warning.length, 1), ONE_ROW_RESULT);
   const selected = resolveIndex(rows, selection);
   const selectedRow = rows[selected];
   const hints = mode.kind === "confirm"
@@ -516,8 +520,8 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   return (
     <Box flexDirection="column">
       {warning.map((line, position) => <PreEscapedText key={position} color={theme.warning} wrap="truncate-end">{line}</PreEscapedText>)}
-      <Text color={theme.muted}>{"      "}ID  KIND  LOCATION / STATUS</Text>
-      {builtin ? <Text>{"    "}<Text color={theme.value}>{builtin.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>skills</Text><Text color={theme.legend}>  </Text><Text color={theme.warning}>included</Text></Text> : null}
+      <Text color={theme.muted} wrap="truncate-end">{"      "}ID  KIND  LOCATION / STATUS</Text>
+      {builtin ? <Text wrap="truncate-end">{"    "}<Text color={theme.value}>{builtin.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>skills</Text><Text color={theme.legend}>  </Text><Text color={theme.warning}>included</Text></Text> : null}
       {rows.length === 0 && recipes.loadingSince === undefined ? <Text>No sources or App recipes · n to add</Text> : null}
       {layout.lines.slice(window.start, window.end).map((line, offset) => {
         if (line.kind === "header") return <Text key={`header:${window.start + offset}`} color={theme.title} wrap="truncate-end">{line.text}</Text>;
@@ -561,11 +565,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
         ? <Working label="Loading App recipes…" since={recipes.loadingSince} /> : null}
       {recipes.panel}
       <Prompt mode={mode} />
-      {message ? (
-        <BorderPanel title={message.kind === "error" ? "Source action · failed" : "Source action · complete"}>
-          <Text color={message.kind === "error" ? theme.error : theme.success}>{message.text}</Text>
-        </BorderPanel>
-      ) : null}
+      {message ? <ResultPanel title="Source action" message={message} maxRows={maxMessageRows} /> : null}
     </Box>
   );
 }

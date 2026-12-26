@@ -1,5 +1,5 @@
 import { Box, useApp, useWindowSize } from "ink";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AGENT_DEPOT_PACKAGE_VERSION } from "../project-manifest.js";
@@ -13,9 +13,11 @@ import { headerTabRows, TABS, type ViewName } from "./header-layout.js";
 import { useKeys } from "./keys.js";
 import { ProfileView } from "./profile-view.js";
 import { SourcesView, sourceRowHints } from "./sources-view.js";
+import { textRows } from "./text-wrap.js";
 import { theme } from "./theme.js";
 import { UpdatesView } from "./updates-view.js";
 import { createViewRetention, invalidateRetention, watchSourceRefreshes } from "./view-retention.js";
+import { FooterRows } from "./window.js";
 
 export interface AppProps {
   /** Source operations the views call directly; injectable for tests. */
@@ -141,6 +143,11 @@ export function App({ operations: plainOperations, environment: plainEnvironment
     else if (input === "6") showView("agents");
   });
 
+  const hints = capturing
+    ? columns < 64 ? "Enter submit · Esc cancel" : "Enter submit · Esc cancel · y/n confirm · space toggle"
+    : view === "sources" ? sourcesHints : hintsOf(view, catalogSourceId !== undefined);
+  const hintRows = textRows(hints, columns || 80);
+
   return (
     <Box flexDirection="column" height={rows}>
       <Header view={view} columns={columns} />
@@ -171,18 +178,18 @@ export function App({ operations: plainOperations, environment: plainEnvironment
         ) : view === "updates" ? (
           <UpdatesView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
         ) : (
-          <CatalogView
-            operations={operations}
-            sourceId={catalogSourceId}
-            environment={environment}
-            onCapturingChange={onCapturingChange}
-            retention={retention}
-          />
+          <FooterRows.Provider value={hintRows.length}>
+            <CatalogView
+              operations={operations}
+              sourceId={catalogSourceId}
+              environment={environment}
+              onCapturingChange={onCapturingChange}
+              retention={retention}
+            />
+          </FooterRows.Provider>
         )}
       </Box>
-      <Text color={theme.muted}>{capturing
-        ? columns < 64 ? "Enter submit · Esc cancel" : "Enter submit · Esc cancel · y/n confirm · space toggle"
-        : view === "sources" ? sourcesHints : hintsOf(view, catalogSourceId !== undefined)}</Text>
+      {hintRows.map((row, position) => <PreEscapedText key={position} color={theme.muted}>{row}</PreEscapedText>)}
     </Box>
   );
 }

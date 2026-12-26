@@ -1,4 +1,4 @@
-import { Box } from "ink";
+import { Box, useWindowSize } from "ink";
 import { PreEscapedText, Text } from "./safe-text.js";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -7,6 +7,8 @@ import type { ProjectHost } from "../project-manifest.js";
 import { theme } from "./theme.js";
 import type { StyledLine } from "./preview-render.js";
 import { sliceSpans, type PreviewFooterRole, type PreviewViewport } from "./preview-window.js";
+import { elideMiddle, textRows } from "./text-wrap.js";
+import { DEFAULT_MINIMUM_ROWS } from "./window.js";
 import { animationEnabled, formatElapsed, SPINNER_FRAMES, SPINNER_TICK_MS, STATIC_GLYPH } from "./working-model.js";
 
 /** A titled, color-independent boundary for a focused interaction or result. */
@@ -206,21 +208,62 @@ export function PreviewLines({ lines }: { readonly lines: readonly string[] }) {
     <PreviewLine key={position} line={escapeControlText(line)} position={position} />)}</>;
 }
 
+/** Columns a panel leaves to its text: two borders and their padding. */
+export const PANEL_CHROME_COLUMNS = 4;
+/** Rows of a result besides its text: two borders and the title. */
+export const RESULT_CHROME_ROWS = 3;
+/** A result keeps this many rows of text on any terminal: with fewer it would say nothing. */
+export const MINIMUM_RESULT_ROWS = 4;
+
+export interface Result {
+  readonly kind: "ok" | "error";
+  readonly text: string;
+}
+
+/** The last result of a view. Of one longer than `maxRows` the middle is left out. */
+export function ResultPanel({ title, message, maxRows = Infinity }: {
+  readonly title: string;
+  readonly message: Result;
+  readonly maxRows?: number;
+}) {
+  const width = (useWindowSize().columns || 80) - PANEL_CHROME_COLUMNS;
+  return (
+    <BorderPanel title={`${title} · ${message.kind === "error" ? "failed" : "complete"}`}>
+      {elideMiddle(textRows(message.text, width), maxRows, width).map((row, position) =>
+        <PreEscapedText key={position} color={message.kind === "error" ? theme.error : theme.success}>{row}</PreEscapedText>)}
+    </BorderPanel>
+  );
+}
+
+/**
+ * Takes the rows of a result from a list of `height` rows, down to the minimum of a list, and says how many are left for its text.
+ * `reserved` are the rows the view already keeps for a result.
+ */
+export function useResultFit(text: string | undefined, height: number, reserved = 0): { readonly height: number; readonly maxMessageRows: number } {
+  const width = (useWindowSize().columns || 80) - PANEL_CHROME_COLUMNS;
+  const minimum = Math.min(height, DEFAULT_MINIMUM_ROWS);
+  const maxMessageRows = Math.max(height + reserved - minimum - RESULT_CHROME_ROWS, MINIMUM_RESULT_ROWS);
+  const used = text === undefined ? 0 : RESULT_CHROME_ROWS + Math.min(textRows(text, width).length, maxMessageRows);
+  return { height: Math.max(height - Math.max(used - reserved, 0), minimum), maxMessageRows };
+}
+
+/** A step of an action, which owns the view, and why its last key did nothing, such as a step that needs a choice. */
+export function StepPanel({ message, children }: { readonly message: Result | undefined; readonly children: ReactNode }) {
+  return <Box flexDirection="column">{children}{message ? <ResultPanel title="Result" message={message} /> : null}</Box>;
+}
+
 /** Under a list: the window indicator, how many items are marked, and the last result. */
-export function ListFooter({ indicator, selectedCount, message }: {
+export function ListFooter({ indicator, selectedCount, message, maxMessageRows }: {
   readonly indicator: string | undefined;
   readonly selectedCount: number;
-  readonly message: { readonly kind: "ok" | "error"; readonly text: string } | undefined;
+  readonly message: Result | undefined;
+  readonly maxMessageRows?: number;
 }) {
   return (
     <>
       {indicator ? <Text color={theme.muted}>{indicator}</Text> : null}
       {selectedCount > 0 ? <Text color={theme.muted}>{selectedCount} selected</Text> : null}
-      {message ? (
-        <BorderPanel title={message.kind === "error" ? "Result · failed" : "Result · complete"}>
-          <Text color={message.kind === "error" ? theme.error : theme.success}>{message.text}</Text>
-        </BorderPanel>
-      ) : null}
+      {message ? <ResultPanel title="Result" message={message} maxRows={maxMessageRows} /> : null}
     </>
   );
 }

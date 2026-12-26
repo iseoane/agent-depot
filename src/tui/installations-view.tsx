@@ -15,10 +15,10 @@ import { handleAdoptionKey, startAdoption, type AdoptionContext } from "./adopti
 import { handleBrowseKey, type BrowseContext } from "./installations-browse.js";
 import { handleManageKey, isPagedConfirmMode, type ManageContext, type ManageMessage } from "./manage-actions.js";
 import { PagedConfirmPanel } from "./manage-panel.js";
-import { AdoptionConfirmPanel, ModePanel } from "./installations-panel.js";
+import { ModePanel } from "./installations-panel.js";
 import { TreeRowLine } from "./installations-rows.js";
 import { buildTree, leavesOf, markersOf, type NodeData } from "./installations-tree.js";
-import { ListFooter, Working } from "./panel-parts.js";
+import { ListFooter, StepPanel, useResultFit, Working } from "./panel-parts.js";
 import { useTreeNavigation } from "./tree-navigation.js";
 import { defaultExpanded } from "./tree.js";
 import { theme } from "./theme.js";
@@ -52,7 +52,6 @@ type LoadState =
 
 export function InstallationsView({ operations, environment, onCapturingChange, listHeight, retention }: InstallationsViewProps) {
   const previewGeometry = usePreviewGeometry();
-  const height = useListHeight(listHeight, 7);
   const env = environment ?? NO_ENVIRONMENT;
   const apps = useMemo(() => createAppOperations({ homeDirectory: env.homeDirectory, ...env.appEnvironment }), [env]);
   const packages = useMemo(() => packageOperationsOf(env), [env]);
@@ -70,6 +69,8 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
   const marks = useMarks();
   const mounted = useMounted();
   const [message, setMessage] = useState<ViewMessage | undefined>();
+  // Below the list: the window indicator, the marks, the marked Apps and the legend; above or below it, one status line.
+  const { height, maxMessageRows } = useResultFit(message?.text, useListHeight(listHeight, 5));
 
   const setMode = (next: InstallationsMode) => {
     modeRef.current = next;
@@ -240,10 +241,10 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
   if (state.status === "loading") return <Working label="Loading installations…" since={loadingSince} />;
   if (state.status === "error") return <Text color={theme.error}>Error: {state.message}</Text>;
   if (isAppMode(mode)) return <AppPanel mode={mode} />;
-  // A paged declaration owns the view: rows of the tree above it would not be counted in its height.
+  // The panel of an action owns the view: rows of the tree above it would push its choices off a short terminal.
   if (isPackageMode(mode)) return <PackagePanel mode={mode} />;
   if (isPagedConfirmMode(mode)) return <PagedConfirmPanel mode={mode} />;
-  if (mode.kind === "confirm" && mode.adoption.verdict.adoptable) return <AdoptionConfirmPanel mode={mode} />;
+  if (mode.kind !== "browse") return <StepPanel message={message}><ModePanel mode={mode} /></StepPanel>;
   const ready = state.data;
   const window = computeWindow(rows.length, index, height);
   const listed = rows.slice(window.start, window.end);
@@ -255,19 +256,17 @@ export function InstallationsView({ operations, environment, onCapturingChange, 
 
   return (
     <Box flexDirection="column">
-      {/* While an action runs its own busy panel is the one indicator. */}
-      {refreshingSince !== undefined && mode.kind === "browse" ? <Working label="Refreshing installations…" since={refreshingSince} /> : null}
+      {refreshingSince !== undefined ? <Working label="Refreshing installations…" since={refreshingSince} /> : null}
       {ready.global === undefined ? <Text>User-global installations are not supported by the configured operations</Text> : null}
       {ready.projectError === undefined ? null : <Text color={theme.error}>Error: {ready.projectError}</Text>}
       {listed.map((row, offset) => (
         <TreeRowLine key={row.node.id} row={row} selected={window.start + offset === index} marked={marks.marked.has(row.node.id)} />
       ))}
-      <ListFooter indicator={window.indicator} selectedCount={selectedCount} message={message} />
+      <ListFooter indicator={window.indicator} selectedCount={selectedCount} message={message} maxMessageRows={maxMessageRows} />
       {markedApps > 0 ? <Text color={theme.muted}>{markedApps} Apps marked</Text> : null}
       {legendNeeded ? <Text color={theme.muted}>{LEGEND}</Text> : null}
-      {checkingSince !== undefined && refreshingSince === undefined && mode.kind === "browse"
+      {checkingSince !== undefined && refreshingSince === undefined
         ? <Working label="Checking App status…" since={checkingSince} /> : null}
-      <ModePanel mode={mode} />
     </Box>
   );
 }

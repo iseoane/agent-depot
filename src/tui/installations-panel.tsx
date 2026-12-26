@@ -10,7 +10,7 @@ import { usePreviewGeometry } from "./preview-window.js";
 import { theme } from "./theme.js";
 
 /** An adoptable preview with the shared footer; the view shows it alone so no tree rows count against its height. */
-export function AdoptionConfirmPanel({ mode }: { readonly mode: Extract<InstallationsMode, { readonly kind: "confirm" }> }) {
+function AdoptionConfirmPanel({ mode }: { readonly mode: Extract<InstallationsMode, { readonly kind: "confirm" }> }) {
   const { lines, chrome } = adoptionPreview(mode);
   return <PagedPreview lines={lines} viewport={usePreviewGeometry()(lines, mode.cursor, chrome)} />;
 }

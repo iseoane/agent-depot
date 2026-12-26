@@ -1,4 +1,4 @@
-import { Box } from "ink";
+import { Box, useWindowSize } from "ink";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { AgentCandidate, AgentDiscovery } from "../agent-discovery.js";
@@ -12,9 +12,10 @@ import { errorText } from "./batch.js";
 import { useKeys } from "./keys.js";
 import { handleMemberPreviewKey, MemberPreviewPanel, startAgentInstall, type MemberInstallHost, type MemberPreviewMode } from "./member-install.js";
 import { answerPaged, moveCursor } from "./mode-keys.js";
-import { BorderPanel, ListFooter, PagedPreview, Working } from "./panel-parts.js";
+import { BorderPanel, ListFooter, PagedPreview, PANEL_CHROME_COLUMNS, useResultFit, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome } from "./preview-window.js";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
+import { textRows } from "./text-wrap.js";
 import { rowStyle, theme } from "./theme.js";
 import { useMirrored, useMounted, type ViewMessage } from "./view-state.js";
 import { computeWindow, useListHeight } from "./window.js";
@@ -84,7 +85,11 @@ export function AgentsView({ operations, environment = {}, onCapturingChange, li
   const [loaded, setLoaded] = useState<Loaded | undefined>(undefined);
   const [cursor, cursorRef, cursorTo] = useMirrored(0);
   const [message, setMessage] = useState<ViewMessage | undefined>(undefined);
-  const height = useListHeight(listHeight, 5);
+  const { columns } = useWindowSize();
+  const unsupported = (loaded?.discovery.unsupportedHosts ?? [])
+    .flatMap(({ host, reason }) => textRows(`Unsupported host ${host}: ${reason}`, (columns || 80) - PANEL_CHROME_COLUMNS));
+  // The panel, its title and its hints, the window indicator and the busy line.
+  const { height, maxMessageRows } = useResultFit(message?.text, useListHeight(listHeight, 6 + unsupported.length));
 
   const load = useCallback(async () => {
     try {
@@ -185,12 +190,11 @@ export function AgentsView({ operations, environment = {}, onCapturingChange, li
               {index === cursor ? "> " : "  "}{rowLabel(row)}
             </Text>;
           })}
-        {loaded?.discovery.unsupportedHosts.map((unsupported) =>
-          <Text key={unsupported.host} color={theme.muted}>Unsupported host {unsupported.host}: {unsupported.reason}</Text>)}
+        {unsupported.map((row, position) => <PreEscapedText key={position} color={theme.muted}>{row}</PreEscapedText>)}
         <Text color={theme.legend}>j/k move · i install · u remove · r reload</Text>
       </BorderPanel>
       {mode.kind === "busy" ? <Working label={mode.label} since={mode.startedAt} /> : null}
-      <ListFooter indicator={window.indicator} selectedCount={0} message={message} />
+      <ListFooter indicator={window.indicator} selectedCount={0} message={message} maxMessageRows={maxMessageRows} />
     </Box>
   );
 }

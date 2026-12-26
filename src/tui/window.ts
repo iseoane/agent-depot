@@ -1,4 +1,5 @@
 import { useWindowSize } from "ink";
+import { createContext, useContext } from "react";
 
 import { headerTabRowCount } from "./header-layout.js";
 
@@ -6,7 +7,10 @@ import { headerTabRowCount } from "./header-layout.js";
 export const FALLBACK_TERMINAL_ROWS = 24;
 /** Header borders, title, one tab row and footer; extra tab rows are added per terminal width. */
 export const APP_CHROME_ROWS = 5;
-const DEFAULT_MINIMUM_ROWS = 3;
+export const DEFAULT_MINIMUM_ROWS = 3;
+
+/** Rows the key hints of the App take; `APP_CHROME_ROWS` counts one of them. */
+export const FooterRows = createContext(1);
 
 export interface ListWindow {
   /** Index of the first rendered row. */
@@ -41,4 +45,9 @@ export function useListHeight(override: number | undefined, reserved: number, mi
   if (override !== undefined) return Math.max(override, 1);
   const chromeRows = APP_CHROME_ROWS + headerTabRowCount(Math.max(columns - 4, 1)) - 1;
   return Math.max((rows || FALLBACK_TERMINAL_ROWS) - chromeRows - reserved, minimumRows);
+}
+
+/** Rows of a whole view inside the App: everything between its header and its key hints. */
+export function useViewRows(): number {
+  return useListHeight(undefined, useContext(FooterRows) - 1);
 }
