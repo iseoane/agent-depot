@@ -893,9 +893,9 @@ test("Updates fits the screen with a full list, a failed refresh and unfolded it
   }
 });
 
-test("an update row too long for the terminal keeps its versions and the end of its path", async (t) => {
+test("an update row too long for the terminal takes the rows it needs", async (t) => {
   const f = await fixture(t);
-  const name = `${"long-".repeat(14)}name`;
+  const name = `${"long-".repeat(11)}name`;
   await seedProject(f, [{ name, state: "outdated", url: GIT_URL }]);
   const view = render(<App operations={f.operations} environment={f.environment} />);
   deferCleanup(t, async () => view.unmount());
@@ -903,7 +903,19 @@ test("an update row too long for the terminal keeps its versions and the end of 
   await waitForFrame(view.lastFrame, /▶ \[1\] Sources/);
   press(view.stdin, "4");
   const frame = await expandList(view.lastFrame, view.stdin, /long-name/, 3);
-  assert.match(frame, /^[> ] +\[ \] …\S*long-name {2}project {2}latest {2}.*a{7}.* -> .*b{7}.*$/mu);
+  assert.match(frame.replace(/\s+/gu, " "), new RegExp(`${name} project latest a{7} -> b{7} `, "u"));
+});
+
+test("Updates fits a 40x17 terminal, with its check on one row", async (t) => {
+  const f = await fixture(t);
+  await seedProject(f, Array.from({ length: 6 }, (_, n): SkillSpec => ({ name: `skill${n}`, state: "outdated", url: GIT_URL })));
+  const view = render(<App operations={f.operations} environment={f.environment} />);
+  deferCleanup(t, async () => view.unmount());
+  resizeTerminal(view, { columns: 40, rows: 17 });
+  await waitForFrame(view.lastFrame, /▶ \[1\] Sources/);
+  press(view.stdin, "4");
+  const frame = await expandList(view.lastFrame, view.stdin, /skill0/, 3);
+  assertScreenFits(frame, { footer: /j\/k move ·[\s\S]*q\s+quit/u, shows: ["[1] Sources", "checked just now", "0 selected"], listRow: /^[> ] +\[[ x-]\]/u });
 });
 
 test("windows a long list of updates around the highlight and pages with PgDn", async (t) => {

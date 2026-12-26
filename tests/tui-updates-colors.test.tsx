@@ -30,7 +30,7 @@ test("Updates and shared confirmation panels use semantic Xeo colors", () => {
     }));
     const checkData = { results: [{ scope: "project", error: "manifest exploded" }], rows: [], refresh: { attempted: false, refreshed: [], failed: [], unreadable: [] }, checkedAt: 1000 };
     const check = frame(React.createElement(CheckStatus, {
-      status: updatesLayout(checkData, undefined, 1000, 40, 200).status, lines: updatesLayout(checkData, undefined, 1000, 40, 200).check,
+      layout: updatesLayout(checkData, undefined, 1000, 40, 200),
     }));
     const preview = paged(["  target: skills/demo", "  proposed changes: replace 2 managed files"],
       { title: "Confirmation", action: "Apply 1 update", consequence: "Apply 1 update? y/n" });
