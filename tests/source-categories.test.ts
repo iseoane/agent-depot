@@ -285,3 +285,73 @@ test("grouping follows the category order, skips empty categories and puts uncat
     { sources: [{ id: "b" }] },
   ]);
 });
+
+test("a Source removed and added again has no category", async () => {
+  await withSources(async (sandbox) => {
+    await ok(sandbox, "source", "category", "set", "Research", ALPHA_ID, BETA_ID);
+
+    await ok(sandbox, "source", "remove", ALPHA_ID, "--yes");
+    await ok(sandbox, "source", "add", ALPHA);
+
+    const groups = await listed(sandbox);
+    assert.deepEqual([groups.get("Research"), groups.get("Uncategorized")], [[BETA_ID], [ALPHA_ID]]);
+  });
+});
+
+test("a Source is still removed when its category cannot be dropped", async () => {
+  await withSources(async (sandbox) => {
+    await writeFile(sandbox.categoriesPath, "{ not json");
+
+    await ok(sandbox, "source", "remove", ALPHA_ID, "--yes");
+
+    assert.equal((await ok(sandbox, "source", "list")).length, 2);
+    assert.equal(await readFile(sandbox.categoriesPath, "utf8"), "{ not json");
+  });
+});
+
+test("uninstall --data previews and deletes the category file, also when there is none", async () => {
+  await withSources(async (sandbox) => {
+    await ok(sandbox, "source", "category", "set", "Research", ALPHA_ID);
+
+    const preview = await sandbox.run("uninstall", "--data");
+    assert.match(preview.out.join("\n"), /Source categories file/u);
+    assert.deepEqual((await readdir(sandbox.directory)).sort(), ["source-categories.json", "sources.json"]);
+
+    await ok(sandbox, "uninstall", "--data", "--yes");
+    assert.deepEqual(await readdir(sandbox.directory), []);
+    await ok(sandbox, "uninstall", "--data", "--yes");
+  });
+});
+
+test("doctor reports an invalid category file and its stale lock, and --fix removes the lock", async () => {
+  await withSources(async (sandbox) => {
+    await writeFile(sandbox.categoriesPath, "{ not json");
+    await mkdir(`${sandbox.categoriesPath}.lock`);
+    const doctor = async (...flags: string[]) => {
+      const out: string[] = [];
+      const code = await runCli(["doctor", "--json", ...flags], {
+        operations: sandbox.operations,
+        homeDirectory: sandbox.directory,
+        doctorOptions: {
+          sourceStatePath: sandbox.statePath,
+          packageStateDirectory: sandbox.directory,
+          sourceCachePath: path.join(sandbox.directory, "cache"),
+          packageRoot: sandbox.directory,
+          environment: { PATH: "" },
+        },
+        stdout: (line) => out.push(line),
+      });
+      return { code, report: JSON.parse(out.join("\n")) as { findings: { id: string; message: string; action: string }[] } };
+    };
+
+    const broken = await doctor();
+    assert.equal(broken.code, 1);
+    assert.deepEqual(broken.report.findings.map(({ id }) => id), ["sources.invalid-categories", "sources.stale-lock"]);
+    assert.match(broken.report.findings[0]!.message, /source-categories\.json.*malformed JSON/u);
+    assert.match(broken.report.findings[0]!.action, /^Repair or delete .*source-categories\.json/u);
+
+    await doctor("--fix", "--yes");
+    assert.deepEqual((await readdir(sandbox.directory)).sort(), ["source-categories.json", "sources.json"]);
+    assert.equal(await readFile(sandbox.categoriesPath, "utf8"), "{ not json");
+  });
+});
