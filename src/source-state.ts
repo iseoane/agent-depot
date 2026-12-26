@@ -1,9 +1,8 @@
-import { mkdir, readFile, rmdir, unlink } from "node:fs/promises";
+import { mkdir, readFile, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 
-import { isLockContention, writeFileAtomically } from "./atomic-file.js";
+import { acquireFileLock, writeFileAtomically } from "./atomic-file.js";
 import { canonicalizeGitSourceUrl, sourceIdForUrl, type GitSource } from "./git-source.js";
 import { parseProjectManifest, type ProjectSkillSelection } from "./project-manifest.js";
 
@@ -38,9 +37,6 @@ export class SourceStateLockError extends Error {
     this.name = "SourceStateLockError";
   }
 }
-
-const LOCK_TIMEOUT_MS = 5_000;
-const LOCK_RETRY_MS = 10;
 
 function parseGitSources(items: readonly unknown[], statePath: string): GitSource[] {
   const gitSources: GitSource[] = [];
@@ -254,27 +250,8 @@ export class SourceStateStore {
     await writeFileAtomically(this.path, contents, { allowLockedReplaceFallback: true });
   }
 
-  private async acquireLock(): Promise<() => Promise<void>> {
-    const lockPath = `${this.path}.lock`;
-    await mkdir(path.dirname(this.path), { recursive: true });
-    const deadline = Date.now() + LOCK_TIMEOUT_MS;
-
-    while (true) {
-      try {
-        await mkdir(lockPath);
-        return async () => {
-          await rmdir(lockPath);
-        };
-      } catch (error) {
-        if (!isLockContention(error)) {
-          throw error;
-        }
-        if (Date.now() >= deadline) {
-          throw new SourceStateLockError(this.path);
-        }
-        await delay(LOCK_RETRY_MS);
-      }
-    }
+  private acquireLock(): Promise<() => Promise<void>> {
+    return acquireFileLock(this.path, () => new SourceStateLockError(this.path));
   }
 }
 

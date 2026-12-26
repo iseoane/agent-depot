@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -9,8 +9,8 @@ interface AtomicWriteOptions {
   readonly allowLockedReplaceFallback?: boolean;
 }
 
-export const WINDOWS_RENAME_ATTEMPTS = 20;
-const WINDOWS_RENAME_RETRY_MS = 5;
+export const WINDOWS_RETRY_ATTEMPTS = 20;
+const WINDOWS_RETRY_MS = 5;
 
 interface RenameRetryDeps {
   readonly rename: (from: string, to: string) => Promise<void>;
@@ -18,9 +18,24 @@ interface RenameRetryDeps {
   readonly delay: (milliseconds: number) => Promise<unknown>;
 }
 
+/** Retries an action that Windows refuses with EPERM, EACCES or EBUSY while another process releases its handle. */
+async function withWindowsRetry(action: () => Promise<void>, deps: Pick<RenameRetryDeps, "platform" | "delay">): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await action();
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const transient = deps.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code ?? "");
+      if (!transient || attempt >= WINDOWS_RETRY_ATTEMPTS) throw error;
+      await deps.delay(WINDOWS_RETRY_MS * attempt);
+    }
+  }
+}
+
 /**
- * Windows reports EPERM, EACCES or EBUSY when a rename targets a file another rename or reader is
- * still releasing, so concurrent writers to one destination must retry briefly instead of failing.
+ * Windows refuses a rename onto a file another rename or reader is still releasing, so concurrent
+ * writers to one destination must retry briefly instead of failing.
  * The dependencies are injectable only so tests can force the Windows branch on any OS.
  */
 export async function renameWithWindowsRetry(
@@ -28,17 +43,7 @@ export async function renameWithWindowsRetry(
   to: string,
   deps: RenameRetryDeps = { rename, platform: process.platform, delay },
 ): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await deps.rename(from, to);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const transient = deps.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code ?? "");
-      if (!transient || attempt >= WINDOWS_RENAME_ATTEMPTS) throw error;
-      await deps.delay(WINDOWS_RENAME_RETRY_MS * attempt);
-    }
-  }
+  await withWindowsRetry(() => deps.rename(from, to), deps);
 }
 
 /** Persist a directory entry change; Windows cannot open a directory for fsync. */
@@ -96,4 +101,45 @@ export async function writeFileAtomically(
 export function isLockContention(error: unknown, platform: NodeJS.Platform = process.platform): boolean {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   return code === "EEXIST" || (platform === "win32" && (code === "EPERM" || code === "EACCES"));
+}
+
+const LOCK_TIMEOUT_MS = 5_000;
+const LOCK_RETRY_MS = 10;
+
+interface LockRemovalDeps {
+  readonly rmdir: (directory: string) => Promise<void>;
+  readonly platform: NodeJS.Platform;
+  readonly delay: (milliseconds: number) => Promise<unknown>;
+}
+
+/**
+ * Removes a lock directory. On Windows a waiter's `mkdir` or a file scanner can make the removal fail for a moment;
+ * giving up then would report a finished change as failed and leave the state locked.
+ * The dependencies are injectable only so tests can force the Windows branch on any OS.
+ */
+export async function removeLockDirectory(
+  lockPath: string,
+  deps: LockRemovalDeps = { rmdir, platform: process.platform, delay },
+): Promise<void> {
+  await withWindowsRetry(() => deps.rmdir(lockPath), deps);
+}
+
+/**
+ * Takes the lock directory `<file>.lock`, creating the parent directory when needed, and returns its release.
+ * Throws the error `busy` builds when another holder keeps it for the whole timeout.
+ */
+export async function acquireFileLock(file: string, busy: () => Error): Promise<() => Promise<void>> {
+  const lockPath = `${file}.lock`;
+  await mkdir(path.dirname(file), { recursive: true });
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      await mkdir(lockPath);
+      return () => removeLockDirectory(lockPath);
+    } catch (error) {
+      if (!isLockContention(error)) throw error;
+      if (Date.now() >= deadline) throw busy();
+      await delay(LOCK_RETRY_MS);
+    }
+  }
 }

@@ -189,6 +189,11 @@ agent-depot source remove git:<source-id> --yes
 agent-depot source remove git:<source-id> --skill <id|path> --yes
 agent-depot source prune --yes
 agent-depot source migrate git:<old-source-id> git:<new-source-id> --skill <path> --yes
+agent-depot source category list
+agent-depot source category set <category> <source-id>...
+agent-depot source category clear <source-id>...
+agent-depot source category rename <category> <new-name>
+agent-depot source category remove <category> --yes
 agent-depot discover builtin:agent-depot git:<source-id>
 
 # Skills: instalar
@@ -256,6 +261,7 @@ Agent Depot usa estos términos en todo el documento.
 | Término | Significado |
 | --- | --- |
 | Source | Un origen de Skills (y Packages): un repositorio Git registrado, o la Source integrada `builtin:agent-depot` que se distribuye con Agent Depot. |
+| Category | Un nombre que das a Sources de Git para agruparlas por propósito. Una Source tiene como máximo una; la Source integrada, las Apps y los Packages no tienen. |
 | Catálogo | Tu colección de Sources disponibles y de recursos gestionados seleccionados o instalados. |
 | Host | Un entorno de agente de programación que usa los recursos: Pi, Claude Code, Codex u OpenCode. |
 | Skill | Una capacidad reutilizable, basada sobre todo en instrucciones, que se distribuye como un directorio con un archivo `SKILL.md` (metadatos `name` y `description` obligatorios) y, opcionalmente, referencias, scripts y recursos. |
@@ -340,6 +346,34 @@ Candidate: <source-id>\t<skill-path>\t<name>\t<description>
 
 El descubrimiento solo lista candidatos. No guarda una selección de Source, no
 selecciona candidatos ni instala nada.
+
+#### Categorías de Sources
+
+Agrupa tus Sources de Git por propósito. Tú eliges la categoría; nada la adivina.
+
+```sh
+agent-depot source category list
+agent-depot source category set research git:<source-id> git:<other-source-id>
+agent-depot source category clear git:<source-id>
+agent-depot source category rename research "Deep research"
+agent-depot source category remove "Deep research" --yes
+```
+
+- Empiezas con diez categorías, cada una con una descripción en `list`: Development, Testing
+  and quality, DevOps and infrastructure, Data and analytics, Research, Writing and
+  content, UI/UX design, Productivity and automation, Business and marketing, y Security
+  and compliance. Una categoría renombrada, o una tuya, no tiene descripción.
+- `set` crea la categoría cuando ningún nombre coincide, sin distinguir mayúsculas. Un
+  nombre tiene de 1 a 40 caracteres, sin caracteres de control ni de formato invisibles;
+  `Uncategorized` está reservado. No cambia nada cuando un id no es una Source de Git
+  registrada, y `clear` tampoco.
+- `remove` lista las Sources que pierden su categoría y necesita `--yes`. Los demás
+  comandos se aplican al momento; no tocan ningún archivo gestionado.
+- Eliminar una Source borra su categoría. `source list`, los Profiles y `source migrate`
+  no llevan categorías.
+- Se guardan en `source-categories.json`, junto a `sources.json`. Cuando ese archivo no es
+  válido, los comandos de categorías lo rechazan y lo dejan como está; repáralo o bórralo.
+  [`doctor`](#recuperación-y-doctor) lo señala.
 
 #### Eliminar una Source
 
@@ -788,7 +822,7 @@ completa. Las opciones son independientes:
 | --- | --- |
 | `--skills` | Elimina todos los Skills gestionados globales de usuario y concilia sus registros de instalación. |
 | `--unmanaged-skill <exact-global-path>` | Elimina solo los directorios reales no gestionados que indiques, bajo `~/.agents/skills` o `~/.claude/skills`. |
-| `--data` | Elimina el archivo de estado del catálogo y la configuración. Si conservas los Skills, quedan sin seguimiento. |
+| `--data` | Elimina el archivo de estado del catálogo y la configuración y el archivo de categorías de Sources. Si conservas los Skills, quedan sin seguimiento. |
 | `--cli` | Imprime el traspaso al gestor de paquetes para eliminar la CLI persistente. |
 
 Cuando omites un indicador, Agent Depot conserva lo que cubre: los Skills y los datos del
@@ -1735,6 +1769,7 @@ Las App recipes viven en un directorio `apps/` junto a `sources.json`, con sus
 aprobaciones y registros en directorios hermanos; consulta [Apps](#apps). Las
 selecciones de Packages (`packages.json`) y las Agent definitions gestionadas
 (`agents.json`) se registran en el mismo directorio.
+Las categorías de Sources se guardan en `source-categories.json`, también a su lado.
 
 ## Recuperación y doctor
 
@@ -1751,7 +1786,8 @@ agent-depot doctor --fix
 
 - La instalación global de npm: falta del acceso `agent-depot`, directorios temporales
   que deja una instalación interrumpida y varias copias en el PATH.
-- Los archivos de estado de Sources y Packages, y las cachés de Sources.
+- Los archivos de estado de Sources y Packages, el de categorías de Sources y las cachés
+  de Sources.
 - Los enlaces de Skills rotos en `~/.agents/skills` y `~/.claude/skills`.
 - Las recipes de Apps inválidas.
 - La ausencia de los CLI de Pi o Claude.
@@ -1771,7 +1807,7 @@ hasta que lo repitas con `--yes`.
 
 Cada reparación elimina una ruta:
 
-- un bloqueo obsoleto del estado de Sources o Packages;
+- un bloqueo obsoleto del estado de Sources, de sus categorías o de Packages;
 - un clon interrumpido en la caché de Sources;
 - una copia de Source corrupta (el siguiente `source refresh` la descarga de nuevo);
 - un enlace de Skill roto en `~/.agents/skills` o `~/.claude/skills`;

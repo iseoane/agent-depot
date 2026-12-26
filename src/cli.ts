@@ -31,6 +31,7 @@ import {
   settleCopyRemoval,
 } from "./source-cache.js";
 import { gitSourceSelection } from "./git-source.js";
+import { runSourceCategoryCommand, SOURCE_CATEGORY_USAGE } from "./source-category-cli.js";
 import {
   BUILT_IN_SOURCE,
   BuiltInSourceError,
@@ -169,6 +170,7 @@ const USAGE = [
   "  agent-depot source remove <id> [--skill <id|path>...] [--all] [--yes]",
   "  agent-depot source migrate <old-id> <new-id> (--skill <path>... | --all) [--yes]",
   "  agent-depot source prune [--yes] (deletes cached copies that nothing uses)",
+  ...SOURCE_CATEGORY_USAGE,
   "  agent-depot discover <source-id> [source-id...]",
   "  agent-depot install --scope <project|user-global> --source <id> --skill <path> [--as <name>] --host <host>... --version <latest|version> [--ref <git-ref>] [--method <json>] --portable-v1 [--yes] [--confirm-additional-host] [--project <path>]",
   "  agent-depot install --scope project --manifest --portable-v1 [--overwrite] [--yes] [--confirm-additional-host] [--project <path>]",
@@ -244,6 +246,7 @@ const SOURCE_SUBCOMMANDS = new Map<string, SourceSubcommandHandler>([
     output(`Added Git Source: ${source.id}\t${source.url}`);
   }],
   ["refresh", runSourceRefresh],
+  ["category", (values, { operations, output }) => withEscapedErrors(() => runSourceCategoryCommand(values, operations, output))],
   ["remove", (values, { operations, dependencies, output, progress }) => runSourceRemoval(values, operations, dependencies, output, progress)],
   ["prune", runSourcePrune],
   ["migrate", (values, { operations, dependencies, output }) => runSourceMigration(values, operations, dependencies, output)],
@@ -969,7 +972,7 @@ async function previewUnmanagedUninstall(
 
 function outputDataAndCliUninstallPreview(options: UninstallOptions, output: (line: string) => void): void {
   if (options.data) {
-    output("Catalog/configuration data: remove the user-global Source state file");
+    output("Catalog/configuration data: remove the user-global Source state file and Source categories file");
     output("  Git Source caches are retained");
     if (!options.skills) {
       output("  Managed Skills are preserved but become untracked when their state is removed");

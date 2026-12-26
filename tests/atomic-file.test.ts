@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { WINDOWS_RENAME_ATTEMPTS, renameWithWindowsRetry, writeFileAtomically } from "../src/atomic-file.js";
+import { WINDOWS_RETRY_ATTEMPTS, renameWithWindowsRetry, writeFileAtomically } from "../src/atomic-file.js";
 
 test("concurrent atomic writes to one file all succeed and leave one complete file", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "agent-depot-atomic-"));
@@ -50,7 +50,7 @@ test("a transient Windows rename error is retried until the rename succeeds", as
 test("a persistent Windows rename error is rethrown after exactly the attempt bound", async () => {
   const { calls, deps } = retryDeps("win32", Infinity);
   await assert.rejects(renameWithWindowsRetry("from", "to", deps), { code: "EPERM" });
-  assert.equal(calls.rename, WINDOWS_RENAME_ATTEMPTS);
+  assert.equal(calls.rename, WINDOWS_RETRY_ATTEMPTS);
 });
 
 test("non-transient codes and non-Windows platforms are not retried", async () => {
