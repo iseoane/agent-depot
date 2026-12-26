@@ -10,9 +10,9 @@ Integration: initiative-branch
 - Size: M (one state file with its CLI commands, plus one bounded risk: concurrent and invalid state)
 - Objective: Agent Depot stores one category per Git Source, and the CLI lists, assigns, clears, renames and removes categories.
 - Depends on: None
-- Brief: [brief-r1.md](jobs/J001/brief-r1.md)
+- Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Dispatch the worker.
+- Next step: Independent review of A001 and A002.
 
 ### Acceptance
 
@@ -72,6 +72,10 @@ None.
 - 2026-12-26: Operator asked for proposals for the initial categories. Coordinator proposed six, in English as the rest of the interface: Workflows, UI design, Testing and quality, Security, Docs and diagrams, Tools and integrations. The operator then wrote "UX?"; the coordinator read it as a category and as a question about the screens, renamed the second to "UI/UX design" and showed the screens. The next entry replaces these names.
 - 2026-12-26: Operator gave the initial categories, each with a description: development, DevOps and infrastructure, data and analytics, research, writing and content, UI/UX design (with diagrams), productivity and automation, business and marketing, security and compliance. Accepted, with English names, and the descriptions are shown when choosing. Coordinator added Workflows first, because the operator's first request named it and four of the 10 Sources belong there; the operator was told and can drop it.
 - 2026-12-26: Operator, on the repositories meant for Workflows: "Bueno también estarían bien en productividad y automatizacion". Coordinator: Workflows is dropped before any code exists; the nine categories of the operator remain, and the description of Productivity and automation names working methods for agents. The operator was told and can create Workflows at any time.
+- 2026-12-26: Operator: "Ok a testing etc..". Testing and quality becomes the tenth starter category, after Development, which no longer names tests and debugging. Applied by the coordinator after A001, because the worker was active.
+- 2026-12-26: Operator: "Además clasifica las que tengo en mi instalación". After the release the coordinator classifies the operator's 10 Sources with the CLI. Assignment shown to the operator: Productivity and automation for mattpocock/skills, pstack-claude, cursor/plugins (pstack) and isSWF; UI/UX design for emilkowalski/skills, taste-skill, impeccable and archify; Testing and quality for playwright; Security and compliance for security-audit-skill.
+- 2026-12-26: Question to the operator: publish 0.9.0 at the end when everything is green? Answer: "Y actualkzas mi instalaciin". Read as a yes, stated back to the operator without objection: publish 0.9.0 and update the operator's installation.
+- 2026-12-26: Operator: "Si aunque antes de publicar retro y me dices que sale.. Y decidimos si atacarlo antes de sacar release o no." The retrospective is accepted. It runs when the three jobs are in `initiative/I0050`; the coordinator reports it and waits for the decision before the pull request and the release.
 - 2026-12-26: Coordinator: the initiative has three jobs instead of the two announced, because storage, CLI and the Sources screen together do not fit one review pass.
 - 2026-12-26: Coordinator: the picker shows the URL and, when a local copy exists, Skill names. The repository description that was offered first is not available, because Agent Depot does not download it; the operator was told. Rename and remove are CLI only.
 - 2026-12-26: Coordinator: the built-in Source takes no category; with categories in use, the Catalog lists it under Uncategorized.
