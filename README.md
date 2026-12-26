@@ -1670,7 +1670,7 @@ agent-depot doctor --fix
 
 - The npm global installation: a missing `agent-depot` shim, staging directories left
   by an interrupted install, and several copies on PATH.
-- Source and Package state files, and Source caches.
+- Source and Package state files, the Source category file, and Source caches.
 - Dangling Skill links in `~/.agents/skills` and `~/.claude/skills`.
 - Invalid App recipes.
 - Missing Pi or Claude CLIs.
@@ -1690,7 +1690,7 @@ you rerun it with `--yes`.
 
 Each repair removes one path:
 
-- a stale Source or Package state lock;
+- a stale Source, Source category or Package state lock;
 - an interrupted clone left in the Source cache;
 - a corrupt Source copy (the next `source refresh` downloads it again);
 - a dangling Skill link in `~/.agents/skills` or `~/.claude/skills`;

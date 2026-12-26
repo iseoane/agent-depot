@@ -1786,7 +1786,8 @@ agent-depot doctor --fix
 
 - La instalación global de npm: falta del acceso `agent-depot`, directorios temporales
   que deja una instalación interrumpida y varias copias en el PATH.
-- Los archivos de estado de Sources y Packages, y las cachés de Sources.
+- Los archivos de estado de Sources y Packages, el de categorías de Sources y las cachés
+  de Sources.
 - Los enlaces de Skills rotos en `~/.agents/skills` y `~/.claude/skills`.
 - Las recipes de Apps inválidas.
 - La ausencia de los CLI de Pi o Claude.
@@ -1806,7 +1807,7 @@ hasta que lo repitas con `--yes`.
 
 Cada reparación elimina una ruta:
 
-- un bloqueo obsoleto del estado de Sources o Packages;
+- un bloqueo obsoleto del estado de Sources, de sus categorías o de Packages;
 - un clon interrumpido en la caché de Sources;
 - una copia de Source corrupta (el siguiente `source refresh` la descarga de nuevo);
 - un enlace de Skill roto en `~/.agents/skills` o `~/.claude/skills`;
