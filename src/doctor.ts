@@ -7,6 +7,7 @@ import { cachePathForSource, defaultGitSourceCachePath } from "./git-source.js";
 import { defaultPackageStateDirectory, PackageStateError, PackageStateStore, readPackageStateFile } from "./package-state.js";
 import { PACKAGE_HOSTS } from "./package-model.js";
 import { AGENT_DEPOT_PACKAGE_NAME, AGENT_DEPOT_PACKAGE_ROOT, HOST_PROJECT_DIRECTORIES } from "./project-manifest.js";
+import { readSourceCategoriesFile, sourceCategoriesPath, SourceCategoryStateError } from "./source-categories.js";
 import { defaultSourceStatePath, readSourceStateFile, SourceStateError } from "./source-state.js";
 
 export type DoctorArea = "install" | "sources" | "packages" | "cache" | "skills" | "apps" | "hosts";
@@ -93,6 +94,10 @@ async function staleLockFindings(area: DoctorArea, statePath: string): Promise<r
 }
 
 async function checkSources(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  return [...await checkSourceState(context), ...await checkSourceCategories(context)];
+}
+
+async function checkSourceState(context: DoctorContext): Promise<readonly DoctorFinding[]> {
   const locks = await staleLockFindings("sources", context.sourceStatePath);
   try {
     await readSourceStateFile(context.sourceStatePath);
@@ -100,6 +105,19 @@ async function checkSources(context: DoctorContext): Promise<readonly DoctorFind
     if (!(error instanceof SourceStateError)) return [...locks, checkFailedFinding("sources", error)];
     return [finding("sources", "sources.invalid-state", "error", error.message,
       `Repair or delete ${JSON.stringify(context.sourceStatePath)}, then re-add your Sources with \`agent-depot source add <url>\`.`), ...locks];
+  }
+  return locks;
+}
+
+async function checkSourceCategories(context: DoctorContext): Promise<readonly DoctorFinding[]> {
+  const statePath = sourceCategoriesPath(context.sourceStatePath);
+  const locks = await staleLockFindings("sources", statePath);
+  try {
+    await readSourceCategoriesFile(statePath);
+  } catch (error) {
+    if (!(error instanceof SourceCategoryStateError)) return [...locks, checkFailedFinding("sources", error)];
+    return [finding("sources", "sources.invalid-categories", "error", error.message,
+      `Repair or delete ${JSON.stringify(statePath)}; deleting it brings back the starter categories with no Source in them.`), ...locks];
   }
   return locks;
 }

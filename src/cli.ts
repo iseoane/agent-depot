@@ -972,7 +972,7 @@ async function previewUnmanagedUninstall(
 
 function outputDataAndCliUninstallPreview(options: UninstallOptions, output: (line: string) => void): void {
   if (options.data) {
-    output("Catalog/configuration data: remove the user-global Source state file");
+    output("Catalog/configuration data: remove the user-global Source state file and Source categories file");
     output("  Git Source caches are retained");
     if (!options.skills) {
       output("  Managed Skills are preserved but become untracked when their state is removed");

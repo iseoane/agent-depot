@@ -298,6 +298,9 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
           result: undefined,
         };
       });
+      // The id derives from the URL, so a later re-add would bring the old category back. The Source is already
+      // removed, so a failure here does not fail the removal.
+      await categories.update((state) => clearCategories(state, [sourceId])).catch(() => undefined);
     },
 
     async migrateUserGlobalInstallations(
@@ -521,6 +524,7 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
     removeSourceCategory: (category) => categories.update((state) => removeCategory(state, category)),
 
     async removeCatalogData(): Promise<void> {
+      await categories.remove();
       await stateStore.remove();
     },
   };
