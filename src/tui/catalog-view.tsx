@@ -118,7 +118,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     state.status === "ready" ? state.activeBundles : [],
     visibleApps,
     visibleMembers,
-    grouping,
+    { categories: grouping },
   ), [visible, state, visibleApps, visibleMembers, grouping]);
   const navigation = useTreeNavigation<NodeData>(roots, (nodes) => openByDefault(nodes, filter.queryRef.current));
   // Discovering again starts the list over.

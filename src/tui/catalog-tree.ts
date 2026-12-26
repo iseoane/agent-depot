@@ -62,6 +62,12 @@ export function sourceLabel(source: Source): string {
   return url.hostname === "github.com" ? repository : `${url.host}/${repository}`;
 }
 
+export interface CatalogTreeOptions {
+  readonly categories?: SourceCategories;
+  /** The Catalog filter, for the Package rows; Skills, members and Apps arrive already filtered. */
+  readonly packageQuery?: string;
+}
+
 /**
  * Each Source's Packages, Skills, agents and MCP servers, Sources in first-seen order; a Source with none never appears.
  * The Sources are grouped under their categories once one of them has one.
@@ -73,7 +79,7 @@ export function buildTree(
   activeDescriptors: readonly BundleDescriptor[] = [],
   apps: readonly CatalogAppRow[] = [],
   { agents, mcpServers }: CatalogMembers = NO_MEMBERS,
-  categories?: SourceCategories,
+  { categories }: CatalogTreeOptions = {},
 ): readonly CatalogNode[] {
   const labels = new Map(sources.map((source) => [source.id, sourceLabel(source)]));
   const active = new Set(activeDescriptors);

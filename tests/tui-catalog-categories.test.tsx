@@ -11,9 +11,11 @@ import { createAppOperations, type AppEnvironment } from "../src/app-flow.js";
 import type { GitSource } from "../src/git-source.js";
 import { parseProjectManifest, ProjectManifestStore } from "../src/project-manifest.js";
 import type { SkillCandidate } from "../src/skill-discovery.js";
-import { SourceCategoryStore, type SourceCategories } from "../src/source-categories.js";
-import { BUILT_IN_SOURCE, type SourceOperations } from "../src/sources.js";
+import { packageSelectionFor, type BundleDescriptor } from "../src/package-model.js";
+import { assignCategory, SourceCategoryStore, type SourceCategories } from "../src/source-categories.js";
+import { BUILT_IN_SOURCE, projectSourceOf, type SourceOperations } from "../src/sources.js";
 import { App } from "../src/tui/app.js";
+import { buildTree } from "../src/tui/catalog-tree.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
 import type { TuiEnvironment } from "../src/tui/environment.js";
 import { createViewRetention } from "../src/tui/view-retention.js";
@@ -186,6 +188,30 @@ test("a filter lists only the categories with a match, already open", async () =
   view.unmount();
 });
 
+test("a filter keeps the category level when all its matches are uncategorized", async () => {
+  const view = await mount(<CatalogView operations={operationsFor(async () => GROUPED)} environment={ENVIRONMENT} listHeight={30} />);
+  view.stdin.write("/");
+  const frame = await press(view, "epsilon", /Filter: epsilon/u);
+  assert.deepEqual(tree(frame), ["▾ Uncategorized (1)", "  ▾ builtin:agent-depot (1)", "    ▾ Skills (1)", "      [ ] epsilon  About epsilon"]);
+  view.unmount();
+});
+
+test("a filter leaves out the Packages whose name does not match, which still own their Skills", () => {
+  const descriptor: BundleDescriptor = {
+    host: "claude", coordinates: { host: "claude", marketplaceRoot: "", pluginName: "toolbox" }, name: "toolbox",
+    components: [{ kind: "skills", ownership: "skill-category", effect: "instruction", paths: ["skills"], skillNames: ["alpha"] }],
+    warnings: [], installable: true, manifestDigest: "a".repeat(64),
+  };
+  const bundles = [one, two].map((item) => ({ sourceId: item.id, selection: packageSelectionFor(descriptor, projectSourceOf(item)), descriptor }));
+  const sections = (packageQuery: string) => buildTree([skill(one.id, "alpha")], [one, two], bundles, [descriptor], [], undefined, { packageQuery })
+    .map((node) => [node.id, node.children?.map((group) => group.data.kind === "group" ? group.data.label : "")]);
+  assert.deepEqual(sections("Tool"), [[`source:${one.id}`, ["Packages (1)", "Skills (1)"]], [`source:${two.id}`, ["Packages (1)"]]]);
+  assert.deepEqual(sections("alpha"), [[`source:${one.id}`, ["Skills (1)"]]]);
+  const [owned] = buildTree([skill(one.id, "alpha")], [one], bundles, [descriptor], [], undefined, { packageQuery: "alpha" });
+  const row = owned?.children?.[0]?.children?.[0]?.data;
+  assert.equal(row?.kind === "skill" ? row.ownedBy?.name : undefined, "toolbox");
+});
+
 test("the first list waits for the categories", async () => {
   let resolve!: (state: SourceCategories) => void;
   const pending = new Promise<SourceCategories>((done) => { resolve = done; });
@@ -275,5 +301,54 @@ test("a Catalog of one Source says nothing about categories it does not show", a
   assert.doesNotMatch(view.lastFrame()!, /Categories unavailable/u);
   view.stdin.write("s");
   await waitForFrame(view.lastFrame, /Categories unavailable/u);
+  view.unmount();
+});
+
+/** The whole App over operations whose categories change and whose discoveries of every Source are counted. */
+function appHarness() {
+  const held = { categories: categoriesOf({ [one.id]: "Development" }), discoveries: 0, read: async () => undefined as void };
+  const base = operationsFor(async () => { await held.read(); return held.categories; });
+  const operations: SourceOperations = {
+    ...base,
+    // The picker of Sources reads the Skill names of one Source; the Catalog reads all of them.
+    discoverSkills: async (ids) => { if (ids.length > 1) held.discoveries += 1; return base.discoverSkills!(ids); },
+    assignSourceCategory: async (category, ids) => {
+      const change = assignCategory(held.categories, category, ids);
+      held.categories = change.state;
+      return change.result;
+    },
+    clearSourceCategories: async () => { throw new Error("unused"); },
+  };
+  return { held, view: render(<App operations={operations} environment={ENVIRONMENT} />) };
+}
+
+test("after choosing a category in Sources the Catalog shows it without discovering again", async () => {
+  const { held, view } = appHarness();
+  await press(view, "2", /Development \(1\)/u);
+  await press(view, "1", /> \[ \] git:/u);
+  await press(view, "c", /Category for example\/one/u);
+  await press(view, "j", /> Research/u);
+  await press(view, "\r", /^Research \(1\)/mu);
+  const frame = await press(view, "2", /Scope:/u);
+  assert.deepEqual(tree(frame), ["▸ Research (1)", "▸ Uncategorized (3)"]);
+  assert.equal(held.discoveries, 1);
+  view.unmount();
+});
+
+test("a revisit shows the kept list at once while the categories are read again, then what they say", async () => {
+  const { held, view } = appHarness();
+  await press(view, "2", /Development \(1\)/u);
+  await press(view, "3", /▶ \[3\] Installations/u);
+  let release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  held.read = () => gate;
+  held.categories = categoriesOf({ [one.id]: "Research" });
+  const revisit = await press(view, "2", /▶ \[2\] Catalog/u);
+  assert.deepEqual(tree(revisit), ["▸ Development (1)", "▸ Uncategorized (3)"]);
+  assert.doesNotMatch(revisit, /Loading catalog/u);
+  release();
+  const frame = await waitForFrame(view.lastFrame, /Research \(1\)/u);
+  assert.deepEqual(tree(frame), ["▸ Research (1)", "▸ Uncategorized (3)"]);
+  assert.equal(held.discoveries, 1);
   view.unmount();
 });
