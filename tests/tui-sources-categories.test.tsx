@@ -6,8 +6,9 @@ import { render } from "ink-testing-library";
 import type { GitSource } from "../src/git-source.js";
 import { SourceCategoryStateError, type SourceCategories } from "../src/source-categories.js";
 import { BUILT_IN_SOURCE, type Source, type SourceOperations } from "../src/sources.js";
+import { sourceListLayout } from "../src/tui/sources-lines.js";
 import { SourcesView } from "../src/tui/sources-view.js";
-import { waitForFrame } from "./wait-for-frame.js";
+import { squash, waitForFrame } from "./wait-for-frame.js";
 
 const source = (digit: string, name: string): GitSource =>
   ({ id: `git:${digit.repeat(24)}`, kind: "git", url: `https://github.com/example/${name}.git` });
@@ -93,6 +94,18 @@ test("an unreadable category file is reported and the Sources are listed ungroup
   view.stdin.write("j");
   await waitForFrame(view.lastFrame, (candidate) => highlighted(candidate)[0]?.includes("two.git") ?? false);
   view.stdin.write("c");
-  await waitForFrame(view.lastFrame, (candidate) => (candidate.match(/malformed JSON/gu)?.length ?? 0) === 2);
+  await waitForFrame(view.lastFrame, (candidate) => (squash(candidate).match(/malformedJSON/gu)?.length ?? 0) === 2);
   view.unmount();
+});
+
+test("the list layout adds no header without an assigned listed Source, and heads the App rows when grouped", () => {
+  const unlisted: SourceCategories = { categories: ["Development"], assignments: new Map([[four.id, "Development"]]) };
+  assert.deepEqual(sourceListLayout([one], 1, unlisted).lines, [{ kind: "row", index: 0 }, { kind: "row", index: 1 }]);
+  const grouped = sourceListLayout([one, two], 1, state([[two, "Research"]]));
+  assert.deepEqual(grouped.sources, [two, one]);
+  assert.deepEqual(grouped.lines, [
+    { kind: "header", text: "Research (1)" }, { kind: "row", index: 0 },
+    { kind: "header", text: "Uncategorized (1)" }, { kind: "row", index: 1 },
+    { kind: "header", text: "App recipes (1)" }, { kind: "row", index: 2 },
+  ]);
 });

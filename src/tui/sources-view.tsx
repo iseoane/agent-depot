@@ -1,9 +1,10 @@
 import { Box, useWindowSize } from "ink";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
 import path from "node:path";
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import type { GitSource } from "../git-source.js";
+import type { SourceCategories } from "../source-categories.js";
 import { describeCopyRemovalPlan, planCopyRemoval, settleCopyRemoval, type CopyRemovalPlan } from "../source-cache.js";
 import { refreshConcurrently, type SourceRefreshSession, type SourceRefreshState } from "../source-refresh-session.js";
 import type { Source, SourceOperations } from "../sources.js";
@@ -13,6 +14,9 @@ import { computeWindow, pageStep, useListHeight } from "./window.js";
 import { isYes, useKeys } from "./keys.js";
 import type { TuiEnvironment } from "./environment.js";
 import { sourceListLayout } from "./sources-lines.js";
+import { escapeControlText } from "../control-text.js";
+import { singleLine } from "./catalog-tree.js";
+import { wrapText } from "./text-wrap.js";
 import { groupRecipeRows, useSourcesRecipes, type RecipeGroup } from "./sources-recipes.js";
 import { BorderPanel, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./preview-window.js";
@@ -37,7 +41,15 @@ export interface SourcesViewProps {
 type LoadState =
   | { readonly status: "loading"; readonly startedAt: number }
   | { readonly status: "error"; readonly message: string }
-  | { readonly status: "ready"; readonly sources: readonly Source[] };
+  | ({ readonly status: "ready" } & Loaded);
+
+/** Neither member when the operations have no categories. */
+type CategoriesRead = { readonly state?: SourceCategories; readonly error?: string };
+
+interface Loaded {
+  readonly sources: readonly Source[];
+  readonly categories: CategoriesRead;
+}
 
 type SourceRow =
   | { readonly id: string; readonly kind: "skills"; readonly source: GitSource }
@@ -78,6 +90,21 @@ async function refreshEach(operations: SourceOperations, targets: readonly GitSo
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** A failed category read never fails the listing. */
+async function readCategories(operations: SourceOperations): Promise<CategoriesRead> {
+  if (operations.readSourceCategories === undefined) return {};
+  try {
+    return { state: await operations.readSourceCategories() };
+  } catch (error) {
+    return { error: errorText(error) };
+  }
+}
+
+async function loadSources(operations: SourceOperations): Promise<Loaded> {
+  const [sources, categories] = await Promise.all([operations.listSources(), readCategories(operations)]);
+  return { sources, categories };
 }
 
 const NO_REFRESHES: ReadonlyMap<string, SourceRefreshState> = new Map();
@@ -143,7 +170,7 @@ function confirmPreview(mode: Extract<Mode, { kind: "confirm" }>): { readonly li
 
 export function SourcesView({ operations, onCapturingChange, onOpenCatalog, listHeight, environment, onHintsChange, refreshSession }: SourcesViewProps) {
   const refreshStates = useRefreshStates(refreshSession);
-  const { rows: terminalRows } = useWindowSize();
+  const { rows: terminalRows, columns } = useWindowSize();
   const previewGeometry = usePreviewGeometry();
   // With a refresh session, one more row is kept for the selected Source's refresh error; below 24 rows
   // the list is already at its minimum, so that line is left out rather than pushing the footer away.
@@ -174,8 +201,8 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
 
   const reload = useCallback(async () => {
     try {
-      const sources = await operations.listSources();
-      if (mounted.current) setState({ status: "ready", sources });
+      const loaded = await loadSources(operations);
+      if (mounted.current) setState({ status: "ready", ...loaded });
     } catch (error) {
       if (mounted.current) setState({ status: "error", message: errorText(error) });
     }
@@ -196,9 +223,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
 
   useEffect(() => {
     let cancelled = false;
-    operations.listSources().then(
-      (sources) => {
-        if (!cancelled) setState({ status: "ready", sources });
+    loadSources(operations).then(
+      (loaded) => {
+        if (!cancelled) setState({ status: "ready", ...loaded });
       },
       (error: unknown) => {
         if (!cancelled) setState({ status: "error", message: errorText(error) });
@@ -210,11 +237,11 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   }, [operations]);
 
   const allSources = state.status === "ready" ? state.sources : [];
+  const categories: CategoriesRead = state.status === "ready" ? state.categories : {};
   const builtin = allSources.find((source) => source.kind === "builtin");
   // The built-in source is a fixed row; only Git sources are selectable and navigable.
-  const sources = allSources.filter((source): source is GitSource => source.kind === "git");
-  const sourcesRef = useRef<readonly GitSource[]>(sources);
-  sourcesRef.current = sources;
+  const gitSources = allSources.filter((source): source is GitSource => source.kind === "git");
+  const sourcesRef = useRef<readonly GitSource[]>(gitSources);
   const rowsRef = useRef<readonly SourceRow[]>([]);
   const recipes = useSourcesRecipes({
     operations, environment, onCapturingChange,
@@ -225,9 +252,11 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     },
   });
   const apps = groupRecipeRows(recipes.rows);
-  const layout = sourceListLayout(sources, apps.length);
+  const layout = sourceListLayout(gitSources, apps.length, categories.state);
+  const sources = layout.sources;
+  sourcesRef.current = sources;
   const rows: readonly SourceRow[] = [
-    ...layout.sources.map((source): SourceRow => ({ id: source.id, kind: "skills", source })),
+    ...sources.map((source): SourceRow => ({ id: source.id, kind: "skills", source })),
     ...apps.map((group): SourceRow => ({ id: `recipe:${group.primary.entry.file}`, kind: "app", group })),
   ];
   rowsRef.current = rows;
@@ -390,6 +419,8 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
         setMessage(undefined);
         dispatch({ type: "confirm", action: "refresh", sources: targets });
       }
+    } else if (input === "c" && categories.error !== undefined) {
+      stop(categories.error);
     } else if (input === "d" && highlighted) {
       void startRemoval(highlighted);
     }
@@ -402,7 +433,11 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   if (state.status === "error") return <BorderPanel title="Source error"><Text color={theme.error}>{state.message}</Text></BorderPanel>;
 
   const selectedLine = layout.lines.findIndex((line) => line.kind === "row" && line.index === selected);
-  const window = computeWindow(layout.lines.length, selectedLine, height);
+  // Wrapped here so the list gives up exactly the rows the warning takes.
+  const warning = categories.error === undefined
+    ? []
+    : wrapText(escapeControlText(singleLine(`Categories unavailable: ${categories.error}`)), columns || 80);
+  const window = computeWindow(layout.lines.length, selectedLine, Math.max(height - warning.length, 1));
   const now = refreshSession?.now() ?? 0;
   const selectedRefresh = selectedRow?.kind === "skills" ? refreshStates.get(selectedRow.source.id) : undefined;
   if (mode.kind === "confirm") return <Prompt mode={mode} previewGeometry={previewGeometry} />;
@@ -410,6 +445,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
 
   return (
     <Box flexDirection="column">
+      {warning.map((line, position) => <PreEscapedText key={position} color={theme.warning} wrap="truncate-end">{line}</PreEscapedText>)}
       <Text color={theme.muted}>{"      "}ID  KIND  LOCATION / STATUS</Text>
       {builtin ? <Text>{"    "}<Text color={theme.value}>{builtin.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>skills</Text><Text color={theme.legend}>  </Text><Text color={theme.warning}>included</Text></Text> : null}
       {rows.length === 0 && recipes.loadingSince === undefined ? <Text>No sources or App recipes · n to add</Text> : null}
