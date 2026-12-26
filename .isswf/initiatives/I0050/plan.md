@@ -6,13 +6,13 @@ Integration: initiative-branch
 
 ## J001
 
-- Status: in-progress
+- Status: completed
 - Size: M (one state file with its CLI commands, plus one bounded risk: concurrent and invalid state)
 - Objective: Agent Depot stores one category per Git Source, and the CLI lists, assigns, clears, renames and removes categories.
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Integrate after the Windows CI run 52004752453 passes.
+- Next step: None.
 
 ### Acceptance
 
@@ -23,6 +23,8 @@ Integration: initiative-branch
 ### Evidence
 
 None.
+- Merged into initiative/I0050; reviews V001 and V002 passed; job-tier stamp on ecd119e12b749e09ac00e7a24f9fc07f08917b30; CI run 52004752453 green, Windows included
+- merge risk: medium (V002)
 
 ## J002
 
