@@ -42,7 +42,8 @@ export function assertScreenFits(frame: string, { footer, shows = [], listRow }:
     else assert.match(frame, text, fail(`${String(text)} is not shown`));
   }
   if (listRow === undefined) return;
-  const drawn = lines.filter((line) => listRow.test(line));
+  // A list can sit inside a panel.
+  const drawn = lines.map((line) => line.replace(/^│ (.*?) *│$/u, "$1")).filter((line) => listRow.test(line));
   assert.equal(drawn.filter((line) => line.startsWith("> ")).length, 1, fail("the highlighted row is not shown"));
   const window = lines.map((line) => WINDOW.exec(line)).find((match) => match !== null);
   assert.ok(window, fail("a full list has no window line"));

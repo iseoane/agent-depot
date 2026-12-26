@@ -22,15 +22,15 @@ test("Updates and shared confirmation panels use semantic Xeo colors", () => {
     }));
     const result = frame(React.createElement(UpdatesFooter, {
       indicator: undefined, upToDate: 0, updatableCount: 0, checkedCount: 0,
-      result: updatesLayout(undefined, { kind: "ok", lines: ["Update summary: 1 updated, 0 failed", "Updated App: demo: installed 1.0.0 -> 2.0.0 (latest 2.0.0)"] }, 40, 200).result,
+      result: updatesLayout(undefined, { kind: "ok", lines: ["Update summary: 1 updated, 0 failed", "Updated App: demo: installed 1.0.0 -> 2.0.0 (latest 2.0.0)"] }, 0, 40, 200).result,
     }));
     const failure = frame(React.createElement(UpdatesFooter, {
       indicator: undefined, upToDate: 0, updatableCount: 0, checkedCount: 0,
-      result: updatesLayout(undefined, { kind: "error", lines: ["Updated App: demo: installed 1.0.0 -> 2.0.0", "Failed App: demo: network unreachable", "Update summary: 1 updated, 1 failed"] }, 40, 200).result,
+      result: updatesLayout(undefined, { kind: "error", lines: ["Updated App: demo: installed 1.0.0 -> 2.0.0", "Failed App: demo: network unreachable", "Update summary: 1 updated, 1 failed"] }, 0, 40, 200).result,
     }));
     const checkData = { results: [{ scope: "project", error: "manifest exploded" }], rows: [], refresh: { attempted: false, refreshed: [], failed: [], unreadable: [] }, checkedAt: 1000 };
     const check = frame(React.createElement(CheckStatus, {
-      data: checkData, lines: updatesLayout(checkData, undefined, 40, 200).check, now: 1000,
+      status: updatesLayout(checkData, undefined, 1000, 40, 200).status, lines: updatesLayout(checkData, undefined, 1000, 40, 200).check,
     }));
     const preview = paged(["  target: skills/demo", "  proposed changes: replace 2 managed files"],
       { title: "Confirmation", action: "Apply 1 update", consequence: "Apply 1 update? y/n" });

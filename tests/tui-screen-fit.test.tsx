@@ -50,18 +50,24 @@ interface Options {
   readonly detail?: string;
   /** Skills nobody manages in the home directory, for Installations; both Sources offer each of them. */
   readonly unmanaged?: number;
+  readonly projectManifest?: string;
+  /** Agent definitions the first Source offers. */
+  readonly agents?: number;
 }
 
-async function openApp(t: TestContext, { size = STANDARD, failing = [], detail = "the local copy is missing", unmanaged = 0 }: Options = {}) {
+async function openApp(t: TestContext, { size = STANDARD, failing = [], detail = "the local copy is missing", unmanaged = 0, projectManifest, agents = 0 }: Options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "ad-screen-fit-"));
   deferCleanup(t, () => rm(directory, { recursive: true, force: true }));
   const homeDirectory = path.join(directory, "home");
+  const projectRoot = path.join(directory, "project");
+  await mkdir(projectRoot);
+  if (projectManifest !== undefined) await writeFile(path.join(projectRoot, "agent-depot.json"), projectManifest);
   await Promise.all(Array.from({ length: unmanaged }, async (_, index) => {
     const skill = path.join(homeDirectory, ".agents", "skills", `copy-${index}`);
     await mkdir(skill, { recursive: true });
     await writeFile(path.join(skill, "SKILL.md"), `---\nname: copy-${index}\ndescription: Copy ${index}\n---\n`);
   }));
-  const files = [{ path: "SKILL.md", content: Uint8Array.from([0x23]), executable: false }];
+  const filesOf = (skillPath: string) => [{ path: `${skillPath}/SKILL.md`, content: Uint8Array.from([0x23]), executable: false }];
   const operations: SourceOperations = {
     async addGitSource() { throw new Error("unused"); },
     async listSources() { return [BUILT_IN_SOURCE, one, two, ...failing]; },
@@ -76,12 +82,19 @@ async function openApp(t: TestContext, { size = STANDARD, failing = [], detail =
   };
   const environment: TuiEnvironment = {
     homeDirectory,
-    projectRoot: path.join(directory, "project"),
+    projectRoot,
     packages: fakePackageOperations(),
-    agents: { discover: async () => ({ candidates: [], rejections: [], unsupportedHosts: [] }) } as unknown as AgentOperations,
+    agents: {
+      discover: async () => ({
+        candidates: Array.from({ length: agents }, (_, index) =>
+          ({ sourceId: one.id, path: `agents/agent-${index}.md`, host: "claude", name: `agent-${index}`, description: `Agent ${index}`, digest: "0".repeat(64) })),
+        rejections: [], unsupportedHosts: agents === 0 ? [] : [{ host: "codex", reason: "it has no directory of Agent definitions" }],
+      }),
+      list: async () => [],
+    } as unknown as AgentOperations,
     sourceAccess: {
-      readSkillTree: async () => files,
-      readSkillTreeSnapshot: async () => ({ files, resolvedVersion: { kind: "git-commit" as const, commit: "a".repeat(40) } }),
+      readSkillTree: async (_source, skillPath) => filesOf(skillPath),
+      readSkillTreeSnapshot: async (_source, skillPath) => ({ files: filesOf(skillPath), resolvedVersion: { kind: "git-commit" as const, commit: "a".repeat(40) } }),
     },
   };
   const view = render(<App operations={operations} environment={environment} />);
@@ -112,6 +125,19 @@ async function markTwo(press: Awaited<ReturnType<typeof openApp>>["press"]) {
   return press(" ", /2 selected/u);
 }
 
+const INSTALLATION_ROW = /^[> ] .*(?:\[[ x]\]|[▸▾]|Managed|copy-)/u;
+
+/** Installations with its 30 unmanaged Skills listed and the first one highlighted. */
+async function openUnmanaged(press: Awaited<ReturnType<typeof openApp>>["press"]): Promise<string> {
+  await press("3", /Unmanaged \(user-global\) \(30\)/u);
+  let frame = "";
+  for (let moves = 0; !/^> .*copy-\d+/mu.test(frame); moves += 1) {
+    assert.ok(moves < 12, `no unmanaged Skill is reachable:\n${frame}`);
+    frame = await press(/^> .*Unmanaged .*\(30\)/mu.test(frame) && !frame.includes("copy-") ? "\r" : DOWN, (next) => next !== frame);
+  }
+  return frame;
+}
+
 test("the Catalog fits while browsing, with marks, with a result and with a filter", async (t) => {
   const { press, frame } = await openCatalog(t);
   assertScreenFits(frame, { ...BROWSE, shows: ["Scope: all sources"] });
@@ -137,6 +163,9 @@ test("each step of a Skill install shows all its options, and Esc returns to the
   await press(" ", /\[x\] 1 pi/u);
   assertScreenFits(await press("\r", /Skill installation scope/u), { footer: STEP_FOOTER, shows: ["Skill installation scope", /1 \S+ {2}2 /u] });
   assertScreenFits(await press("1", /Skill version policy/u), { footer: STEP_FOOTER, shows: ["1 latest  2 fixed"] });
+  const confirmation = await press("1", /Review 1 of|read ✓/u);
+  assertScreenFits(confirmation, { footer: STEP_FOOTER });
+  assert.doesNotMatch(confirmation, /Select at least one host/u, "the message of an earlier step is drawn under the confirmation");
   const back = await press(ESC, /2 selected/u);
   assertScreenFits(back, { ...BROWSE, shows: ["Scope: all sources", "2 selected"] });
   assert.match(back, /^> .*\[x\] skill-6 /mu);
@@ -175,12 +204,13 @@ test("a result with many lines keeps its first and last row", () => {
 });
 
 test("the other views keep their header, panels and footer whole", async (t) => {
-  const { view, press } = await openApp(t);
+  const { view, press } = await openApp(t, { agents: 30 });
   assertScreenFits(await waitForFrame(view.lastFrame, /j\/k move/u), { footer: /j\/k move ·[^│]*q quit/u });
   assertScreenFits(await press("3", /▶ \[3\] Installations/u), { footer: /j\/k move ·[^│]*q quit/u });
   assertScreenFits(await press("4", /▶ \[4\] Updates[\s\S]*j\/k move/u), { footer: /j\/k move ·[^│]*q quit/u });
   assertScreenFits(await press("5", /▶ \[5\] Profile/u), { footer: /e export ·[^│]*q quit/u });
-  assertScreenFits(await press("6", /j\/k move · i install/u), { footer: /j\/k move ·[^│]*q quit/u });
+  const agents = await press("6", /> agent-0 /u);
+  assertScreenFits(agents, { footer: /j\/k move ·[^│]*q quit/u, listRow: /^[> ] agent-\d+ /u, shows: ["Unsupported host codex"] });
 });
 
 test("Sources fits with the failures of a refresh of many Sources", async (t) => {
@@ -195,35 +225,43 @@ test("Sources fits with the failures of a refresh of many Sources", async (t) =>
 
 test("Installations fits with a full list, and each step shows its choices alone", async (t) => {
   const { press } = await openApp(t, { unmanaged: 30 });
-  await press("3", /Unmanaged \(user-global\) \(30\)/u);
-  let frame = "";
-  for (let moves = 0; !/^> .*copy-\d+/mu.test(frame); moves += 1) {
-    assert.ok(moves < 12, `no unmanaged Skill is reachable:\n${frame}`);
-    frame = await press(/^> .*Unmanaged .*\(30\)/mu.test(frame) && !frame.includes("copy-") ? "\r" : DOWN, (next) => next !== frame);
-  }
-  const listRow = /^[> ] .*(?:\[[ x]\]|[▸▾]|Managed|copy-)/u;
-  assertScreenFits(frame, { footer: /j\/k move ·[^│]*q quit/u, listRow });
+  const frame = await openUnmanaged(press);
+  assertScreenFits(frame, { footer: /j\/k move ·[^│]*q quit/u, listRow: INSTALLATION_ROW });
   const step = await press("A", /several Source Skills match/u);
   assertScreenFits(step, { footer: STEP_FOOTER });
   assert.doesNotMatch(step, /Unmanaged|\d+–\d+ of \d+/u, "the list is drawn beside the step");
   const cancelled = await press(ESC, /j\/k move ·[^│]*q quit/u);
-  assertScreenFits(cancelled, { footer: /j\/k move ·[^│]*q quit/u, listRow });
+  assertScreenFits(cancelled, { footer: /j\/k move ·[^│]*q quit/u, listRow: INSTALLATION_ROW });
+});
+
+test("Installations fits when the project cannot be read and its key hints take two rows", async (t) => {
+  const { press } = await openApp(t, { unmanaged: 30, projectManifest: JSON.stringify({ version: 1, skills: [], ["unexpected-field-".repeat(8)]: true }) });
+  await openUnmanaged(press);
+  assertScreenFits(await press(" ", /1 selected/u), { footer: /j\/k move ·[^│]*q quit/u, listRow: INSTALLATION_ROW, shows: ["Error: "] });
 });
 
 test("a result of Updates that does not fit keeps its failures and counts the rest", () => {
   const lines = ["Update summary: 14 updated, 1 failed", ...Array.from({ length: 14 }, (_, index) => `Updated skill-${index}: 1 -> 2`), "Failed skill-14: network unreachable"];
-  const layout = updatesLayout(undefined, { kind: "error", lines }, 19, 80);
-  assert.deepEqual([layout.list, layout.result.length], [3, 5]);
-  assert.deepEqual(layout.result.map(({ label, value }) => `${label ?? ""} ${value}`.trim()), [
-    "Update summary: 14 updated, 1 failed", "Updated skill-0: 1 -> 2", "Updated skill-1: 1 -> 2", "Failed skill-14: network unreachable", "… 12 more",
+  const texts = (panel: ReturnType<typeof updatesLayout>["result"]) => panel.flatMap(({ rows }) => rows);
+  const layout = updatesLayout(undefined, { kind: "error", lines }, 0, 19, 80);
+  assert.equal(layout.list, 3);
+  assert.deepEqual(texts(layout.result), [
+    "[FAIL] Update summary: 14 updated, 1 failed", "[OK] Updated skill-0: 1 -> 2", "[OK] Updated skill-1: 1 -> 2", "[FAIL] Failed skill-14: network unreachable", "… 12 more",
+  ]);
+
+  // The reason of a failed App update can hold the output of its command.
+  const output = Array.from({ length: 12 }, (_, index) => `output line ${index}`).join("\n");
+  const long = updatesLayout(undefined, { kind: "error", lines: ["Update summary: 0 updated, 1 failed", `Failed App: demo: exit 1\n${output}`] }, 0, 19, 80);
+  assert.deepEqual(texts(long.result), [
+    "[FAIL] Update summary: 0 updated, 1 failed", "[FAIL] Failed App: demo: exit 1", "… 10 more rows", "output line 10", "output line 11",
   ]);
 
   const failed = Array.from({ length: 10 }, (_, index) => ({ source: `example/broken-${index}`, reason: "unreachable" }));
   const data = { results: [], rows: [], refresh: { attempted: true, refreshed: [], failed, unreadable: [] }, checkedAt: 0 };
-  const offline = updatesLayout(data, undefined, 19, 80);
-  assert.deepEqual([offline.list, offline.check.length, offline.check.at(-1)?.value], [3, 8, "… 3 more"]);
-  const both = updatesLayout(data, { kind: "error", lines }, 19, 80);
-  assert.deepEqual([both.list, both.check, both.result.length], [3, [{ value: "… 10 more" }], 4]);
+  const offline = updatesLayout(data, undefined, 0, 19, 80);
+  assert.deepEqual([offline.status.length, offline.list, texts(offline.check).length, texts(offline.check).at(-1)], [2, 3, 7, "… 4 more"]);
+  const both = updatesLayout(data, { kind: "error", lines }, 0, 19, 80);
+  assert.deepEqual([both.list, texts(both.check), texts(both.result).length], [3, ["… 10 more"], 4]);
 });
 
 test("each row of Sources takes one terminal row at 40 columns", async (t) => {
