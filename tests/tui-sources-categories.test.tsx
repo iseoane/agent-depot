@@ -227,6 +227,7 @@ test("a refused name keeps the text and shows why, and a failed change changes n
   const refused = await waitForFrame(view.lastFrame, /reserved/);
   assert.match(refused, /New category: Uncategorized/);
   view.stdin.write(ESC);
+  await waitForFrame(view.lastFrame, (candidate) => /New category/.test(highlighted(candidate)[0] ?? ""));
   await press(view, "j", /No category/);
   view.stdin.write("\r");
   const frame = await waitForFrame(view.lastFrame, /state is busy/);

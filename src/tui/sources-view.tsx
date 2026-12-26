@@ -14,6 +14,7 @@ import { computeWindow, pageStep, useListHeight } from "./window.js";
 import { isYes, useKeys } from "./keys.js";
 import type { TuiEnvironment } from "./environment.js";
 import { sourceListLayout } from "./sources-lines.js";
+import { CategoryPicker, categoryPickKey, openCategoryPick, usePickerHeight, type CategoryPick } from "./sources-category-picker.js";
 import { escapeControlText } from "../control-text.js";
 import { singleLine } from "./catalog-tree.js";
 import { wrapText } from "./text-wrap.js";
@@ -62,7 +63,7 @@ export function sourceRowHints(row: { readonly kind: "skills" | "app" } | undefi
   if (row === undefined) return "n add · q quit";
   return row.kind === "app"
     ? "j/k move · Enter preview/approve · n add · r refresh · d remove · q quit"
-    : "j/k move · space mark · a all · Enter catalog · n add · r refresh · d remove · q quit";
+    : "j/k move · space mark · a all · Enter catalog · c category · n add · r refresh · d remove · q quit";
 }
 
 /** The highlighted index: by stable id while that source exists, otherwise the bounded fallback index. */
@@ -175,6 +176,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   // With a refresh session, one more row is kept for the selected Source's refresh error; below 24 rows
   // the list is already at its minimum, so that line is left out rather than pushing the footer away.
   const height = useListHeight(listHeight, refreshSession === undefined ? 9 : 10);
+  const pickerHeight = usePickerHeight(listHeight);
   const [state, setState] = useState<LoadState>(() => ({ status: "loading", startedAt: Date.now() }));
   // The highlight follows the source id; the index is only the fallback once that source is gone.
   // Selection and marks are mirrored in refs updated first, so keys delivered in one burst act on the latest state.
@@ -274,11 +276,11 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     setSelection({ id: listed[bounded]?.id, index: bounded });
   };
 
-  /** Runs a mutating action in the busy mode, reports its outcome and reloads the list. */
-  const run = async (label: string, action: () => Promise<string | Message>) => {
+  /** Runs a mutating action in the busy mode, reports its outcome, if it has one, and reloads the list. */
+  const run = async (label: string, action: () => Promise<string | Message | undefined>, next: () => ModeEvent = () => ({ type: "done" })) => {
     dispatch({ type: "busy", label, startedAt: Date.now() });
     setMessage(undefined);
-    let outcome: Message;
+    let outcome: Message | undefined;
     try {
       const result = await action();
       outcome = typeof result === "string" ? { kind: "ok", text: result } : result;
@@ -288,7 +290,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     if (!mounted.current) return;
     setMessage(outcome);
     await reload();
-    if (mounted.current) dispatch({ type: "done" });
+    if (mounted.current) dispatch(next());
   };
 
   /** Marks the given ids, or unmarks them all when every one is already marked. */
@@ -300,6 +302,38 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   };
 
   const stop = (text: string) => setMessage({ kind: "error", text });
+
+  const startPick = (highlighted: GitSource | undefined) => {
+    const { assignSourceCategory, clearSourceCategories } = operations;
+    if (categories.error !== undefined) return stop(categories.error);
+    if (categories.state === undefined || !assignSourceCategory || !clearSourceCategories) {
+      return stop("Source categories are not available with the configured operations");
+    }
+    const marks = sourcesRef.current.filter((source) => markedRef.current.has(source.id));
+    const targets = marks.length > 0 ? marks : highlighted ? [highlighted] : [];
+    if (targets.length === 0) return;
+    // Pins the highlight to its row's id, so it follows the Source when its group changes.
+    select(resolveIndex(rowsRef.current, selectionRef.current));
+    dispatch({ type: "category", pick: openCategoryPick(targets, categories.state.categories, categories.state.assignments) });
+  };
+
+  const applyPick = (pick: CategoryPick, category: string | undefined) => {
+    const ids = pick.targets.map((source) => source.id);
+    let refused: string | undefined;
+    void run("Saving category…", async () => {
+      try {
+        if (category === undefined) await operations.clearSourceCategories?.(ids);
+        else await operations.assignSourceCategory?.(category, ids);
+      } catch (error) {
+        // A typed name goes back to its input, which keeps it for correction.
+        if (pick.name === undefined) throw error;
+        refused = errorText(error);
+        return undefined;
+      }
+      setMarked(new Set());
+      return undefined;
+    }, () => refused === undefined ? { type: "done" } : { type: "category", pick: { ...pick, refused } });
+  };
 
   const startRemoval = async (source: GitSource) => {
     if (!operations.listUserGlobalInstallations || !operations.removeGitSource) {
@@ -332,6 +366,13 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   useKeys((input, key) => {
     const mode = modeRef.current;
     if (mode.kind === "busy") return;
+    if (mode.kind === "category") {
+      const outcome = categoryPickKey(mode.pick, input, key, pageStep(pickerHeight));
+      if (outcome.kind === "cancel") dispatch({ type: "done" });
+      else if (outcome.kind === "update") dispatch({ type: "category", pick: outcome.pick });
+      else if (outcome.kind === "apply") applyPick(mode.pick, outcome.category);
+      return;
+    }
     if (mode.kind === "add-kind") {
       if (key.escape || input === "n") dispatch({ type: "done" });
       else if (input === "1") { typed.current = ""; dispatch({ type: "input" }); }
@@ -419,8 +460,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
         setMessage(undefined);
         dispatch({ type: "confirm", action: "refresh", sources: targets });
       }
-    } else if (input === "c" && categories.error !== undefined) {
-      stop(categories.error);
+    } else if (input === "c") {
+      if (row?.kind === "app") stop("Only Git Sources take a category");
+      else startPick(highlighted);
     } else if (input === "d" && highlighted) {
       void startRemoval(highlighted);
     }
@@ -441,6 +483,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   const now = refreshSession?.now() ?? 0;
   const selectedRefresh = selectedRow?.kind === "skills" ? refreshStates.get(selectedRow.source.id) : undefined;
   if (mode.kind === "confirm") return <Prompt mode={mode} previewGeometry={previewGeometry} />;
+  if (mode.kind === "category") return <CategoryPicker operations={operations} pick={mode.pick} height={pickerHeight} />;
   if (recipes.capturing) return <Box flexDirection="column">{recipes.panel}</Box>;
 
   return (
