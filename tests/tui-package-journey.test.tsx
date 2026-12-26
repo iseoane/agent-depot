@@ -166,6 +166,8 @@ async function addSourceAndOpenCatalog(j: Journey): Promise<void> {
   await waitForFrame(j.view.lastFrame, new RegExp(PORTABLE_URL.replace(/[.]/gu, "\\.")));
   j.view.stdin.write(ENTER);
   await waitForFrame(j.view.lastFrame, /Added Git Source: git:/);
+  await waitForFrame(j.view.lastFrame, /Category for /);
+  j.view.stdin.write("\u001B");
   await waitForFrame(j.view.lastFrame, /j\/k move · space mark/);
   j.view.stdin.write("r");
   await waitForFrame(j.view.lastFrame, /refresh Git Source git:/);
