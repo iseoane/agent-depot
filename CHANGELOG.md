@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `source category` groups your Git Sources by purpose: `list`, `set`, `clear`, `rename` and `remove`, starting from ten categories. Categories are kept in `source-categories.json` next to `sources.json`, which does not change. Removing a Source drops its category, `uninstall --data` deletes the file and `doctor` reports an invalid one.
 
+### Fixed
+
+- On Windows, a change to the Sources, Agent definitions or Packages could end with an `EPERM` error although it was already saved, and leave its lock behind, so later changes said the state was busy. Releasing the lock is now retried for a moment.
+
 ## [0.8.2] - 2026-12-24
 
 ### Fixed
