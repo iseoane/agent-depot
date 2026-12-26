@@ -1488,6 +1488,13 @@ directory.
 
 **Catalog behavior.**
 
+- Once a Git Source has a [category](#source-categories), the Catalog of all Sources
+  starts with the categories, `Uncategorized` last, each with its number of Sources;
+  open one to see its repositories. The built-in Source is under `Uncategorized` and Apps
+  stay at the end. A Catalog of one Source shows no categories until `s` widens it. On a
+  category row, `space`, `a` and `i` (with nothing marked) say where to press them. The
+  category is chosen in Sources or with `source category`, not here. When the category
+  file cannot be read, the Catalog warns and lists the Sources without categories.
 - Under each repository the Catalog groups its Packages, Skills, agents and MCP
   servers. Agents and MCP servers are those the `agent discover` and `mcp discover`
   commands offer, plus those an installable Package brings; files in other folders
@@ -1502,7 +1509,8 @@ directory.
   Host command.
 - Catalog groups show repository names instead of opaque Git IDs. Catalog and
   Installations start with all groups collapsed. Use Enter or the right arrow to open a
-  group. A Catalog filter automatically expands matching Sources.
+  group. A Catalog filter automatically expands matching Sources and
+  lists only the Packages whose name matches.
 - The Catalog reports unavailable Sources individually and keeps the other Sources
   browsable. To create a missing copy, go to Sources (`1`) and refresh with `r`.
   Opening the Catalog never refreshes a Source. It uses the network only when a copy

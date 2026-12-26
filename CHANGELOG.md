@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `source category` groups your Git Sources by purpose: `list`, `set`, `clear`, `rename` and `remove`, starting from ten categories. Categories are kept in `source-categories.json` next to `sources.json`, which does not change. Removing a Source drops its category, `uninstall --data` deletes the file and `doctor` reports an invalid one.
 - The Sources view of the TUI groups Git Sources under their categories and `c` picks the category of the highlighted or marked Sources, creating one if needed. The picker also opens after adding a repository.
+- The Catalog lists the categories as its first level once a Source has one, `Uncategorized` last.
+
+### Changed
+
+- A Catalog filter also applies to Packages, by name. They stayed listed whatever the filter was.
 
 ### Fixed
 

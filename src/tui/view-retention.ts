@@ -2,6 +2,7 @@ import type { SourceRefreshSession, SourceRefreshState } from "../source-refresh
 import type { InstallationsData } from "./installations.js";
 import type { CatalogAppsState, Discovery, LoadState } from "./catalog-state.js";
 import type { InstalledSkills } from "./catalog-installs.js";
+import type { CategoriesRead } from "./source-categories-read.js";
 import { ALL_DATA_KINDS, type DataKind } from "./reload-scope.js";
 
 /**
@@ -22,6 +23,8 @@ export interface ViewRetention {
   catalogSkills?: Extract<LoadState, { status: "ready" }>;
   catalogApps?: Extract<CatalogAppsState, { status: "ready" }>;
   installed?: InstalledSkills;
+  /** Kept apart from the discovery: a category groups what was discovered and changes none of it. */
+  catalogCategories?: CategoriesRead;
   /** Changes with every invalidation, so a load that began earlier is not kept. */
   generation: number;
   /** Moves when a Source refresh finished at another commit, so Source content read earlier may be out of date. */
@@ -49,6 +52,7 @@ export function invalidateRetention(retention: ViewRetention | undefined, kinds?
   if (kinds === undefined) {
     retention.catalogKey = undefined;
     retention.catalogDiscovery = undefined;
+    retention.catalogCategories = undefined;
   }
   if (changed.has("packages")) retention.catalogSkills = undefined;
   if (changed.has("apps")) retention.catalogApps = undefined;

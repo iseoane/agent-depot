@@ -4,7 +4,6 @@ import path from "node:path";
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import type { GitSource } from "../git-source.js";
-import type { SourceCategories } from "../source-categories.js";
 import { describeCopyRemovalPlan, planCopyRemoval, settleCopyRemoval, type CopyRemovalPlan } from "../source-cache.js";
 import { refreshConcurrently, type SourceRefreshSession, type SourceRefreshState } from "../source-refresh-session.js";
 import type { Source, SourceOperations } from "../sources.js";
@@ -15,9 +14,8 @@ import { isYes, useKeys } from "./keys.js";
 import type { TuiEnvironment } from "./environment.js";
 import { pageToRow, sourceListLayout, type SourceListLine } from "./sources-lines.js";
 import { CategoryPicker, categoryPickKey, openCategoryPick, usePickerHeight, type CategoryPick } from "./sources-category-picker.js";
-import { escapeControlText } from "../control-text.js";
 import { singleLine } from "./catalog-tree.js";
-import { wrapText } from "./text-wrap.js";
+import { categoriesWarning, readCategories, type CategoriesRead } from "./source-categories-read.js";
 import { groupRecipeRows, useSourcesRecipes, type RecipeGroup } from "./sources-recipes.js";
 import { BorderPanel, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./preview-window.js";
@@ -27,8 +25,11 @@ import { animationEnabled, formatElapsed } from "./working-model.js";
 export interface SourcesViewProps {
   readonly operations: SourceOperations;
   readonly environment?: TuiEnvironment;
-  /** Reports whether the view is capturing keys (input, confirmation or busy), so the shell can suspend global keys. */
-  readonly onCapturingChange?: (capturing: boolean) => void;
+  /**
+   * Reports whether the view is capturing keys (input, confirmation or busy), so the shell can suspend global keys,
+   * and what the mode can change.
+   */
+  readonly onCapturingChange?: (capturing: boolean, changes?: "categories" | "all") => void;
   /** Invoked when the user presses Enter on the highlighted source. */
   readonly onOpenCatalog?: (source: Source) => void;
   /** Rows the list may use; defaults to what the terminal leaves. Injectable for tests. */
@@ -43,9 +44,6 @@ type LoadState =
   | { readonly status: "loading"; readonly startedAt: number }
   | { readonly status: "error"; readonly message: string }
   | ({ readonly status: "ready" } & Loaded);
-
-/** Neither member when the operations have no categories. */
-type CategoriesRead = { readonly state?: SourceCategories; readonly error?: string };
 
 interface Loaded {
   readonly sources: readonly Source[];
@@ -91,16 +89,6 @@ async function refreshEach(operations: SourceOperations, targets: readonly GitSo
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** A failed category read never fails the listing. */
-async function readCategories(operations: SourceOperations): Promise<CategoriesRead> {
-  if (operations.readSourceCategories === undefined) return {};
-  try {
-    return { state: await operations.readSourceCategories() };
-  } catch (error) {
-    return { error: errorText(error) };
-  }
 }
 
 async function loadSources(operations: SourceOperations): Promise<Loaded> {
@@ -225,8 +213,12 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   }, []);
 
   const dispatch = (event: ModeEvent) => {
-    modeRef.current = modeReducer(modeRef.current, event);
-    onCapturingChange?.(modeRef.current.kind !== "browse");
+    const previous = modeRef.current.kind;
+    const next = modeReducer(modeRef.current, event);
+    modeRef.current = next;
+    // The picker, and the saving step that follows it.
+    const picking = next.kind === "category" || (previous === "category" && next.kind === "busy");
+    onCapturingChange?.(next.kind !== "browse", picking ? "categories" : "all");
     dispatchMode(event);
   };
 
@@ -272,9 +264,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   rowsRef.current = rows;
   linesRef.current = layout.lines;
   // Wrapped here so the list gives up exactly the rows the warning takes.
-  const warning = categories.error === undefined
-    ? []
-    : wrapText(escapeControlText(singleLine(`Categories unavailable: ${categories.error}`)), columns || 80);
+  const warning = categoriesWarning(categories.error, columns);
   const listRows = Math.max(height - warning.length, 1);
   const selected = resolveIndex(rows, selection);
   const selectedRow = rows[selected];

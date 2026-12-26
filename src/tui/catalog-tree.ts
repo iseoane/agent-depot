@@ -1,8 +1,10 @@
 import type { SkillCandidate } from "../skill-discovery.js";
 import type { CatalogAppRow } from "./catalog-state.js";
+import { matchesPackage } from "./catalog-filter.js";
 import { NO_MEMBERS, type AgentRow, type CatalogMembers, type McpRow } from "./catalog-members.js";
 import { packageOwnerBadge } from "./catalog-ownership.js";
-import type { Source } from "../sources.js";
+import { BUILT_IN_SOURCE, type Source } from "../sources.js";
+import { groupSourcesByCategory, UNCATEGORIZED, type SourceCategories } from "../source-categories.js";
 import { githubTreeLocation } from "../git-source.js";
 import { selectionKey, type BundleDescriptor, type PackageSelection } from "../package-model.js";
 import { packageOwnedSkillMatcher } from "../package-owned-skills.js";
@@ -19,8 +21,9 @@ export interface BundleEntry {
   readonly descriptor: BundleDescriptor;
 }
 
-/** A Source, a group, a bundle, an installable Skill, an agent, an MCP server or an App. */
+/** A category, a Source, a group, a bundle, an installable Skill, an agent, an MCP server or an App. */
 export type NodeData =
+  | { readonly kind: "category"; readonly label: string; /** Sources shown under it. */ readonly count: number }
   | { readonly kind: "source"; readonly sourceId: string; readonly label: string; readonly count: number }
   | { readonly kind: "group"; readonly label: string }
   | { readonly kind: "bundle"; readonly entry: BundleEntry }
@@ -60,7 +63,16 @@ export function sourceLabel(source: Source): string {
   return url.hostname === "github.com" ? repository : `${url.host}/${repository}`;
 }
 
-/** Each Source's Packages, Skills, agents and MCP servers, Sources in first-seen order; a Source with none never appears. */
+export interface CatalogTreeOptions {
+  readonly categories?: SourceCategories;
+  /** The Catalog filter, for the Package rows; Skills, members and Apps arrive already filtered. */
+  readonly packageQuery?: string;
+}
+
+/**
+ * Each Source's Packages, Skills, agents and MCP servers, Sources in first-seen order; a Source with none never appears.
+ * The Sources are grouped under their categories once one of `sources` has one, also when it has no row left.
+ */
 export function buildTree(
   skills: readonly SkillCandidate[],
   sources: readonly Source[] = [],
@@ -68,6 +80,7 @@ export function buildTree(
   activeDescriptors: readonly BundleDescriptor[] = [],
   apps: readonly CatalogAppRow[] = [],
   { agents, mcpServers }: CatalogMembers = NO_MEMBERS,
+  { categories, packageQuery = "" }: CatalogTreeOptions = {},
 ): readonly CatalogNode[] {
   const labels = new Map(sources.map((source) => [source.id, sourceLabel(source)]));
   const active = new Set(activeDescriptors);
@@ -82,7 +95,7 @@ export function buildTree(
     bundlesBySource.set(bundle.sourceId, [...(bundlesBySource.get(bundle.sourceId) ?? []), bundle]);
   }
   const sourceIds = new Set([...bySource.keys(), ...bundlesBySource.keys(), ...[...agents, ...mcpServers].map((row) => row.sourceId)]);
-  const sourcesTree = [...sourceIds].map((sourceId): CatalogNode => {
+  const sourceNodes = [...sourceIds].map((sourceId) => {
     const members = bySource.get(sourceId) ?? [];
     const sourceBundles = bundlesBySource.get(sourceId) ?? [];
     const agentNodes = agents.filter((row) => row.sourceId === sourceId).map((row): CatalogNode => ({
@@ -94,14 +107,16 @@ export function buildTree(
     const variants = new Map<string, SkillCandidate[]>();
     for (const skill of members) variants.set(skill.name, [...(variants.get(skill.name) ?? []), skill]);
     const owned = packageOwnedSkillMatcher(sourceBundles.map((entry) => entry.descriptor).filter((descriptor) => active.has(descriptor)));
-    return {
+    // A Package the filter leaves out still owns its Skills.
+    const shownBundles = sourceBundles.filter((entry) => matchesPackage(entry.descriptor.name, packageQuery));
+    const node: CatalogNode & { readonly children: readonly CatalogNode[] } = {
       id: `source:${sourceId}`,
       data: { kind: "source", sourceId, label: labels.get(sourceId) ?? sourceId, count: members.length + agentNodes.length + serverNodes.length },
       children: [
-        ...(sourceBundles.length === 0 ? [] : [{
+        ...(shownBundles.length === 0 ? [] : [{
           id: `packages:${sourceId}`,
-          data: { kind: "group" as const, label: `Packages (${sourceBundles.length})` },
-          children: sourceBundles.map((entry): CatalogNode => ({ id: bundleKey(entry), data: { kind: "bundle", entry } })),
+          data: { kind: "group" as const, label: `Packages (${shownBundles.length})` },
+          children: shownBundles.map((entry): CatalogNode => ({ id: bundleKey(entry), data: { kind: "bundle", entry } })),
         }]),
         ...(members.length === 0 ? [] : [{
           id: `skills:${sourceId}`,
@@ -122,12 +137,31 @@ export function buildTree(
         ...memberGroup(`mcp-servers:${sourceId}`, "MCP servers", serverNodes),
       ],
     };
-  });
+    return { id: sourceId, node };
+  }).filter(({ node }) => node.children.length > 0);
+  const sourcesTree = categoryLevel(sourceNodes, sources, categories);
   return apps.length === 0 ? sourcesTree : [...sourcesTree, {
     id: "apps:user-global",
     data: { kind: "group", label: `Apps (user-global) (${apps.length})` },
     children: apps.map((row): CatalogNode => ({ id: `app:${row.entry.file}`, data: { kind: "app", row } })),
   }];
+}
+
+/** The Source nodes under their category nodes, or as they are when no Source of the Catalog has a category. */
+function categoryLevel(
+  nodes: readonly { readonly id: string; readonly node: CatalogNode }[],
+  sources: readonly Source[],
+  categories: SourceCategories | undefined,
+): readonly CatalogNode[] {
+  const assignments = new Map(categories?.assignments);
+  // The built-in Source takes no category, whatever the file says.
+  assignments.delete(BUILT_IN_SOURCE.id);
+  if (categories === undefined || !sources.some((source) => assignments.has(source.id))) return nodes.map(({ node }) => node);
+  const groups = groupSourcesByCategory(nodes, { categories: categories.categories, assignments });
+  return groups.map((group) => {
+    const label = group.category ?? UNCATEGORIZED;
+    return { id: `category:${label}`, data: { kind: "category", label, count: group.sources.length }, children: group.sources.map((source) => source.node) };
+  });
 }
 
 /** A group of a Source's rows, absent when it has none. */
@@ -168,7 +202,7 @@ export function openByDefault(nodes: readonly CatalogNode[], query: string): Exp
 
 export function describeRow(row: VisibleRow<NodeData>): string {
   const { data } = row.node;
-  if (data.kind === "source") return `${row.expanded ? "▾" : "▸"} ${data.label} (${data.count})`;
+  if (data.kind === "category" || data.kind === "source") return `${row.expanded ? "▾" : "▸"} ${singleLine(data.label)} (${data.count})`;
   if (data.kind === "group") return `${row.expanded ? "▾" : "▸"} ${data.label}`;
   if (data.kind === "bundle") {
     return `Package ${data.entry.descriptor.name} (${data.entry.descriptor.host})  ${packageVersionLabel(data.entry.descriptor.version)}`;
@@ -188,7 +222,7 @@ function skillNodesOf(roots: readonly CatalogNode[]): readonly (CatalogNode & { 
     if (node.data.kind === "skill") found.push(node as CatalogNode & { readonly data: Extract<NodeData, { kind: "skill" }> });
     else if (node.id.startsWith("variants:")) node.children?.forEach(visit);
   };
-  for (const root of roots) {
+  for (const root of roots.flatMap((node) => node.data.kind === "category" ? node.children ?? [] : [node])) {
     for (const group of root.children ?? []) if (group.id.startsWith("skills:")) group.children?.forEach(visit);
   }
   return found;

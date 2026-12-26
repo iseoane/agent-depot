@@ -1,5 +1,5 @@
 import { Box, useWindowSize } from "ink";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { SourceOperations } from "../sources.js";
@@ -18,10 +18,11 @@ import { agentOperationsOf, mcpOperationsOf, packageOperationsOf, type TuiEnviro
 import { handleMemberPreviewKey, MemberPreviewPanel, startAgentInstall, startMcpInstall, type MemberInstallHost } from "./member-install.js";
 import { handlePackageKey, isPackageMode, PackagePanel, startPackageAction, type PackageActionHost, type PackageContext } from "./package-actions.js";
 import { ListFooter, Working } from "./panel-parts.js";
-import { useCatalogApps, useCatalogFilter, useCatalogSkills, useInstalledSkills } from "./catalog-state.js";
+import { useCatalogApps, useCatalogCategories, useCatalogFilter, useCatalogSkills, useInstalledSkills } from "./catalog-state.js";
 import { buildTree, leavesOf, openByDefault, singleLine, skillKey, type NodeData } from "./catalog-tree.js";
 import { theme } from "./theme.js";
 import { useTreeNavigation } from "./tree-navigation.js";
+import { categoriesWarning } from "./source-categories-read.js";
 import { installedChangedBy, type ActionKind } from "./reload-scope.js";
 import { invalidateRetention, type ViewRetention } from "./view-retention.js";
 import { useLoadingSince, useMarks, useMounted, type ViewMessage } from "./view-state.js";
@@ -96,6 +97,10 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     setActionState(next);
   };
 
+  const categories = useCatalogCategories(operations, retention);
+  // A Catalog of one Source has no category level; `s` widens it to one that does.
+  const grouping = all ? categories?.state : undefined;
+
   const skills = state.status === "ready" ? state.skills : [];
   const installable = useMemo(() => skills.filter((skill) => !isInstalled(skill, installed)), [state, installed]);
   const visible = useMemo(() => filterSkills(installable, filter.filter.query), [installable, filter.filter.query]);
@@ -113,7 +118,8 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     state.status === "ready" ? state.activeBundles : [],
     visibleApps,
     visibleMembers,
-  ), [visible, state, visibleApps, visibleMembers]);
+    { categories: grouping, packageQuery: filter.filter.query },
+  ), [visible, state, visibleApps, visibleMembers, grouping, filter.filter.query]);
   const navigation = useTreeNavigation<NodeData>(roots, (nodes) => openByDefault(nodes, filter.queryRef.current));
   // Discovering again starts the list over.
   const { restart } = navigation;
@@ -126,11 +132,13 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     ...members.mcpServers.map((row) => selectionHelpText({ kind: "mcp", row }) ?? ""),
   ] : [];
   const helpLines = Math.max(1, ...helpTexts.map((text) => wrappedLineCount(escapeControlText(text), Math.max(columns, 1))));
-  const height = useListHeight(listHeight, 6 + helpLines);
+  // Wrapped here so the list gives up exactly the rows the warning takes.
+  const categoryWarning = categoriesWarning(all ? categories?.error : undefined, columns);
+  const height = Math.max(useListHeight(listHeight, 6 + helpLines) - categoryWarning.length, 1);
 
   // A reload that ends an action continues that action's clock.
   const runningSince = appMode?.kind === "app-busy" ? appMode.startedAt : action.kind === "busy" ? action.startedAt : undefined;
-  const loading = state.status === "loading" || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
+  const loading = state.status === "loading" || categories === undefined || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
   const loadingSince = useLoadingSince(loading, runningSince);
   const refreshing = !loading && state.status === "ready" && state.stale === true;
   const refreshingSince = useLoadingSince(refreshing);
@@ -258,6 +266,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     <Box flexDirection="column">
       {refreshing ? <Working label="Refreshing catalog (last data shown)…" since={refreshingSince} /> : null}
       {state.warnings.map((warning) => <Text key={warning} color={theme.warning}>{warning}</Text>)}
+      {categoryWarning.map((line, position) => <PreEscapedText key={position} color={theme.warning} wrap="truncate-end">{line}</PreEscapedText>)}
       {appCatalog.status === "ready" && appCatalog.error ? <Text color={theme.error}>Apps unavailable: {appCatalog.error}</Text> : null}
       <CatalogHeader scope={scope} listed={visible.length} installable={installable.length} total={skills.length} membersListed={visibleMembers.agents.length + visibleMembers.mcpServers.length} appCount={visibleApps.length} filter={filter.filter} />
       {rows.slice(window.start, window.end).map((row, offset) => (

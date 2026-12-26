@@ -28,6 +28,11 @@ export function filterReducer(state: FilterState, event: FilterEvent): FilterSta
   }
 }
 
+/** Whether the filter lists a Package, by its name. */
+export function matchesPackage(name: string, query: string): boolean {
+  return name.toLowerCase().includes(query.trim().toLowerCase());
+}
+
 /** Case-insensitive match on name and description. */
 export function filterSkills(skills: readonly SkillCandidate[], query: string): readonly SkillCandidate[] {
   const needle = query.trim().toLowerCase();
