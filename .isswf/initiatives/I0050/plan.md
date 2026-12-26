@@ -71,13 +71,13 @@ None.
 
 ## J004
 
-- Status: in-progress
+- Status: completed
 - Size: S (the rows of one screen, one shared component and three journeys)
 - Objective: The Catalog fits the terminal in every step, and the E2E journeys expect the current screens.
 - Depends on: J003
 - Brief: [brief-r1.md](jobs/J004/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator implements brief r1 (A001).
+- Next step: None.
 
 ### Acceptance
 
@@ -90,6 +90,8 @@ None.
 ### Evidence
 
 None.
+- V003 pass at b61c18536defbe7152a6d1a54395dc9841f68255; job tier passed at f425b98669e726e8d1db194ac6250552494bf103; E2E 17 passed on Linux
+- merge risk: medium (V003)
 
 ## Decisions
 
