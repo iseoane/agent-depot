@@ -34,7 +34,7 @@ None.
 - Depends on: J001
 - Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: None.
-- Next step: Correction A002 of review V001, then its delta review.
+- Next step: Integrate into initiative/I0050.
 
 ### Acceptance
 
