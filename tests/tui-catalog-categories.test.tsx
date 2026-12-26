@@ -305,11 +305,12 @@ test("a Catalog of one Source says nothing about categories it does not show", a
 });
 
 /** The whole App over operations whose categories change and whose discoveries of every Source are counted. */
-function appHarness() {
+function appHarness(sources: GitSource[] = [one, two, three]) {
   const held = { categories: categoriesOf({ [one.id]: "Development" }), discoveries: 0, read: async () => undefined as void };
-  const base = operationsFor(async () => { await held.read(); return held.categories; });
+  const base = operationsFor(async () => { await held.read(); return held.categories; }, sources);
   const operations: SourceOperations = {
     ...base,
+    addGitSource: async () => { sources.push(three); return three; },
     // The picker of Sources reads the Skill names of one Source; the Catalog reads all of them.
     discoverSkills: async (ids) => { if (ids.length > 1) held.discoveries += 1; return base.discoverSkills!(ids); },
     assignSourceCategory: async (category, ids) => {
@@ -350,5 +351,22 @@ test("a revisit shows the kept list at once while the categories are read again,
   const frame = await waitForFrame(view.lastFrame, /Research \(1\)/u);
   assert.deepEqual(tree(frame), ["▸ Research (1)", "▸ Uncategorized (3)"]);
   assert.equal(held.discoveries, 1);
+  view.unmount();
+});
+
+// The picker drops only the categories; opened by an add, it must not lower what the add drops.
+test("a repository added and categorized in Sources is in the Catalog under its category", async () => {
+  const { held, view } = appHarness([one, two]);
+  await press(view, "2", /Development \(1\)/u);
+  await press(view, "1", /> \[ \] git:/u);
+  await press(view, "n", /Add: 1 Git Source/u);
+  await press(view, "1", /URL:/u);
+  await press(view, three.url, /URL: .*three\.git/u);
+  await press(view, "\r", /Category for example\/three/u);
+  await press(view, "j", /> Research/u);
+  await press(view, "\r", /^Research \(1\)/mu);
+  const frame = await press(view, "2", /Scope:/u);
+  assert.deepEqual(tree(frame), ["▸ Development (1)", "▸ Research (1)", "▸ Uncategorized (2)"]);
+  assert.equal(held.discoveries, 2);
   view.unmount();
 });
