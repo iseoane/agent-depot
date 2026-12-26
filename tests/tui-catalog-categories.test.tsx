@@ -169,9 +169,12 @@ test("space, a, the selected count and a batch install reach the Skills under ca
   await press(view, " ", /3 selected/u);
   view.stdin.write("k".repeat(30));
   await waitForFrame(view.lastFrame, (frame) => highlighted(frame).includes("Development"));
-  const panel = await press(view, "i", /Skill selection/u);
-  assert.match(panel, /3 selected/u);
-  for (const name of ["alpha", "beta", "delta"]) assert.match(panel, new RegExp(name, "u"));
+  await open(view, "example/one");
+  const frame = await open(view, "Skills (2)");
+  assert.deepEqual(tree(frame).filter((row) => row.includes("[x]")).map((row) => row.trim()), ["[x] alpha  About alpha", "[x] beta  About beta", "[x] delta  About delta"]);
+  view.stdin.write("k".repeat(30));
+  await waitForFrame(view.lastFrame, (candidate) => highlighted(candidate).includes("Development"));
+  assert.match(await press(view, "i", /Skill selection/u), /Skill selection · 3 selected[\s\S]*Install 3 skills\./u);
   view.unmount();
 });
 
