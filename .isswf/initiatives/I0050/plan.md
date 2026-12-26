@@ -56,7 +56,7 @@ None.
 - Depends on: J002
 - Brief: [brief-r2.md](jobs/J003/brief-r2.md)
 - Blocker: None.
-- Next step: Correction A002 of review V001, then its delta review.
+- Next step: Merged into `initiative/I0050`. Retrospective, the operator's decision on it, then the initiative pull request.
 
 ### Acceptance
 
