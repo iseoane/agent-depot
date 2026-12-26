@@ -417,7 +417,8 @@ async function openRecipeInstallPreview(f: Awaited<ReturnType<typeof fixture>>, 
     appEnvironment: { recipesDirectory: f.directory, homeDirectory: f.home } }} />));
   resizeTerminal(view, size);
   const seen = (text: string) => (frame: string) => squash(frame).includes(text);
-  await waitForFrame(view.lastFrame, /needs\s+approval/);
+  // The narrowest size cuts the status short.
+  await waitForFrame(view.lastFrame, /needs/);
   view.stdin.write("n");
   await waitForFrame(view.lastFrame, seen("1WiththeAIskill"));
   view.stdin.write("1");
@@ -450,4 +451,24 @@ test("recipe Skill installation shows no message row above the preview, which wo
   assert.doesNotMatch(squash(frame), /Selectatleastonehost/);
   const lines = frame.split("\n");
   assert.equal(lines.filter(line => line.startsWith("╭")).length, lines.filter(line => line.startsWith("╰")).length, frame);
+});
+
+test("an App with a long name keeps its status on its one row", async t => {
+  const f = await fixture(t);
+  const name = "a-recipe-name-far-longer-than-the-terminal-is-wide";
+  await writeFile(f.file, JSON.stringify({ ...recipe, name }));
+  const view = f.mount();
+  resizeTerminal(view, { columns: 60, rows: 24 });
+  const frame = await waitForFrame(view.lastFrame, /needs approval/);
+  assert.match(frame, /^> {5}a-recipe-name-far-longer\S*… {2}app {2}.*needs approval$/mu);
+});
+
+test("an App whose recipe is invalid over several lines takes one row", async t => {
+  const f = await fixture(t);
+  await writeFile(f.file, '{\n  "name": "demo",\n  "install": { "argv": [\n    "all",\n  ] },\n  "update": { "manual": "u" }\n}\n');
+  const view = f.mount();
+  const frame = await waitForFrame(view.lastFrame, /invalid recipe/);
+  const at = frame.split("\n").findIndex(line => line.includes("demo.json"));
+  assert.match(frame.split("\n")[at] ?? "", /demo\.json {2}app {2}invalid recipe: Unexpected token/u);
+  assert.equal((frame.split("\n")[at + 1] ?? "").trim(), "", frame);
 });

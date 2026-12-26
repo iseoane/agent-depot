@@ -32,9 +32,9 @@ None.
 - Size: M (one screen with two related flows: grouping and picker)
 - Objective: The Sources view groups the repositories by category and assigns one with a key, also right after adding a repository.
 - Depends on: J001
-- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: None.
-- Next step: Worker run A001 from brief r1.
+- Next step: Correction A002 of review V001, then its delta review.
 
 ### Acceptance
 
@@ -81,3 +81,4 @@ None.
 - 2026-12-26: Coordinator: the initiative has three jobs instead of the two announced, because storage, CLI and the Sources screen together do not fit one review pass.
 - 2026-12-26: Coordinator: the picker shows the URL and, when a local copy exists, Skill names. The repository description that was offered first is not available, because Agent Depot does not download it; the operator was told. Rename and remove are CLI only.
 - 2026-12-26: Coordinator: the built-in Source takes no category; with categories in use, the Catalog lists it under Uncategorized.
+- 2026-12-26: Coordinator: every row of the Sources list takes one terminal row, also without categories. At 80 columns a row wrapped onto two lines that the list did not count, so rows lost their URL; the same happens in 0.8.2. A long URL loses its beginning.

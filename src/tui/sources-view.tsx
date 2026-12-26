@@ -1,9 +1,10 @@
 import { Box, useWindowSize } from "ink";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
 import path from "node:path";
 import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 
 import type { GitSource } from "../git-source.js";
+import type { SourceCategories } from "../source-categories.js";
 import { describeCopyRemovalPlan, planCopyRemoval, settleCopyRemoval, type CopyRemovalPlan } from "../source-cache.js";
 import { refreshConcurrently, type SourceRefreshSession, type SourceRefreshState } from "../source-refresh-session.js";
 import type { Source, SourceOperations } from "../sources.js";
@@ -12,6 +13,11 @@ import { rowStyle, theme } from "./theme.js";
 import { computeWindow, pageStep, useListHeight } from "./window.js";
 import { isYes, useKeys } from "./keys.js";
 import type { TuiEnvironment } from "./environment.js";
+import { pageToRow, sourceListLayout, type SourceListLine } from "./sources-lines.js";
+import { CategoryPicker, categoryPickKey, openCategoryPick, usePickerHeight, type CategoryPick } from "./sources-category-picker.js";
+import { escapeControlText } from "../control-text.js";
+import { singleLine } from "./catalog-tree.js";
+import { wrapText } from "./text-wrap.js";
 import { groupRecipeRows, useSourcesRecipes, type RecipeGroup } from "./sources-recipes.js";
 import { BorderPanel, PagedPreview, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./preview-window.js";
@@ -36,7 +42,15 @@ export interface SourcesViewProps {
 type LoadState =
   | { readonly status: "loading"; readonly startedAt: number }
   | { readonly status: "error"; readonly message: string }
-  | { readonly status: "ready"; readonly sources: readonly Source[] };
+  | ({ readonly status: "ready" } & Loaded);
+
+/** Neither member when the operations have no categories. */
+type CategoriesRead = { readonly state?: SourceCategories; readonly error?: string };
+
+interface Loaded {
+  readonly sources: readonly Source[];
+  readonly categories: CategoriesRead;
+}
 
 type SourceRow =
   | { readonly id: string; readonly kind: "skills"; readonly source: GitSource }
@@ -49,7 +63,7 @@ export function sourceRowHints(row: { readonly kind: "skills" | "app" } | undefi
   if (row === undefined) return "n add · q quit";
   return row.kind === "app"
     ? "j/k move · Enter preview/approve · n add · r refresh · d remove · q quit"
-    : "j/k move · space mark · a all · Enter catalog · n add · r refresh · d remove · q quit";
+    : "j/k move · space mark · a all · Enter catalog · c category · n add · r refresh · d remove · q quit";
 }
 
 /** The highlighted index: by stable id while that source exists, otherwise the bounded fallback index. */
@@ -78,6 +92,27 @@ async function refreshEach(operations: SourceOperations, targets: readonly GitSo
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** A failed category read never fails the listing. */
+async function readCategories(operations: SourceOperations): Promise<CategoriesRead> {
+  if (operations.readSourceCategories === undefined) return {};
+  try {
+    return { state: await operations.readSourceCategories() };
+  } catch (error) {
+    return { error: errorText(error) };
+  }
+}
+
+async function loadSources(operations: SourceOperations): Promise<Loaded> {
+  const [sources, categories] = await Promise.all([operations.listSources(), readCategories(operations)]);
+  return { sources, categories };
+}
+
+/**
+ * Flex shrink of the URL or App name of a row, so that its status shrinks only once that is gone. The other parts keep
+ * the default of 1, and a smaller difference rounds a column away from them.
+ */
+const YIELDS_FIRST = 1_000_000;
 
 const NO_REFRESHES: ReadonlyMap<string, SourceRefreshState> = new Map();
 const NO_SUBSCRIPTION = () => () => undefined;
@@ -142,11 +177,12 @@ function confirmPreview(mode: Extract<Mode, { kind: "confirm" }>): { readonly li
 
 export function SourcesView({ operations, onCapturingChange, onOpenCatalog, listHeight, environment, onHintsChange, refreshSession }: SourcesViewProps) {
   const refreshStates = useRefreshStates(refreshSession);
-  const { rows: terminalRows } = useWindowSize();
+  const { rows: terminalRows, columns } = useWindowSize();
   const previewGeometry = usePreviewGeometry();
   // With a refresh session, one more row is kept for the selected Source's refresh error; below 24 rows
   // the list is already at its minimum, so that line is left out rather than pushing the footer away.
   const height = useListHeight(listHeight, refreshSession === undefined ? 9 : 10);
+  const pickerHeight = usePickerHeight(listHeight);
   const [state, setState] = useState<LoadState>(() => ({ status: "loading", startedAt: Date.now() }));
   // The highlight follows the source id; the index is only the fallback once that source is gone.
   // Selection and marks are mirrored in refs updated first, so keys delivered in one burst act on the latest state.
@@ -173,8 +209,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
 
   const reload = useCallback(async () => {
     try {
-      const sources = await operations.listSources();
-      if (mounted.current) setState({ status: "ready", sources });
+      const loaded = await loadSources(operations);
+      if (mounted.current) setState({ status: "ready", ...loaded });
+      return loaded;
     } catch (error) {
       if (mounted.current) setState({ status: "error", message: errorText(error) });
     }
@@ -195,9 +232,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
 
   useEffect(() => {
     let cancelled = false;
-    operations.listSources().then(
-      (sources) => {
-        if (!cancelled) setState({ status: "ready", sources });
+    loadSources(operations).then(
+      (loaded) => {
+        if (!cancelled) setState({ status: "ready", ...loaded });
       },
       (error: unknown) => {
         if (!cancelled) setState({ status: "error", message: errorText(error) });
@@ -209,12 +246,13 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   }, [operations]);
 
   const allSources = state.status === "ready" ? state.sources : [];
+  const categories: CategoriesRead = state.status === "ready" ? state.categories : {};
   const builtin = allSources.find((source) => source.kind === "builtin");
   // The built-in source is a fixed row; only Git sources are selectable and navigable.
-  const sources = allSources.filter((source): source is GitSource => source.kind === "git");
-  const sourcesRef = useRef<readonly GitSource[]>(sources);
-  sourcesRef.current = sources;
+  const gitSources = allSources.filter((source): source is GitSource => source.kind === "git");
+  const sourcesRef = useRef<readonly GitSource[]>(gitSources);
   const rowsRef = useRef<readonly SourceRow[]>([]);
+  const linesRef = useRef<readonly SourceListLine[]>([]);
   const recipes = useSourcesRecipes({
     operations, environment, onCapturingChange,
     highlightedFile: () => {
@@ -223,11 +261,21 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       return row?.kind === "app" ? row.group.primary.entry.file : undefined;
     },
   });
+  const apps = groupRecipeRows(recipes.rows);
+  const layout = sourceListLayout(gitSources, apps.length, categories.state);
+  const sources = layout.sources;
+  sourcesRef.current = sources;
   const rows: readonly SourceRow[] = [
     ...sources.map((source): SourceRow => ({ id: source.id, kind: "skills", source })),
-    ...groupRecipeRows(recipes.rows).map((group): SourceRow => ({ id: `recipe:${group.primary.entry.file}`, kind: "app", group })),
+    ...apps.map((group): SourceRow => ({ id: `recipe:${group.primary.entry.file}`, kind: "app", group })),
   ];
   rowsRef.current = rows;
+  linesRef.current = layout.lines;
+  // Wrapped here so the list gives up exactly the rows the warning takes.
+  const warning = categories.error === undefined
+    ? []
+    : wrapText(escapeControlText(singleLine(`Categories unavailable: ${categories.error}`)), columns || 80);
+  const listRows = Math.max(height - warning.length, 1);
   const selected = resolveIndex(rows, selection);
   const selectedRow = rows[selected];
   const hints = mode.kind === "confirm"
@@ -242,11 +290,17 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     setSelection({ id: listed[bounded]?.id, index: bounded });
   };
 
-  /** Runs a mutating action in the busy mode, reports its outcome and reloads the list. */
-  const run = async (label: string, action: () => Promise<string | Message>) => {
+  /** Holds the highlight by id before a category choice regroups the list, so it stays on the same row. */
+  const pinHighlight = () => {
+    const index = resolveIndex(rowsRef.current, selectionRef.current);
+    setSelection({ id: rowsRef.current[index]?.id, index });
+  };
+
+  /** Runs a mutating action in the busy mode, reports its outcome, if it has one, and reloads the list. */
+  const run = async (label: string, action: () => Promise<string | Message | undefined>, next: (loaded: Loaded | undefined) => ModeEvent = () => ({ type: "done" })) => {
     dispatch({ type: "busy", label, startedAt: Date.now() });
     setMessage(undefined);
-    let outcome: Message;
+    let outcome: Message | undefined;
     try {
       const result = await action();
       outcome = typeof result === "string" ? { kind: "ok", text: result } : result;
@@ -255,8 +309,8 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     }
     if (!mounted.current) return;
     setMessage(outcome);
-    await reload();
-    if (mounted.current) dispatch({ type: "done" });
+    const loaded = await reload();
+    if (mounted.current) dispatch(next(loaded));
   };
 
   /** Marks the given ids, or unmarks them all when every one is already marked. */
@@ -268,6 +322,59 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   };
 
   const stop = (text: string) => setMessage({ kind: "error", text });
+
+  const startPick = (highlighted: GitSource | undefined) => {
+    const { assignSourceCategory, clearSourceCategories } = operations;
+    if (categories.error !== undefined) return stop(categories.error);
+    if (categories.state === undefined || !assignSourceCategory || !clearSourceCategories) {
+      return stop("Source categories are not available with the configured operations");
+    }
+    const marks = sourcesRef.current.filter((source) => markedRef.current.has(source.id));
+    const targets = marks.length > 0 ? marks : highlighted ? [highlighted] : [];
+    if (targets.length === 0) return;
+    setMessage(undefined);
+    recipes.clearMessage();
+    pinHighlight();
+    dispatch({ type: "category", pick: openCategoryPick(targets, categories.state.categories, categories.state.assignments) });
+  };
+
+  /** Registers a Git Source and, when it is new and has no category, asks for one. */
+  const addSource = (url: string) => {
+    const known = new Set(sourcesRef.current.map((source) => source.id));
+    let added: GitSource | undefined;
+    let notice = "";
+    void run("Adding Git Source…", async () => {
+      const source = await operations.addGitSource(url);
+      notice = `Added Git Source: ${source.id}`;
+      if (!known.has(source.id)) added = source;
+      return notice;
+    }, (loaded) => {
+      const state = loaded?.categories.state;
+      if (!added || !state || !operations.assignSourceCategory || !operations.clearSourceCategories || state.assignments.has(added.id)) {
+        return { type: "done" };
+      }
+      pinHighlight();
+      return { type: "category", pick: openCategoryPick([added], state.categories, state.assignments, notice) };
+    });
+  };
+
+  const applyPick = (pick: CategoryPick, category: string | undefined) => {
+    const ids = pick.targets.map((source) => source.id);
+    let refused: string | undefined;
+    void run("Saving category…", async () => {
+      try {
+        if (category === undefined) await operations.clearSourceCategories?.(ids);
+        else await operations.assignSourceCategory?.(category, ids);
+      } catch (error) {
+        // A typed name goes back to its input, which keeps it for correction.
+        if (pick.name === undefined) throw error;
+        refused = errorText(error);
+        return undefined;
+      }
+      setMarked(new Set());
+      return undefined;
+    }, () => refused === undefined ? { type: "done" } : { type: "category", pick: { ...pick, refused } });
+  };
 
   const startRemoval = async (source: GitSource) => {
     if (!operations.listUserGlobalInstallations || !operations.removeGitSource) {
@@ -300,6 +407,13 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   useKeys((input, key) => {
     const mode = modeRef.current;
     if (mode.kind === "busy") return;
+    if (mode.kind === "category") {
+      const outcome = categoryPickKey(mode.pick, input, key, pageStep(pickerHeight));
+      if (outcome.kind === "cancel") dispatch({ type: "done" });
+      else if (outcome.kind === "update") dispatch({ type: "category", pick: outcome.pick });
+      else if (outcome.kind === "apply") applyPick(mode.pick, outcome.category);
+      return;
+    }
     if (mode.kind === "add-kind") {
       if (key.escape || input === "n") dispatch({ type: "done" });
       else if (input === "1") { typed.current = ""; dispatch({ type: "input" }); }
@@ -311,7 +425,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       else if (key.return) {
         const url = typed.current.trim();
         if (url === "") return;
-        void run("Adding Git Source…", async () => `Added Git Source: ${(await operations.addGitSource(url)).id}`);
+        addSource(url);
       } else if (key.backspace || key.delete) {
         typed.current = typed.current.slice(0, -1);
         dispatch({ type: "edit", value: typed.current });
@@ -362,9 +476,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     } else if (key.upArrow || input === "k") {
       select(at - 1);
     } else if (key.pageDown) {
-      select(at + pageStep(height));
+      select(pageToRow(linesRef.current, at, pageStep(listRows)));
     } else if (key.pageUp) {
-      select(at - pageStep(height));
+      select(pageToRow(linesRef.current, at, -pageStep(listRows)));
     } else if (key.return && highlighted) {
       onOpenCatalog?.(highlighted);
     } else if (input === "n") {
@@ -387,6 +501,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
         setMessage(undefined);
         dispatch({ type: "confirm", action: "refresh", sources: targets });
       }
+    } else if (input === "c") {
+      if (row?.kind === "app") stop("Only Git Sources take a category");
+      else startPick(highlighted);
     } else if (input === "d" && highlighted) {
       void startRemoval(highlighted);
     }
@@ -398,34 +515,57 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   if (state.status === "loading") return <BorderPanel title="Sources"><Working label="Loading sources…" since={state.startedAt} /></BorderPanel>;
   if (state.status === "error") return <BorderPanel title="Source error"><Text color={theme.error}>{state.message}</Text></BorderPanel>;
 
-  const window = computeWindow(rows.length, selected, height);
+  const selectedLine = layout.lines.findIndex((line) => line.kind === "row" && line.index === selected);
+  const window = computeWindow(layout.lines.length, selectedLine, listRows);
   const now = refreshSession?.now() ?? 0;
   const selectedRefresh = selectedRow?.kind === "skills" ? refreshStates.get(selectedRow.source.id) : undefined;
   if (mode.kind === "confirm") return <Prompt mode={mode} previewGeometry={previewGeometry} />;
+  if (mode.kind === "category") return <CategoryPicker operations={operations} pick={mode.pick} height={pickerHeight} />;
   if (recipes.capturing) return <Box flexDirection="column">{recipes.panel}</Box>;
 
   return (
     <Box flexDirection="column">
+      {warning.map((line, position) => <PreEscapedText key={position} color={theme.warning} wrap="truncate-end">{line}</PreEscapedText>)}
       <Text color={theme.muted}>{"      "}ID  KIND  LOCATION / STATUS</Text>
       {builtin ? <Text>{"    "}<Text color={theme.value}>{builtin.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>skills</Text><Text color={theme.legend}>  </Text><Text color={theme.warning}>included</Text></Text> : null}
       {rows.length === 0 && recipes.loadingSince === undefined ? <Text>No sources or App recipes · n to add</Text> : null}
-      {rows.slice(window.start, window.end).map((row, offset) => {
-        const index = window.start + offset;
-        const id = row.kind === "skills" ? row.source.id : row.group.primary.entry.recipe?.name ?? row.group.primary.entry.file.split(/[\\/]/u).pop();
+      {layout.lines.slice(window.start, window.end).map((line, offset) => {
+        if (line.kind === "header") return <Text key={`header:${window.start + offset}`} color={theme.title} wrap="truncate-end">{line.text}</Text>;
+        const index = line.index;
+        const row = rows[index]!;
+        const style = rowStyle(index === selected);
         return (
-          <Text key={row.id} {...rowStyle(index === selected)}>
-            {index === selected ? "> " : "  "}
-            {row.kind === "skills" ? (marked.has(row.id) ? "[x] " : "[ ] ") : "    "}
-            <Text color={theme.value}>{id}</Text><Text color={theme.legend}>  </Text>
-            <Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text>
-            {row.kind === "skills"
-              ? <><Text color={theme.value}>{row.source.url}</Text>{refreshSession === undefined ? null : <><Text color={theme.legend}>  </Text><RefreshMark state={refreshStates.get(row.source.id)} now={now} /></>}</>
-              : <RecipeStatus group={row.group} />}
-          </Text>
+          <Box key={row.id}>
+            <Box flexShrink={0}><Text {...style}>{index === selected ? "> " : "  "}{row.kind === "skills" ? (marked.has(row.id) ? "[x] " : "[ ] ") : "    "}</Text></Box>
+            {row.kind === "skills" ? (
+              <>
+                <Text {...style} wrap="truncate-end">
+                  <Text color={theme.value}>{row.source.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text>
+                </Text>
+                {/* A long URL loses its beginning, which every repository of a site shares. */}
+                <Box flexShrink={YIELDS_FIRST}><Text {...style} color={theme.value} wrap="truncate-start">{row.source.url}</Text></Box>
+                {refreshSession === undefined ? null : (
+                  <Text {...style} wrap="truncate-end"><Text color={theme.legend}>  </Text><RefreshMark state={refreshStates.get(row.source.id)} now={now} /></Text>
+                )}
+              </>
+            ) : (
+              <>
+                <Box flexShrink={row.group.primary.entry.error === undefined ? YIELDS_FIRST : 1}>
+                  <Text {...style} color={theme.value} wrap="truncate-end">{recipeName(row.group)}</Text>
+                </Box>
+                {/* The reason of an invalid recipe can be long, and the file to correct is in the name. */}
+                <Box flexShrink={row.group.primary.entry.error === undefined ? 1 : YIELDS_FIRST}>
+                  <Text {...style} wrap="truncate-end">
+                    <Text color={theme.legend}>  </Text><Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text><RecipeStatus group={row.group} />
+                  </Text>
+                </Box>
+              </>
+            )}
+          </Box>
         );
       })}
       {window.indicator ? <Text color={theme.muted}>{window.indicator}</Text> : null}
-      {selectedRefresh?.status === "failed" && (terminalRows || 24) >= 24 ? <Text color={theme.error} wrap="truncate-end">Refresh failed: {selectedRefresh.error}</Text> : null}
+      {selectedRefresh?.status === "failed" && (terminalRows || 24) >= 24 ? <Text color={theme.error} wrap="truncate-end">Refresh failed: {singleLine(selectedRefresh.error ?? "")}</Text> : null}
       {selectedCount > 0 ? <Text>{selectedCount} selected</Text> : null}
       {recipes.loadingSince !== undefined && mode.kind !== "busy" && !recipes.capturing
         ? <Working label="Loading App recipes…" since={recipes.loadingSince} /> : null}
@@ -440,6 +580,10 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   );
 }
 
+function recipeName({ primary: { entry } }: RecipeGroup): string {
+  return singleLine(entry.recipe?.name ?? path.basename(entry.file));
+}
+
 /** Status of the recipe that applies here, led by its platform when it names one; other platforms follow, muted. */
 function RecipeStatus({ group }: { readonly group: RecipeGroup }) {
   const { primary, members } = group;
@@ -448,7 +592,7 @@ function RecipeStatus({ group }: { readonly group: RecipeGroup }) {
     <>
       {platform === undefined ? null : <><Text color={theme.value}>{platform}</Text><Text color={theme.legend}> · </Text></>}
       {primary.entry.error === undefined || primary.entry.recipe === undefined ? null : <><Text color={theme.value}>{path.basename(primary.entry.file)}</Text><Text color={theme.legend}> · </Text></>}
-      <Text color={primary.status === "approved" ? theme.success : theme.warning}>{primary.status === "approved" ? "✓ approved" : primary.status}</Text>
+      <Text color={primary.status === "approved" ? theme.success : theme.warning}>{primary.status === "approved" ? "✓ approved" : singleLine(primary.status)}</Text>
       {members.slice(1).map(other => (
         <Text key={other.entry.file} color={theme.muted}>{"    "}{other.entry.recipe?.platform ?? "all platforms"} (other platform)</Text>
       ))}
