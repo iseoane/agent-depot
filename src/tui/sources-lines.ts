@@ -42,3 +42,18 @@ export function sourceListLayout<Item extends { readonly id: string }>(
   }
   return { sources: ordered, lines };
 }
+
+/**
+ * The row a page of `step` lines away from row `at`. When that line is a header it takes the row just before it on
+ * the way, so no line between the two windows is left out, unless that is the row the page started from.
+ */
+export function pageToRow(lines: readonly SourceListLine[], at: number, step: number): number {
+  const from = lines.findIndex((line) => line.kind === "row" && line.index === at);
+  const target = Math.min(Math.max(from + step, 0), lines.length - 1);
+  const back = step > 0 ? -1 : 1;
+  for (const position of [target, target + back, target - back]) {
+    const line = lines[position];
+    if (line?.kind === "row" && (line.index !== at || position === target)) return line.index;
+  }
+  return at;
+}

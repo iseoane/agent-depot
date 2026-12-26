@@ -13,7 +13,7 @@ import { rowStyle, theme } from "./theme.js";
 import { computeWindow, pageStep, useListHeight } from "./window.js";
 import { isYes, useKeys } from "./keys.js";
 import type { TuiEnvironment } from "./environment.js";
-import { sourceListLayout } from "./sources-lines.js";
+import { pageToRow, sourceListLayout, type SourceListLine } from "./sources-lines.js";
 import { CategoryPicker, categoryPickKey, openCategoryPick, usePickerHeight, type CategoryPick } from "./sources-category-picker.js";
 import { escapeControlText } from "../control-text.js";
 import { singleLine } from "./catalog-tree.js";
@@ -107,6 +107,9 @@ async function loadSources(operations: SourceOperations): Promise<Loaded> {
   const [sources, categories] = await Promise.all([operations.listSources(), readCategories(operations)]);
   return { sources, categories };
 }
+
+/** Far above the default of 1, so the rest of a row shrinks only once its URL is gone. */
+const URL_SHRINK = 1000;
 
 const NO_REFRESHES: ReadonlyMap<string, SourceRefreshState> = new Map();
 const NO_SUBSCRIPTION = () => () => undefined;
@@ -246,6 +249,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   const gitSources = allSources.filter((source): source is GitSource => source.kind === "git");
   const sourcesRef = useRef<readonly GitSource[]>(gitSources);
   const rowsRef = useRef<readonly SourceRow[]>([]);
+  const linesRef = useRef<readonly SourceListLine[]>([]);
   const recipes = useSourcesRecipes({
     operations, environment, onCapturingChange,
     highlightedFile: () => {
@@ -263,6 +267,12 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     ...apps.map((group): SourceRow => ({ id: `recipe:${group.primary.entry.file}`, kind: "app", group })),
   ];
   rowsRef.current = rows;
+  linesRef.current = layout.lines;
+  // Wrapped here so the list gives up exactly the rows the warning takes.
+  const warning = categories.error === undefined
+    ? []
+    : wrapText(escapeControlText(singleLine(`Categories unavailable: ${categories.error}`)), columns || 80);
+  const listRows = Math.max(height - warning.length, 1);
   const selected = resolveIndex(rows, selection);
   const selectedRow = rows[selected];
   const hints = mode.kind === "confirm"
@@ -463,9 +473,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     } else if (key.upArrow || input === "k") {
       select(at - 1);
     } else if (key.pageDown) {
-      select(at + pageStep(height));
+      select(pageToRow(linesRef.current, at, pageStep(listRows)));
     } else if (key.pageUp) {
-      select(at - pageStep(height));
+      select(pageToRow(linesRef.current, at, -pageStep(listRows)));
     } else if (key.return && highlighted) {
       onOpenCatalog?.(highlighted);
     } else if (input === "n") {
@@ -503,11 +513,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   if (state.status === "error") return <BorderPanel title="Source error"><Text color={theme.error}>{state.message}</Text></BorderPanel>;
 
   const selectedLine = layout.lines.findIndex((line) => line.kind === "row" && line.index === selected);
-  // Wrapped here so the list gives up exactly the rows the warning takes.
-  const warning = categories.error === undefined
-    ? []
-    : wrapText(escapeControlText(singleLine(`Categories unavailable: ${categories.error}`)), columns || 80);
-  const window = computeWindow(layout.lines.length, selectedLine, Math.max(height - warning.length, 1));
+  const window = computeWindow(layout.lines.length, selectedLine, listRows);
   const now = refreshSession?.now() ?? 0;
   const selectedRefresh = selectedRow?.kind === "skills" ? refreshStates.get(selectedRow.source.id) : undefined;
   if (mode.kind === "confirm") return <Prompt mode={mode} previewGeometry={previewGeometry} />;
@@ -520,21 +526,30 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       <Text color={theme.muted}>{"      "}ID  KIND  LOCATION / STATUS</Text>
       {builtin ? <Text>{"    "}<Text color={theme.value}>{builtin.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>skills</Text><Text color={theme.legend}>  </Text><Text color={theme.warning}>included</Text></Text> : null}
       {rows.length === 0 && recipes.loadingSince === undefined ? <Text>No sources or App recipes · n to add</Text> : null}
-      {layout.lines.slice(window.start, window.end).map((line) => {
-        if (line.kind === "header") return <Text key={line.text} color={theme.title} wrap="truncate-end">{line.text}</Text>;
+      {layout.lines.slice(window.start, window.end).map((line, offset) => {
+        if (line.kind === "header") return <Text key={`header:${window.start + offset}`} color={theme.title} wrap="truncate-end">{line.text}</Text>;
         const index = line.index;
         const row = rows[index]!;
         const id = row.kind === "skills" ? row.source.id : row.group.primary.entry.recipe?.name ?? row.group.primary.entry.file.split(/[\\/]/u).pop();
         return (
-          <Text key={row.id} {...rowStyle(index === selected)}>
-            {index === selected ? "> " : "  "}
-            {row.kind === "skills" ? (marked.has(row.id) ? "[x] " : "[ ] ") : "    "}
-            <Text color={theme.value}>{id}</Text><Text color={theme.legend}>  </Text>
-            <Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text>
-            {row.kind === "skills"
-              ? <><Text color={theme.value}>{row.source.url}</Text>{refreshSession === undefined ? null : <><Text color={theme.legend}>  </Text><RefreshMark state={refreshStates.get(row.source.id)} now={now} /></>}</>
-              : <RecipeStatus group={row.group} />}
-          </Text>
+          <Box key={row.id}>
+            <Text {...rowStyle(index === selected)} wrap="truncate-end">
+              {index === selected ? "> " : "  "}
+              {row.kind === "skills" ? (marked.has(row.id) ? "[x] " : "[ ] ") : "    "}
+              <Text color={theme.value}>{id}</Text><Text color={theme.legend}>  </Text>
+              <Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text>
+              {row.kind === "skills" ? null : <RecipeStatus group={row.group} />}
+            </Text>
+            {row.kind === "skills" ? (
+              <>
+                {/* The URL gives up its width before the rest, and its beginning before the repository name. */}
+                <Box flexShrink={URL_SHRINK}><Text {...rowStyle(index === selected)} color={theme.value} wrap="truncate-start">{row.source.url}</Text></Box>
+                {refreshSession === undefined ? null : (
+                  <Text {...rowStyle(index === selected)} wrap="truncate-end"><Text color={theme.legend}>  </Text><RefreshMark state={refreshStates.get(row.source.id)} now={now} /></Text>
+                )}
+              </>
+            ) : null}
+          </Box>
         );
       })}
       {window.indicator ? <Text color={theme.muted}>{window.indicator}</Text> : null}

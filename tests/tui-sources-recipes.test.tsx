@@ -417,7 +417,8 @@ async function openRecipeInstallPreview(f: Awaited<ReturnType<typeof fixture>>, 
     appEnvironment: { recipesDirectory: f.directory, homeDirectory: f.home } }} />));
   resizeTerminal(view, size);
   const seen = (text: string) => (frame: string) => squash(frame).includes(text);
-  await waitForFrame(view.lastFrame, /needs\s+approval/);
+  // The narrowest size cuts the row before its status, so its name says that it is listed.
+  await waitForFrame(view.lastFrame, /demo/);
   view.stdin.write("n");
   await waitForFrame(view.lastFrame, seen("1WiththeAIskill"));
   view.stdin.write("1");
