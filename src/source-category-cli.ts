@@ -89,13 +89,12 @@ async function removeWithPreview(
   const { readSourceCategories, removeSourceCategory } = categoryOperations(operations);
   const state = await readSourceCategories();
   const category = findCategory(state.categories, name);
-  if (category !== undefined) {
-    const affected = (await gitSources(operations)).filter((source) => state.assignments.get(source.id) === category);
-    output(`Preview: remove category ${escapeControlText(category)}`);
-    output(`Sources that lose their category (${affected.length}):`);
-    affected.map(sourceLine).forEach(output);
-    if (!confirmed) throw new CliUsageError("Removal not confirmed; rerun with --yes after reviewing the affected Sources");
-  }
-  // An unknown name goes through too, so the operation gives its own refusal.
-  output(`Removed category: ${escapeControlText(await removeSourceCategory(name))}`);
+  // Refused here: a category created meanwhile must not be removed without its preview.
+  if (category === undefined) throw new CliUsageError(`There is no category named ${JSON.stringify(name)}`);
+  const affected = (await gitSources(operations)).filter((source) => state.assignments.get(source.id) === category);
+  output(`Preview: remove category ${escapeControlText(category)}`);
+  output(`Sources that lose their category (${affected.length}):`);
+  affected.map(sourceLine).forEach(output);
+  if (!confirmed) throw new CliUsageError("Removal not confirmed; rerun with --yes after reviewing the affected Sources");
+  output(`Removed category: ${escapeControlText(await removeSourceCategory(category))}`);
 }

@@ -213,7 +213,7 @@ test("refused names change nothing", async () => {
         const result = await sandbox.run("source", "category", ...argv);
         assert.equal(result.code, 1, JSON.stringify(argv));
         assert.match(result.err.join("\n"), /category name/iu, JSON.stringify(argv));
-        assert.doesNotMatch(result.err.join(""), /[\x1b\u202e\u200b\n]/u);
+        assert.doesNotMatch(result.err.join(""), /[\p{Cc}\p{Cf}]/u);
       }
     }
     assert.deepEqual(await readdir(sandbox.directory), ["sources.json"]);
