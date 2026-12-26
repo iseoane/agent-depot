@@ -12,6 +12,17 @@ import {
   type GitSourceRefreshOptions,
 } from "./git-source.js";
 import { sourceCacheLocations, type SourceCacheLocations } from "./source-cache.js";
+import {
+  assignCategory,
+  clearCategories,
+  removeCategory,
+  renameCategory,
+  sourceCategoriesPath,
+  SourceCategoryStore,
+  type CategoryAssignment,
+  type CategoryRename,
+  type SourceCategories,
+} from "./source-categories.js";
 import { defaultSourceStatePath, SourceStateStore } from "./source-state.js";
 import {
   createSourceContentAccess,
@@ -165,6 +176,15 @@ export interface SourceOperations {
   updateUserGlobalInstallation?: (selection: ProjectSkillSelection) => Promise<void>;
   /** Removes explicitly selected user-global records after their files are safely removed. */
   removeUserGlobalInstallations?: (selections: readonly UserGlobalSkillInstallation[]) => Promise<void>;
+  /** The user's categories and which Git Source has which; reading writes nothing. */
+  readSourceCategories?: () => Promise<SourceCategories>;
+  /** Gives one category to Git Sources, creating it when new. Changes nothing when an id is not a registered Git Source. */
+  assignSourceCategory?: (category: string, sourceIds: readonly string[]) => Promise<CategoryAssignment>;
+  /** Changes nothing when an id is not a registered Git Source. */
+  clearSourceCategories?: (sourceIds: readonly string[]) => Promise<void>;
+  renameSourceCategory?: (category: string, newName: string) => Promise<CategoryRename>;
+  /** Leaves the category's Sources uncategorized and returns its listed name. */
+  removeSourceCategory?: (category: string) => Promise<string>;
   /** Removes the user-global catalog/configuration state but never the Git cache. */
   removeCatalogData?: () => Promise<void>;
 }
@@ -192,6 +212,18 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
     && (options.gitCachePath === undefined || path.resolve(options.gitCachePath) === path.resolve(cachePath))
     ? sourceCacheLocations(stateStore.path, cachePath)
     : undefined;
+
+  const categories = new SourceCategoryStore(sourceCategoriesPath(stateStore.path));
+  // Called under the category lock, so a Source removed meanwhile drops its category after this change.
+  const requireGitSources = async (sourceIds: readonly string[]): Promise<void> => {
+    const registered = new Set((await stateStore.load()).gitSources.map((source) => source.id));
+    for (const sourceId of sourceIds) {
+      if (sourceId === BUILT_IN_SOURCE.id) {
+        throw new SourceSelectionError("Only Git Sources take a category; the built-in Source does not");
+      }
+      if (!registered.has(sourceId)) throw new SourceNotFoundError(sourceId);
+    }
+  };
 
   return {
     ...(sourceCache === undefined ? {} : { sourceCache }),
@@ -471,6 +503,22 @@ export function createSourceOperations(options: SourceOperationsOptions = {}): S
         };
       });
     },
+
+    readSourceCategories: () => categories.read(),
+
+    assignSourceCategory: (category, sourceIds) => categories.update(async (state) => {
+      await requireGitSources(sourceIds);
+      return assignCategory(state, category, sourceIds);
+    }),
+
+    clearSourceCategories: (sourceIds) => categories.update(async (state) => {
+      await requireGitSources(sourceIds);
+      return clearCategories(state, sourceIds);
+    }),
+
+    renameSourceCategory: (category, newName) => categories.update((state) => renameCategory(state, category, newName)),
+
+    removeSourceCategory: (category) => categories.update((state) => removeCategory(state, category)),
 
     async removeCatalogData(): Promise<void> {
       await stateStore.remove();

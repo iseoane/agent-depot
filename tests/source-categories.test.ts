@@ -6,6 +6,8 @@ import { test } from "node:test";
 
 import { runCli } from "../src/cli.js";
 import { sourceIdForUrl } from "../src/git-source.js";
+import { groupSourcesByCategory } from "../src/source-categories.js";
+import { createSourceRefreshSession, withRefreshSession } from "../src/source-refresh-session.js";
 import { BUILT_IN_SOURCE, createSourceOperations, type SourceOperations } from "../src/sources.js";
 
 const ALPHA = "https://github.com/example/alpha.git";
@@ -255,10 +257,31 @@ test("an invalid category file is refused and left as it is, and source list kee
       for (const argv of [["list"], ["set", "Research", ALPHA_ID], ["remove", "A", "--yes"]]) {
         const result = await sandbox.run("source", "category", ...argv);
         assert.equal(result.code, 1, contents);
-        assert.match(result.err.join("\n"), /source-categories\.json.*is invalid.*not modified/u, contents);
+        assert.match(result.err.join("\n"), /source-categories\.json.*are invalid.*not modified/u, contents);
       }
       assert.equal(await readFile(sandbox.categoriesPath, "utf8"), contents);
       assert.equal((await ok(sandbox, "source", "list")).length, 3);
     }
   });
+});
+
+test("the category operations reach the TUI through the refresh session", async () => {
+  await withSources(async ({ operations }) => {
+    const wrapped = withRefreshSession(operations, createSourceRefreshSession(operations));
+    await wrapped.assignSourceCategory!("Research", [ALPHA_ID]);
+    assert.equal((await wrapped.readSourceCategories!()).assignments.get(ALPHA_ID), "Research");
+  });
+});
+
+test("grouping follows the category order, skips empty categories and puts uncategorized last", () => {
+  const sources = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  const state = {
+    categories: ["Second", "Empty", "First"],
+    assignments: new Map([["a", "First"], ["c", "Second"], ["d", "First"], ["gone", "Empty"]]),
+  };
+  assert.deepEqual(groupSourcesByCategory(sources, state), [
+    { category: "Second", sources: [{ id: "c" }] },
+    { category: "First", sources: [{ id: "a" }, { id: "d" }] },
+    { sources: [{ id: "b" }] },
+  ]);
 });
