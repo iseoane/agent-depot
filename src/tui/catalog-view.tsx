@@ -18,7 +18,7 @@ import { agentOperationsOf, mcpOperationsOf, packageOperationsOf, type TuiEnviro
 import { handleMemberPreviewKey, MemberPreviewPanel, startAgentInstall, startMcpInstall, type MemberInstallHost } from "./member-install.js";
 import { handlePackageKey, isPackageMode, PackagePanel, startPackageAction, type PackageActionHost, type PackageContext } from "./package-actions.js";
 import { ListFooter, Working } from "./panel-parts.js";
-import { useCatalogApps, useCatalogFilter, useCatalogSkills, useInstalledSkills } from "./catalog-state.js";
+import { useCatalogApps, useCatalogCategories, useCatalogFilter, useCatalogSkills, useInstalledSkills } from "./catalog-state.js";
 import { buildTree, leavesOf, openByDefault, singleLine, skillKey, type NodeData } from "./catalog-tree.js";
 import { theme } from "./theme.js";
 import { useTreeNavigation } from "./tree-navigation.js";
@@ -96,6 +96,10 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     setActionState(next);
   };
 
+  const categories = useCatalogCategories(operations);
+  // A Catalog of one Source has no category level; `s` widens it to one that does.
+  const grouping = all ? categories?.state : undefined;
+
   const skills = state.status === "ready" ? state.skills : [];
   const installable = useMemo(() => skills.filter((skill) => !isInstalled(skill, installed)), [state, installed]);
   const visible = useMemo(() => filterSkills(installable, filter.filter.query), [installable, filter.filter.query]);
@@ -113,7 +117,8 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     state.status === "ready" ? state.activeBundles : [],
     visibleApps,
     visibleMembers,
-  ), [visible, state, visibleApps, visibleMembers]);
+    grouping,
+  ), [visible, state, visibleApps, visibleMembers, grouping]);
   const navigation = useTreeNavigation<NodeData>(roots, (nodes) => openByDefault(nodes, filter.queryRef.current));
   // Discovering again starts the list over.
   const { restart } = navigation;
@@ -130,7 +135,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
 
   // A reload that ends an action continues that action's clock.
   const runningSince = appMode?.kind === "app-busy" ? appMode.startedAt : action.kind === "busy" ? action.startedAt : undefined;
-  const loading = state.status === "loading" || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
+  const loading = state.status === "loading" || categories === undefined || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
   const loadingSince = useLoadingSince(loading, runningSince);
   const refreshing = !loading && state.status === "ready" && state.stale === true;
   const refreshingSince = useLoadingSince(refreshing);

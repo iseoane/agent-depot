@@ -48,7 +48,7 @@ export function CatalogRowLine({ row, selected, marked, installed }: {
   readonly installed: InstalledSkills;
 }) {
   const { data } = row.node;
-  const isGroup = data.kind === "source" || data.kind === "group";
+  const isGroup = data.kind === "category" || data.kind === "source" || data.kind === "group";
   const ownedBy = data.kind === "skill" ? data.ownedBy : undefined;
   return (
     <Text {...rowStyle(selected)} color={isGroup ? theme.group : undefined} wrap="truncate-end">
