@@ -893,6 +893,19 @@ test("Updates fits the screen with a full list, a failed refresh and unfolded it
   }
 });
 
+test("an update row too long for the terminal keeps its versions and the end of its path", async (t) => {
+  const f = await fixture(t);
+  const name = `${"long-".repeat(14)}name`;
+  await seedProject(f, [{ name, state: "outdated", url: GIT_URL }]);
+  const view = render(<App operations={f.operations} environment={f.environment} />);
+  deferCleanup(t, async () => view.unmount());
+  resizeTerminal(view, { columns: 80, rows: 24 });
+  await waitForFrame(view.lastFrame, /▶ \[1\] Sources/);
+  press(view.stdin, "4");
+  const frame = await expandList(view.lastFrame, view.stdin, /long-name/, 3);
+  assert.match(frame, /^[> ] +\[ \] …\S*long-name {2}project {2}latest {2}.*a{7}.* -> .*b{7}.*$/mu);
+});
+
 test("windows a long list of updates around the highlight and pages with PgDn", async (t) => {
   const f = await fixture(t);
   const specs = Array.from({ length: 12 }, (_, n): SkillSpec => ({ name: `skill${String(n).padStart(2, "0")}`, state: "outdated" }));
