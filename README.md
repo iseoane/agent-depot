@@ -343,10 +343,10 @@ agent-depot source category rename research "Deep research"
 agent-depot source category remove "Deep research" --yes
 ```
 
-- You start with nine categories, each with a description in `list`: Development, DevOps
-  and infrastructure, Data and analytics, Research, Writing and content, UI/UX design,
-  Productivity and automation, Business and marketing, and Security and compliance. A
-  renamed category, or one of your own, has no description.
+- You start with ten categories, each with a description in `list`: Development, Testing
+  and quality, DevOps and infrastructure, Data and analytics, Research, Writing and
+  content, UI/UX design, Productivity and automation, Business and marketing, and
+  Security and compliance. A renamed category, or one of your own, has no description.
 - `set` creates the category when no name matches, ignoring case. A name has 1 to 40
   characters, without control or invisible format characters; `Uncategorized` is reserved.
   It changes nothing when an id is not a registered Git Source, and so does `clear`.

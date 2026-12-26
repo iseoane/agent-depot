@@ -16,7 +16,8 @@ const ALPHA_ID = sourceIdForUrl(ALPHA);
 const BETA_ID = sourceIdForUrl(BETA);
 
 const STARTERS = [
-  ["Development", "Code generation, repository analysis, tests, debugging, frontend, backend and mobile."],
+  ["Development", "Code generation, repository analysis, frontend, backend and mobile."],
+  ["Testing and quality", "Tests, end-to-end journeys, code review, debugging and performance."],
   ["DevOps and infrastructure", "Deployment, containers, environment automation, databases and systems."],
   ["Data and analytics", "Dataset cleaning, queries, visualization, metrics and reports."],
   ["Research", "Search backed by sources, document analysis and conclusions."],
