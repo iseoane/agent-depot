@@ -225,3 +225,55 @@ test("a category name with a control character and a line break stays escaped on
   assert.ok(!frame.includes("\u001B[2J"), JSON.stringify(frame));
   view.unmount();
 });
+
+test("a, space and i on a category row change nothing and say what to do", async () => {
+  const view = await mount(<CatalogView operations={operationsFor(async () => GROUPED)} environment={ENVIRONMENT} listHeight={30} />);
+  const before = tree(view.lastFrame()!);
+  for (const [key, message] of [
+    ["a", /Open this category and press a on one of its Sources/u],
+    [" ", /Open this category and press space on a Skill/u],
+    ["i", /Open this category and press i on a Skill or a Package/u],
+  ] as const) {
+    const frame = await press(view, key, message);
+    assert.deepEqual(tree(frame), before);
+    assert.doesNotMatch(frame, /selected|Skill selection/u);
+  }
+  view.unmount();
+});
+
+/** A category file that does not parse, read by the real store. */
+async function invalidCategories(t: TestContext): Promise<() => Promise<SourceCategories>> {
+  const state = await mkdtemp(path.join(tmpdir(), "ad-categories-state-"));
+  deferCleanup(t, () => rm(state, { recursive: true, force: true }));
+  const file = path.join(state, "source-categories.json");
+  await writeFile(file, "{ not json");
+  const store = new SourceCategoryStore(file);
+  return () => store.read();
+}
+
+test("an invalid category file warns, lists the Sources without categories and fits 80x24", async (t) => {
+  const sources = Array.from({ length: 30 }, (_, index) => source(String(index + 10), `repository-${index + 10}`));
+  const skills = sources.map((item) => skill(item.id, "alpha"));
+  const view = render(<App operations={operationsFor(await invalidCategories(t), sources, skills)} environment={ENVIRONMENT} />);
+  resizeTerminal(view, { columns: 80, rows: 24 });
+  view.stdin.write("2");
+  const frame = await waitForFrame(view.lastFrame, (candidate) => /Scope:/u.test(candidate) && /q quit/u.test(candidate));
+  const lines = frame.split("\n");
+  assert.equal(lines.length, 24, frame);
+  assert.equal(lines.filter((line) => line.includes("Categories unavailable:")).length, 1, frame);
+  assert.match(frame.replace(/\n/gu, ""), /inspect or repair it before retrying\./u);
+  assert.doesNotMatch(frame, /Uncategorized/u);
+  const shown = lines.filter((line) => line.includes("▸ example/repository-"));
+  const indicator = /1–(\d+) of 30/u.exec(frame);
+  assert.equal(shown.length, Number(indicator?.[1]), frame);
+  view.unmount();
+});
+
+test("a Catalog of one Source says nothing about categories it does not show", async (t) => {
+  const operations = operationsFor(await invalidCategories(t));
+  const view = await mount(<CatalogView operations={operations} environment={ENVIRONMENT} sourceId={one.id} />);
+  assert.doesNotMatch(view.lastFrame()!, /Categories unavailable/u);
+  view.stdin.write("s");
+  await waitForFrame(view.lastFrame, /Categories unavailable/u);
+  view.unmount();
+});
