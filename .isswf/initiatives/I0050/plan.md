@@ -28,13 +28,13 @@ None.
 
 ## J002
 
-- Status: in-progress
+- Status: completed
 - Size: M (one screen with two related flows: grouping and picker)
 - Objective: The Sources view groups the repositories by category and assigns one with a key, also right after adding a repository.
 - Depends on: J001
 - Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: None.
-- Next step: Integrate into initiative/I0050.
+- Next step: None.
 
 ### Acceptance
 
@@ -45,6 +45,8 @@ None.
 ### Evidence
 
 None.
+- Merged into initiative/I0050; review V003 passed after V001 and V002 were corrected; job-tier stamp on f944ef5b69c1e77444d757616b7822a34cd3a994
+- merge risk: low (V003)
 
 ## J003
 
