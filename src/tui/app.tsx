@@ -151,34 +151,34 @@ export function App({ operations: plainOperations, environment: plainEnvironment
   return (
     <Box flexDirection="column" height={rows}>
       <Header view={view} columns={columns} />
-      <Box flexDirection="column" flexGrow={1}>
-        {view === "sources" ? (
-          <SourcesView
-            operations={operations}
-            environment={environment}
-            onCapturingChange={onCapturingChange}
-            onHintsChange={setSourcesHints}
-            refreshSession={refreshSession}
-            onOpenCatalog={(source) => {
-              setCatalogSourceId(source.id);
-              showView("catalog");
-            }}
-          />
-        ) : view === "installations" ? (
-          <InstallationsView
-            operations={operations}
-            environment={environment}
-            onCapturingChange={onCapturingChange}
-            retention={retention}
-          />
-        ) : view === "profile" ? (
-          <ProfileView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
-        ) : view === "agents" ? (
-          <AgentsView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
-        ) : view === "updates" ? (
-          <UpdatesView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
-        ) : (
-          <FooterRows.Provider value={hintRows.length}>
+      <FooterRows.Provider value={hintRows.length}>
+        <Box flexDirection="column" flexGrow={1}>
+          {view === "sources" ? (
+            <SourcesView
+              operations={operations}
+              environment={environment}
+              onCapturingChange={onCapturingChange}
+              onHintsChange={setSourcesHints}
+              refreshSession={refreshSession}
+              onOpenCatalog={(source) => {
+                setCatalogSourceId(source.id);
+                showView("catalog");
+              }}
+            />
+          ) : view === "installations" ? (
+            <InstallationsView
+              operations={operations}
+              environment={environment}
+              onCapturingChange={onCapturingChange}
+              retention={retention}
+            />
+          ) : view === "profile" ? (
+            <ProfileView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
+          ) : view === "agents" ? (
+            <AgentsView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
+          ) : view === "updates" ? (
+            <UpdatesView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
+          ) : (
             <CatalogView
               operations={operations}
               sourceId={catalogSourceId}
@@ -186,9 +186,9 @@ export function App({ operations: plainOperations, environment: plainEnvironment
               onCapturingChange={onCapturingChange}
               retention={retention}
             />
-          </FooterRows.Provider>
-        )}
-      </Box>
+          )}
+        </Box>
+      </FooterRows.Provider>
       {hintRows.map((row, position) => <PreEscapedText key={position} color={theme.muted}>{row}</PreEscapedText>)}
     </Box>
   );

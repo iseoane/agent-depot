@@ -78,6 +78,8 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
 
   const setAction = (next: ActionMode) => {
     actionRef.current = next;
+    // A message is about the step it was given in: the next one can be a paged preview, which takes every row.
+    if (next.kind !== "browse") setMessage(undefined);
     onCapturingChange?.(filter.filterRef.current.editing || next.kind !== "browse");
     setActionState(next);
   };

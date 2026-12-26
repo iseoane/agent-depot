@@ -27,10 +27,6 @@ export function BorderPanel({ title, children }: {
   );
 }
 
-export function FieldLine({ label, value }: { readonly label: string; readonly value: ReactNode }) {
-  return <Text><Text color={theme.field}>{label}</Text><Text color={theme.value}> {value}</Text></Text>;
-}
-
 /**
  * A spinner, the label and, from one second on, the time since `since` (when the operation began, not
  * when this line mounted, so the clock survives label changes). Without animation it is a static line.

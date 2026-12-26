@@ -31,6 +31,29 @@ export function computeWindow(total: number, selected: number, height: number): 
   return { start, end, indicator: `${start + 1}–${end} of ${total}` };
 }
 
+/** `computeWindow` for items that take `sizes` rows each. */
+export function computeSizedWindow(sizes: readonly number[], selected: number, height: number): ListWindow {
+  const total = sizes.length;
+  if (total === 0) return { start: 0, end: 0, indicator: undefined };
+  let start = Math.min(Math.max(selected, 0), total - 1);
+  let end = start + 1;
+  let free = height - sizes[start]!;
+  for (let grown = true; grown;) {
+    grown = false;
+    if (start > 0 && sizes[start - 1]! <= free) {
+      start -= 1;
+      free -= sizes[start]!;
+      grown = true;
+    }
+    if (end < total && sizes[end]! <= free) {
+      free -= sizes[end]!;
+      end += 1;
+      grown = true;
+    }
+  }
+  return { start, end, indicator: start === 0 && end === total ? undefined : `${start + 1}–${end} of ${total}` };
+}
+
 /** How far PgUp/PgDn move the selection. */
 export function pageStep(height: number): number {
   return Math.max(Math.floor(height), 1);
@@ -42,12 +65,13 @@ export function pageStep(height: number): number {
  */
 export function useListHeight(override: number | undefined, reserved: number, minimumRows = DEFAULT_MINIMUM_ROWS): number {
   const { rows, columns } = useWindowSize();
+  const footerRows = useContext(FooterRows);
   if (override !== undefined) return Math.max(override, 1);
-  const chromeRows = APP_CHROME_ROWS + headerTabRowCount(Math.max(columns - 4, 1)) - 1;
+  const chromeRows = APP_CHROME_ROWS + footerRows - 1 + headerTabRowCount(Math.max(columns - 4, 1)) - 1;
   return Math.max((rows || FALLBACK_TERMINAL_ROWS) - chromeRows - reserved, minimumRows);
 }
 
 /** Rows of a whole view inside the App: everything between its header and its key hints. */
 export function useViewRows(): number {
-  return useListHeight(undefined, useContext(FooterRows) - 1);
+  return useListHeight(undefined, 0);
 }

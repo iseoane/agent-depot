@@ -1,15 +1,16 @@
-import { Box } from "ink";
-import { Text } from "./safe-text.js";
+import { Box, useWindowSize } from "ink";
+import { PreEscapedText, Text } from "./safe-text.js";
 
+import { escapeControlText } from "../control-text.js";
 import { rowStyle, theme } from "./theme.js";
-import { BorderPanel, FieldLine, PagedPreview, MINIMUM_RESULT_ROWS, PANEL_CHROME_COLUMNS, RESULT_CHROME_ROWS } from "./panel-parts.js";
+import { BorderPanel, PagedPreview, MINIMUM_RESULT_ROWS, PANEL_CHROME_COLUMNS, RESULT_CHROME_ROWS } from "./panel-parts.js";
 import { usePreviewGeometry } from "./preview-window.js";
 import { describeRefresh, describeUnknownReasons, type Entry, type UpdatesListView, type UpdatesMessage } from "./updates-model.js";
 import type { UpdatesMode } from "./updates-mode.js";
 import { formatAgo, type UpdatesData } from "./updates.js";
 import { lineText } from "./preview-render.js";
 import { groupCheckState, packageLeafLabel, type CheckState } from "./updates-tree.js";
-import { textRows } from "./text-wrap.js";
+import { elideMiddle, textRows } from "./text-wrap.js";
 import { DEFAULT_MINIMUM_ROWS } from "./window.js";
 import { updateModePreviewChrome, updateModePreviewLines } from "./updates-preview.js";
 
@@ -56,72 +57,140 @@ function resultLines(message: UpdatesMessage): readonly PanelLine[] {
   });
 }
 
-const rowsOf = ({ tag, label, value }: PanelLine, width: number) =>
-  textRows([...(tag === undefined ? [] : [`[${tag}]`]), ...(label === undefined ? [] : [label]), value].join(" "), width).length;
-const sum = (counts: readonly number[]) => counts.reduce((total, count) => total + count, 0);
+/** A line as the rows to draw: `prefix` is what the first one starts with, a tag and a field name. */
+export interface PanelRows {
+  readonly tag?: PanelLine["tag"];
+  readonly label?: string;
+  readonly rows: readonly string[];
+}
 
-/** What stays when not everything fits: the summary, then what failed. */
-const priority = ({ tag, label }: PanelLine) => label === SUMMARY_LABEL ? 0 : tag === "FAIL" ? 1 : 2;
+const prefixOf = ({ tag, label }: Pick<PanelLine, "tag" | "label">) =>
+  ({ tag: tag === undefined ? "" : `[${tag}] `, label: label === undefined ? "" : escapeControlText(label) });
 
-/** Lines that fit in `maxRows`, chosen by `priority` and drawn in their order; the last row counts the others. */
-function fitPanelLines(lines: readonly PanelLine[], maxRows: number, width: number): { readonly lines: readonly PanelLine[]; readonly rows: number } {
-  const total = sum(lines.map((line) => rowsOf(line, width)));
-  if (total <= maxRows) return { lines, rows: total };
-  const kept = new Set<PanelLine>();
-  let rows = 1;
-  for (const line of [...lines].sort((a, b) => priority(a) - priority(b))) {
-    const taken = rowsOf(line, width);
-    if (rows + taken > maxRows) continue;
-    kept.add(line);
-    rows += taken;
+function wrapLine({ tag, label, value }: PanelLine, width: number): PanelRows {
+  return { ...(tag === undefined ? {} : { tag }), ...(label === undefined ? {} : { label }),
+    rows: textRows([...(tag === undefined ? [] : [`[${tag}]`]), ...(label === undefined ? [] : [label]), value].join(" "), width) };
+}
+
+const rowCount = (lines: readonly PanelRows[]) => lines.reduce((total, { rows }) => total + rows.length, 0);
+
+/** What stays when not everything fits: the summary, then what failed, then the rest. */
+const priority = ({ tag, label }: PanelRows) => label === SUMMARY_LABEL ? 0 : tag === "FAIL" ? 1 : 2;
+
+/**
+ * Rows for each line, at most `maxRows` in all: by `priority`, every line of a class gets one row before any of them gets more.
+ * A line without rows is left out.
+ */
+function shareRows(lines: readonly PanelRows[], maxRows: number): ReadonlyMap<PanelRows, number> {
+  const shares = new Map<PanelRows, number>();
+  let free = maxRows;
+  for (const level of [0, 1, 2]) {
+    const alike = lines.filter((line) => priority(line) === level).slice(0, Math.max(free, 0));
+    free -= alike.length;
+    for (const line of alike) {
+      const more = Math.min(line.rows.length - 1, free);
+      shares.set(line, 1 + more);
+      free -= more;
+    }
   }
-  return { lines: [...lines.filter((line) => kept.has(line)), { value: `… ${lines.length - kept.size} more` }], rows };
+  return shares;
+}
+
+/** Lines that fit in `maxRows`, in their order. A long one loses its middle; a last row counts those left out. */
+function fitPanelLines(lines: readonly PanelLine[], maxRows: number, width: number): readonly PanelRows[] {
+  const wrapped = lines.map((line) => wrapLine(line, width));
+  let shares = shareRows(wrapped, maxRows);
+  if (shares.size < wrapped.length) shares = shareRows(wrapped, maxRows - 1);
+  const kept = wrapped.flatMap((line) => {
+    const share = shares.get(line);
+    return share === undefined ? [] : [{ ...line, rows: elideMiddle(line.rows, share, width) }];
+  });
+  return kept.length === wrapped.length ? kept : [...kept, { rows: [`… ${wrapped.length - kept.length} more`] }];
 }
 
 /** The rows of the panels while browsing, and what they leave to the list. */
 export interface UpdatesLayout {
-  readonly check: readonly PanelLine[];
-  readonly result: readonly PanelLine[];
+  /** When the check ran and how the sources were refreshed. */
+  readonly status: readonly string[];
+  readonly check: readonly PanelRows[];
+  readonly result: readonly PanelRows[];
   readonly list: number;
 }
 
-/** The title, the panel of the check with its first line, the window indicator, the up-to-date count and the selected count. */
-const FIXED_ROWS = 8;
+/** The title, the borders and title of the check, the window indicator, the up-to-date count and the selected count. */
+const FIXED_ROWS = 7;
+/** The reasons why Sources could not be refreshed can be long. */
+const MAX_STATUS_ROWS = 3;
 
-export function updatesLayout(data: UpdatesData | undefined, message: UpdatesMessage | undefined, rows: number, columns: number): UpdatesLayout {
+export function updatesLayout(data: UpdatesData | undefined, message: UpdatesMessage | undefined, now: number, rows: number, columns: number): UpdatesLayout {
   const width = columns - PANEL_CHROME_COLUMNS;
-  const spare = Math.max(rows - FIXED_ROWS - DEFAULT_MINIMUM_ROWS, 0);
+  const status = data === undefined ? []
+    : elideMiddle(textRows(`${CHECKED}${formatAgo(now - data.checkedAt)} · ${describeRefresh(data)}`, width), MAX_STATUS_ROWS, width);
+  // While a check runs its own panel takes the row of the status.
+  const free = rows - FIXED_ROWS - Math.max(status.length, 1);
+  const spare = Math.max(free - DEFAULT_MINIMUM_ROWS, 0);
   const checks = data === undefined ? [] : checkLines(data);
   // The result of what the user just did goes before the check, which keeps one row.
-  const result = message === undefined ? undefined
+  const result = message === undefined ? []
     : fitPanelLines(resultLines(message), Math.max(spare - RESULT_CHROME_ROWS - (checks.length > 0 ? 1 : 0), MINIMUM_RESULT_ROWS), width);
-  const resultRows = result === undefined ? 0 : RESULT_CHROME_ROWS + result.rows;
+  const resultRows = message === undefined ? 0 : RESULT_CHROME_ROWS + rowCount(result);
   const check = fitPanelLines(checks, Math.max(spare - resultRows, 1), width);
-  return { check: check.lines, result: result?.lines ?? [], list: Math.max(rows - FIXED_ROWS - resultRows - check.rows, DEFAULT_MINIMUM_ROWS) };
+  return { status, check, result, list: Math.max(free - resultRows - rowCount(check), DEFAULT_MINIMUM_ROWS) };
 }
 
-function PanelLines({ lines }: { readonly lines: readonly PanelLine[] }) {
-  return <>{lines.map(({ tag, label, value }, position) => (
-    <Text key={position}>
-      {tag === undefined ? null : <Text color={TAG_COLOR[tag]}>[{tag}] </Text>}
-      {label === undefined ? <Text color={tag === undefined ? theme.warning : theme.value}>{value}</Text> : <FieldLine label={label} value={value} />}
-    </Text>
-  ))}</>;
+const CHECKED = "checked ";
+
+function PanelLines({ lines }: { readonly lines: readonly PanelRows[] }) {
+  return <>{lines.flatMap((line, position) => {
+    const { tag, label } = prefixOf(line);
+    const plain = line.label === undefined && line.tag === undefined ? theme.warning : theme.value;
+    return line.rows.map((row, index) => {
+      // A very narrow terminal can break the prefix itself; then the row has one colour.
+      const whole = index === 0 && row.startsWith(tag + label);
+      return (
+        <PreEscapedText key={`${position}:${index}`} color={plain}>
+          {whole && line.tag !== undefined ? <PreEscapedText color={TAG_COLOR[line.tag]}>{tag}</PreEscapedText> : null}
+          {whole && label !== "" ? <PreEscapedText color={theme.field}>{label}</PreEscapedText> : null}
+          <PreEscapedText color={plain}>{whole ? row.slice(tag.length + label.length) : row}</PreEscapedText>
+        </PreEscapedText>
+      );
+    });
+  })}</>;
 }
 
 /** What the last check found out: its age, how the sources were refreshed, and what failed. */
-export function CheckStatus({ data, lines, now }: { readonly data: UpdatesData; readonly lines: UpdatesLayout["check"]; readonly now: number }) {
+export function CheckStatus({ status, lines }: { readonly status: UpdatesLayout["status"]; readonly lines: UpdatesLayout["check"] }) {
   return (
     <BorderPanel title="Update check">
-      <Text color={theme.field}>checked <Text color={theme.value}>{formatAgo(now - data.checkedAt)}</Text>
-        <Text color={theme.legend}> · </Text><Text color={theme.value}>{describeRefresh(data)}</Text>
-      </Text>
+      {status.map((row, position) => position === 0 && row.startsWith(CHECKED)
+        ? <PreEscapedText key={position} color={theme.field}>{CHECKED}<PreEscapedText color={theme.value}>{row.slice(CHECKED.length)}</PreEscapedText></PreEscapedText>
+        : <PreEscapedText key={position} color={theme.value}>{row}</PreEscapedText>)}
       <PanelLines lines={lines} />
     </BorderPanel>
   );
 }
 
 const BOX: Record<CheckState, string> = { all: "[x]", some: "[-]", none: "[ ]" };
+
+const UNKNOWN_INDENT = "        ";
+
+/** Why an item cannot be checked, wrapped under its row. */
+function unknownReasonRows({ row }: Extract<Entry, { readonly kind: "unknown" }>, columns: number): readonly string[] {
+  const reason = row.kind === "package" && /local modifications|local changes/i.test(row.reason)
+    ? `Update comparison unavailable: ${row.reason}`
+    : row.reason;
+  return textRows(reason, columns - UNKNOWN_INDENT.length).map((text) => `${UNKNOWN_INDENT}${text}`);
+}
+
+/** The fold of the items that cannot be checked, with their reasons, wrapped beside the cursor. */
+const summaryRows = (unknown: UpdatesListView["unknown"], unfolded: boolean, columns: number) =>
+  textRows(`${unknown.length} cannot be checked ${unfolded ? "▾" : "▸"}${describeUnknownReasons(unknown)}`, columns - 2);
+
+/** Terminal rows `EntryLine` takes. */
+export function entryRows(entry: Entry, unknown: UpdatesListView["unknown"], unfolded: boolean, columns: number): number {
+  if (entry.kind === "summary") return summaryRows(unknown, unfolded, columns).length;
+  return entry.kind === "unknown" ? 1 + unknownReasonRows(entry, columns).length : 1;
+}
 
 /** One line of the list: an update, the fold of unassessable items, or one of those when unfolded. */
 export function EntryLine({ entry, selected, checked, view, showUnknown }: {
@@ -132,18 +201,21 @@ export function EntryLine({ entry, selected, checked, view, showUnknown }: {
   readonly view: UpdatesListView;
   readonly showUnknown: boolean;
 }) {
+  const columns = useWindowSize().columns || 80;
   const cursor = selected ? "> " : "  ";
   if (entry.kind === "summary") {
     return (
-      <Text {...rowStyle(selected)} color={theme.inactive}>
-        {cursor}{view.unknown.length} cannot be checked {showUnknown ? "▾" : "▸"}{describeUnknownReasons(view.unknown)}
-      </Text>
+      <Box flexDirection="column">
+        {summaryRows(view.unknown, showUnknown, columns).map((text, position) => (
+          <PreEscapedText key={position} {...rowStyle(selected)} color={theme.inactive}>{position === 0 ? cursor : "  "}{text}</PreEscapedText>
+        ))}
+      </Box>
     );
   }
   if (entry.kind === "group") {
     const state = groupCheckState(entry.leafKeys, checked);
     return (
-      <Text {...rowStyle(selected)}>
+      <Text {...rowStyle(selected)} wrap="truncate-end">
         {cursor}{"  ".repeat(entry.line.depth)}{BOX[state]} <Text color={theme.field}>{entry.line.expanded ? "▾" : "▸"} {entry.label}</Text>
       </Text>
     );
@@ -152,15 +224,13 @@ export function EntryLine({ entry, selected, checked, view, showUnknown }: {
   if (entry.kind === "unknown") {
     return (
       <Box flexDirection="column">
-        <Text {...rowStyle(selected)}>{cursor}    <Text color={theme.field}>{row.path}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.scope}</Text></Text>
-        <Text color={theme.muted}>{"        "}{row.kind === "package" && /local modifications|local changes/i.test(row.reason)
-          ? `Update comparison unavailable: ${row.reason}`
-          : row.reason}</Text>
+        <Text {...rowStyle(selected)} wrap="truncate-end">{cursor}    <Text color={theme.field}>{row.path}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.scope}</Text></Text>
+        {unknownReasonRows(entry, columns).map((text, position) => <PreEscapedText key={position} color={theme.muted}>{text}</PreEscapedText>)}
       </Box>
     );
   }
   return (
-    <Text {...rowStyle(selected)}>
+    <Text {...rowStyle(selected)} wrap="truncate-end">
       {cursor}{"  ".repeat(entry.line.depth)}{BOX[checked.includes(row.key) ? "all" : "none"]} <Text color={theme.field}>{packageLeafLabel(row)}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.scope}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.policy}</Text><Text color={theme.legend}>  </Text><Text color={theme.value}>{row.installed}</Text><Text color={theme.legend}> -&gt; </Text><Text color={theme.value}>{row.available}</Text>
     </Text>
   );
