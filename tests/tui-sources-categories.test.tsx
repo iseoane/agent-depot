@@ -8,7 +8,7 @@ import { assignCategory, clearCategories, SourceCategoryStateError, type SourceC
 import { BUILT_IN_SOURCE, type Source, type SourceOperations } from "../src/sources.js";
 import { createSourceRefreshSession, withRefreshSession } from "../src/source-refresh-session.js";
 import { App } from "../src/tui/app.js";
-import { sourceListLayout } from "../src/tui/sources-lines.js";
+import { pageToRow, sourceListLayout } from "../src/tui/sources-lines.js";
 import { SourcesView } from "../src/tui/sources-view.js";
 import { resizeTerminal } from "./preview-footer.js";
 import { squash, waitForFrame } from "./wait-for-frame.js";
@@ -158,6 +158,22 @@ test("paging down and up through grouped Sources shows every one of them", async
     assert.equal(seen.size, 30, `${last}: ${[...seen].sort().join(" ")}`);
   }
   view.unmount();
+});
+
+test("a page that ends on a header takes the row before it on the way, or the next one when it started there", () => {
+  // Lines: header, rows 0-2, header, rows 3-5, header, rows 6-8.
+  const sources = numbered(9);
+  const { lines } = sourceListLayout(sources, 0, {
+    categories: ["A", "B", "C"],
+    assignments: new Map(sources.map((item, index) => [item.id, "ABC"[Math.floor(index / 3)]!])),
+  });
+  assert.equal(pageToRow(lines, 0, 3), 2);
+  assert.equal(pageToRow(lines, 8, -3), 6);
+  assert.equal(pageToRow(lines, 5, -3), 3);
+  assert.equal(pageToRow(lines, 2, 1), 3);
+  assert.equal(pageToRow(lines, 3, -1), 2);
+  assert.equal(pageToRow(lines, 0, -5), 0);
+  assert.equal(pageToRow(lines, 8, 5), 8);
 });
 
 const ESC = "\u001B";

@@ -462,3 +462,13 @@ test("an App with a long name keeps its status on its one row", async t => {
   const frame = await waitForFrame(view.lastFrame, /needs approval/);
   assert.match(frame, /^> {5}a-recipe-name-far-longer\S*… {2}app {2}.*needs approval$/mu);
 });
+
+test("an App whose recipe is invalid over several lines takes one row", async t => {
+  const f = await fixture(t);
+  await writeFile(f.file, '{\n  "name": "demo",\n  "install": { "argv": [\n    "all",\n  ] },\n  "update": { "manual": "u" }\n}\n');
+  const view = f.mount();
+  const frame = await waitForFrame(view.lastFrame, /invalid recipe/);
+  const at = frame.split("\n").findIndex(line => line.includes("demo.json"));
+  assert.match(frame.split("\n")[at] ?? "", /invalid recipe: .*JSON/u);
+  assert.equal((frame.split("\n")[at + 1] ?? "").trim(), "", frame);
+});
