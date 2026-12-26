@@ -50,13 +50,13 @@ None.
 
 ## J003
 
-- Status: pending
+- Status: in-progress
 - Size: S (one more tree level on one screen)
 - Objective: The Catalog shows the categories as its first level when a Source has one.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Complete the brief on the integrated J002.
+- Next step: Worker run A001 from brief r1.
 
 ### Acceptance
 
