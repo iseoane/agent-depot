@@ -1,5 +1,5 @@
 import { Box, useWindowSize } from "ink";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { SourceOperations } from "../sources.js";
@@ -22,6 +22,7 @@ import { useCatalogApps, useCatalogCategories, useCatalogFilter, useCatalogSkill
 import { buildTree, leavesOf, openByDefault, singleLine, skillKey, type NodeData } from "./catalog-tree.js";
 import { theme } from "./theme.js";
 import { useTreeNavigation } from "./tree-navigation.js";
+import { categoriesWarning } from "./source-categories-read.js";
 import { installedChangedBy, type ActionKind } from "./reload-scope.js";
 import { invalidateRetention, type ViewRetention } from "./view-retention.js";
 import { useLoadingSince, useMarks, useMounted, type ViewMessage } from "./view-state.js";
@@ -131,7 +132,9 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     ...members.mcpServers.map((row) => selectionHelpText({ kind: "mcp", row }) ?? ""),
   ] : [];
   const helpLines = Math.max(1, ...helpTexts.map((text) => wrappedLineCount(escapeControlText(text), Math.max(columns, 1))));
-  const height = useListHeight(listHeight, 6 + helpLines);
+  // Wrapped here so the list gives up exactly the rows the warning takes.
+  const categoryWarning = categoriesWarning(all ? categories?.error : undefined, columns);
+  const height = Math.max(useListHeight(listHeight, 6 + helpLines) - categoryWarning.length, 1);
 
   // A reload that ends an action continues that action's clock.
   const runningSince = appMode?.kind === "app-busy" ? appMode.startedAt : action.kind === "busy" ? action.startedAt : undefined;
@@ -263,6 +266,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     <Box flexDirection="column">
       {refreshing ? <Working label="Refreshing catalog (last data shown)…" since={refreshingSince} /> : null}
       {state.warnings.map((warning) => <Text key={warning} color={theme.warning}>{warning}</Text>)}
+      {categoryWarning.map((line, position) => <PreEscapedText key={position} color={theme.warning} wrap="truncate-end">{line}</PreEscapedText>)}
       {appCatalog.status === "ready" && appCatalog.error ? <Text color={theme.error}>Apps unavailable: {appCatalog.error}</Text> : null}
       <CatalogHeader scope={scope} listed={visible.length} installable={installable.length} total={skills.length} membersListed={visibleMembers.agents.length + visibleMembers.mcpServers.length} appCount={visibleApps.length} filter={filter.filter} />
       {rows.slice(window.start, window.end).map((row, offset) => (
