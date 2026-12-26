@@ -7,7 +7,7 @@ Trusted factory root: ~/Work/isSWF. Project: ~/Work/agent-depot.
 Read `AGENTS.md` first.
 
 - Owner: coordinador. Role: `isswf-worker` (Claude, sonnet medium), in worktree `~/Work/isSWF_worktrees/agent-depot-i0050-j003` on branch `feat/i0050-j003`. Reviewer: `isswf-reviewer` (Claude, opus medium).
-- Revision r2, after review V001: a category choice in Sources keeps what the Catalog loaded (F1); the level stays while a Source of the Catalog has a category (F2); a filter also applies to Packages (F3).
+- Revision r2, after review V001 and a repeated test run: a revisit shows the kept list at once, grouped by the categories last read (design point 6, wrong in r1); a category choice in Sources keeps what the Catalog loaded (F1); the level stays while a Source of the Catalog has a category (F2); a filter also applies to Packages (F3).
 - Operation ownership: worker writes and commits on the job branch (A001); coordinator inline for the r2 correction (A002), because the cause and the change of each finding are known and small; the coordinator reviews and integrates into `initiative/I0050`.
 - Size: S (one more tree level on one screen)
 - Budget: one worker run, up to 3 review rounds with 2 correction cycles.
@@ -26,7 +26,7 @@ The operator browses the Catalog by purpose: the categories given to the reposit
 3. **What the tree feeds.** `skillNodesOf` looks for the Skills groups directly under the roots, so it must find them under the categories too. It serves `leavesOf` and `looseLeavesOf`, and through them the selected count, `a` and the batch install.
 4. **Keys.** `a` on a Source or any row below it works as today. On a category row, `a`, `space` and `i` change nothing and say truly what to do from there. With Skills marked, `i` on a category row installs them, as it does on a Source row.
 5. **Filter.** A filter opens every level, categories included, and a category without a match is not listed. A Package matches by its name, also without categories; a hidden Package still owns its Skills.
-6. **Reading.** The categories are read on each visit, together with the first load, and never kept in what the Catalog retains between visits (`Discovery` in `src/tui/catalog-state.ts`): after a change in Sources, the next visit shows it. The first list waits for them, so that the tree does not change shape after it appears. Reading them never starts a refresh or a new discovery, and neither does the category picker of Sources: going back to the Catalog after it shows what was loaded, regrouped.
+6. **Reading.** The categories are read on each visit. The first list waits for them, so that the tree does not change shape after it appears. The Catalog keeps the ones it read last, apart from `Discovery`, and a revisit shows its kept list with them at once, as before, while it reads them again. The category picker of Sources drops only those, so the visit after it waits for the read and shows the change, without a new discovery and without dropping anything else. Reading them never starts a refresh.
 7. **Failures.** When the operation is absent the Catalog is as today. When the read fails, the Catalog lists the Sources without categories and shows one warning with the reason.
 8. **Text.** Category names come from a file the user can edit: one line each, through `singleLine` and the safe `Text`. The list never exceeds its height at 80x24, the warning included: a line break or a wrapped line counts as the rows it takes (the reviews of J002 found this three times).
 
@@ -61,6 +61,7 @@ Out: choosing a category from the Catalog; Updates, Installations, Agents and Pr
 - `a`, `space` and `i` on a category row change nothing and say what to do.
 - A filter shows its matches under their category, already open, also when all of them are uncategorized, and lists no Package that does not match.
 - A category changed between two visits to the Catalog shows in the second visit, without a new discovery, through the App with the picker too.
+- A revisit without a change in between shows the list at once, with no loading line, also when the read of the categories is slow.
 - An invalid category file shows a warning and the Catalog works without categories, within 24 rows at 80x24 with a full list.
 - A category name with a control character or a line break stays on one row and is not printed raw.
 
