@@ -1584,6 +1584,9 @@ ese directorio de proyecto.
 - Las listas se desplazan cuando superan la altura del terminal. En Sources, Catalog,
   Installations y Updates, `j`/`k` o las flechas mueven una fila, y `PageUp` y
   `PageDown` avanzan una página visible.
+- En Catalog e Installations, los pasos de una acción se muestran sin la lista, que
+  vuelve al terminar o al pulsar `Esc`. Un resultado que no cabe indica cuántas filas se
+  omiten.
 - La paleta Xeo distingue roles y estados; las confirmaciones con `y` se muestran en
   negrita y verde.
 - Usa un terminal de al menos 40 columnas para revisar las notas de exportación de
