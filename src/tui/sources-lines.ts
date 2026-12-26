@@ -25,10 +25,10 @@ export function sourceListLayout<Item extends { readonly id: string }>(
   const grouped = groups.some((group) => group.category !== undefined);
   const ordered: Item[] = [];
   const lines: SourceListLine[] = [];
+  let next = 0;
   const addRows = (count: number, title?: string) => {
     if (title !== undefined) lines.push({ kind: "header", text: `${title} (${count})` });
-    const first = lines.filter((line) => line.kind === "row").length;
-    for (let offset = 0; offset < count; offset += 1) lines.push({ kind: "row", index: first + offset });
+    for (let added = 0; added < count; added += 1) lines.push({ kind: "row", index: next++ });
   };
   if (grouped) {
     for (const group of groups) {

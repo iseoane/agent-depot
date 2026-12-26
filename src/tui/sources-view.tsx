@@ -277,6 +277,12 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     setSelection({ id: listed[bounded]?.id, index: bounded });
   };
 
+  /** Holds the highlight by id before a category choice regroups the list, so it stays on the same row. */
+  const pinHighlight = () => {
+    const index = resolveIndex(rowsRef.current, selectionRef.current);
+    setSelection({ id: rowsRef.current[index]?.id, index });
+  };
+
   /** Runs a mutating action in the busy mode, reports its outcome, if it has one, and reloads the list. */
   const run = async (label: string, action: () => Promise<string | Message | undefined>, next: (loaded: Loaded | undefined) => ModeEvent = () => ({ type: "done" })) => {
     dispatch({ type: "busy", label, startedAt: Date.now() });
@@ -313,8 +319,9 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
     const marks = sourcesRef.current.filter((source) => markedRef.current.has(source.id));
     const targets = marks.length > 0 ? marks : highlighted ? [highlighted] : [];
     if (targets.length === 0) return;
-    // Pins the highlight to its row's id, so it follows the Source when its group changes.
-    select(resolveIndex(rowsRef.current, selectionRef.current));
+    setMessage(undefined);
+    recipes.clearMessage();
+    pinHighlight();
     dispatch({ type: "category", pick: openCategoryPick(targets, categories.state.categories, categories.state.assignments) });
   };
 
@@ -333,8 +340,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       if (!added || !state || !operations.assignSourceCategory || !operations.clearSourceCategories || state.assignments.has(added.id)) {
         return { type: "done" };
       }
-      // Pins the highlight to its row's id, so it stays there when the choice regroups the list.
-      setSelection({ id: rowsRef.current[resolveIndex(rowsRef.current, selectionRef.current)]?.id, index: selectionRef.current.index });
+      pinHighlight();
       return { type: "category", pick: openCategoryPick([added], state.categories, state.assignments, notice) };
     });
   };
