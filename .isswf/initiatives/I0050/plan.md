@@ -1,0 +1,76 @@
+# I0050: Categorías para agrupar las Sources
+
+Type: enhancement
+
+Integration: initiative-branch
+
+## J001
+
+- Status: in-progress
+- Size: M (one state file with its CLI commands, plus one bounded risk: concurrent and invalid state)
+- Objective: Agent Depot stores one category per Git Source, and the CLI lists, assigns, clears, renames and removes categories.
+- Depends on: None
+- Brief: [brief-r1.md](jobs/J001/brief-r1.md)
+- Blocker: None.
+- Next step: Dispatch the worker.
+
+### Acceptance
+
+- A user assigns a category to one or several Git Sources with the CLI, sees them grouped, and renames or removes a category.
+- An earlier Agent Depot version still reads `sources.json` after categories are used.
+- An invalid category file is never overwritten and never stops the other commands.
+
+### Evidence
+
+None.
+
+## J002
+
+- Status: pending
+- Size: M (one screen with two related flows: grouping and picker)
+- Objective: The Sources view groups the repositories by category and assigns one with a key, also right after adding a repository.
+- Depends on: J001
+- Brief: [brief-r1.md](jobs/J002/brief-r1.md)
+- Blocker: None.
+- Next step: Complete the brief on the integrated J001.
+
+### Acceptance
+
+- With `c` the user assigns a listed or new category to the highlighted Source or to every marked one.
+- After adding a Git Source the picker opens for it, and Esc skips it.
+- With no category assigned the view looks as before.
+
+### Evidence
+
+None.
+
+## J003
+
+- Status: pending
+- Size: S (one more tree level on one screen)
+- Objective: The Catalog shows the categories as its first level when a Source has one.
+- Depends on: J002
+- Brief: [brief-r1.md](jobs/J003/brief-r1.md)
+- Blocker: None.
+- Next step: Complete the brief on the integrated J002.
+
+### Acceptance
+
+- Sources with a category appear under it, the rest under Uncategorized, and Apps stay at the end.
+- Marks, batch install, filter and single install work as before inside a category.
+- A category changed in Sources shows in the Catalog on the next visit.
+- With no category assigned the Catalog looks as before.
+
+### Evidence
+
+None.
+
+## Decisions
+
+- 2026-12-26: Operator asked for a level above the repositories to categorize them, and said that the hard part is knowing the category. Coordinator, observed on the operator's 10 Sources: 4 have no GitHub topics and keywords mislead (`codebase-design` is architecture). Proposal shown: the user picks the category; Agent Depot never guesses it. One category per Source; Apps, Updates and Profile left out; no category level while none is assigned.
+- 2026-12-26: Operator: "Prepáralo y atacalo". This starts every job of this initiative, with its pull request and its merge on green CI. It does not include publishing a release.
+- 2026-12-26: Operator asked for proposals for the initial categories. Coordinator proposed six, in English as the rest of the interface: Workflows, UI design, Testing and quality, Security, Docs and diagrams, Tools and integrations. The operator then wrote "UX?"; the coordinator read it as a category and as a question about the screens, renamed the second to "UI/UX design" and showed the screens. The next entry replaces these names.
+- 2026-12-26: Operator gave the initial categories, each with a description: development, DevOps and infrastructure, data and analytics, research, writing and content, UI/UX design (with diagrams), productivity and automation, business and marketing, security and compliance. Accepted, with English names, and the descriptions are shown when choosing. Coordinator added Workflows first, because the operator's first request named it and four of the 10 Sources belong there; the operator was told and can drop it.
+- 2026-12-26: Coordinator: the initiative has three jobs instead of the two announced, because storage, CLI and the Sources screen together do not fit one review pass.
+- 2026-12-26: Coordinator: the picker shows the URL and, when a local copy exists, Skill names. The repository description that was offered first is not available, because Agent Depot does not download it; the operator was told. Rename and remove are CLI only.
+- 2026-12-26: Coordinator: the built-in Source takes no category; with categories in use, the Catalog lists it under Uncategorized.
