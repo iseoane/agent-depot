@@ -48,7 +48,7 @@ interface Options {
   /** Git Sources that cannot be read; each gives the Catalog one warning. */
   readonly failing?: readonly GitSource[];
   readonly detail?: string;
-  /** Skills nobody manages in the home directory, for Installations. */
+  /** Skills nobody manages in the home directory, for Installations; both Sources offer each of them. */
   readonly unmanaged?: number;
 }
 
@@ -70,7 +70,8 @@ async function openApp(t: TestContext, { size = STANDARD, failing = [], detail =
     async selectSources() { return []; },
     async discoverSkills(ids) {
       if (failing.some(({ id }) => ids.includes(id))) throw new Error(detail);
-      return [one, two].filter(({ id }) => ids.includes(id)).flatMap(skillsOf);
+      return [one, two].filter(({ id }) => ids.includes(id)).flatMap((from) => [...skillsOf(from), ...Array.from({ length: unmanaged }, (_, index) =>
+        ({ sourceId: from.id, path: `skills/copy-${index}`, name: `copy-${index}`, description: `Copy ${index}` }))]);
     },
   };
   const environment: TuiEnvironment = {
@@ -202,7 +203,9 @@ test("Installations fits with a full list, and each step shows its choices alone
   }
   const listRow = /^[> ] .*(?:\[[ x]\]|[▸▾]|Managed|copy-)/u;
   assertScreenFits(frame, { footer: /j\/k move ·[^│]*q quit/u, listRow });
-  assertScreenFits(await press("u", /2 choose locations|Remove copy-/u), { footer: STEP_FOOTER });
+  const step = await press("A", /several Source Skills match/u);
+  assertScreenFits(step, { footer: STEP_FOOTER });
+  assert.doesNotMatch(step, /Unmanaged|\d+–\d+ of \d+/u, "the list is drawn beside the step");
   const cancelled = await press(ESC, /j\/k move ·[^│]*q quit/u);
   assertScreenFits(cancelled, { footer: /j\/k move ·[^│]*q quit/u, listRow });
 });
