@@ -101,6 +101,19 @@ export function isLockContention(error: unknown, platform: NodeJS.Platform = pro
 const LOCK_TIMEOUT_MS = 5_000;
 const LOCK_RETRY_MS = 10;
 
+interface LockRemovalDeps {
+  readonly rmdir: (directory: string) => Promise<void>;
+  readonly platform: NodeJS.Platform;
+  readonly delay: (milliseconds: number) => Promise<unknown>;
+}
+
+export async function removeLockDirectory(
+  lockPath: string,
+  deps: LockRemovalDeps = { rmdir, platform: process.platform, delay },
+): Promise<void> {
+  await deps.rmdir(lockPath);
+}
+
 /**
  * Takes the lock directory `<file>.lock`, creating the parent directory when needed, and returns its release.
  * Throws the error `busy` builds when another holder keeps it for the whole timeout.
@@ -112,7 +125,7 @@ export async function acquireFileLock(file: string, busy: () => Error): Promise<
   for (;;) {
     try {
       await mkdir(lockPath);
-      return () => rmdir(lockPath);
+      return () => removeLockDirectory(lockPath);
     } catch (error) {
       if (!isLockContention(error)) throw error;
       if (Date.now() >= deadline) throw busy();
