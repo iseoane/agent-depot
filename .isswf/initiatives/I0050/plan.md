@@ -12,7 +12,7 @@ Integration: initiative-branch
 - Depends on: None
 - Brief: [brief-r2.md](jobs/J001/brief-r2.md)
 - Blocker: None.
-- Next step: Independent review of A001 and A002.
+- Next step: Integrate after the Windows CI run 52004752453 passes.
 
 ### Acceptance
 
