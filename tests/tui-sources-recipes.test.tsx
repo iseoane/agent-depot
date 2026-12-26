@@ -417,8 +417,8 @@ async function openRecipeInstallPreview(f: Awaited<ReturnType<typeof fixture>>, 
     appEnvironment: { recipesDirectory: f.directory, homeDirectory: f.home } }} />));
   resizeTerminal(view, size);
   const seen = (text: string) => (frame: string) => squash(frame).includes(text);
-  // The narrowest size cuts the row before its status, so its name says that it is listed.
-  await waitForFrame(view.lastFrame, /demo/);
+  // The narrowest size cuts the status short.
+  await waitForFrame(view.lastFrame, /needs/);
   view.stdin.write("n");
   await waitForFrame(view.lastFrame, seen("1WiththeAIskill"));
   view.stdin.write("1");
@@ -451,4 +451,14 @@ test("recipe Skill installation shows no message row above the preview, which wo
   assert.doesNotMatch(squash(frame), /Selectatleastonehost/);
   const lines = frame.split("\n");
   assert.equal(lines.filter(line => line.startsWith("╭")).length, lines.filter(line => line.startsWith("╰")).length, frame);
+});
+
+test("an App with a long name keeps its status on its one row", async t => {
+  const f = await fixture(t);
+  const name = "a-recipe-name-far-longer-than-the-terminal-is-wide";
+  await writeFile(f.file, JSON.stringify({ ...recipe, name }));
+  const view = f.mount();
+  resizeTerminal(view, { columns: 60, rows: 24 });
+  const frame = await waitForFrame(view.lastFrame, /needs approval/);
+  assert.match(frame, /^> {5}a-recipe-name-far-longer\S*… {2}app {2}.*needs approval$/mu);
 });

@@ -108,8 +108,11 @@ async function loadSources(operations: SourceOperations): Promise<Loaded> {
   return { sources, categories };
 }
 
-/** Far above the default of 1, so the rest of a row shrinks only once its URL is gone. */
-const URL_SHRINK = 1000;
+/**
+ * Flex shrink of the URL or App name of a row, so that its status shrinks only once that is gone. The other parts keep
+ * the default of 1, and a smaller difference rounds a column away from them.
+ */
+const YIELDS_FIRST = 1_000_000;
 
 const NO_REFRESHES: ReadonlyMap<string, SourceRefreshState> = new Map();
 const NO_SUBSCRIPTION = () => () => undefined;
@@ -530,25 +533,29 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
         if (line.kind === "header") return <Text key={`header:${window.start + offset}`} color={theme.title} wrap="truncate-end">{line.text}</Text>;
         const index = line.index;
         const row = rows[index]!;
-        const id = row.kind === "skills" ? row.source.id : row.group.primary.entry.recipe?.name ?? row.group.primary.entry.file.split(/[\\/]/u).pop();
+        const style = rowStyle(index === selected);
         return (
           <Box key={row.id}>
-            <Text {...rowStyle(index === selected)} wrap="truncate-end">
-              {index === selected ? "> " : "  "}
-              {row.kind === "skills" ? (marked.has(row.id) ? "[x] " : "[ ] ") : "    "}
-              <Text color={theme.value}>{id}</Text><Text color={theme.legend}>  </Text>
-              <Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text>
-              {row.kind === "skills" ? null : <RecipeStatus group={row.group} />}
-            </Text>
+            <Box flexShrink={0}><Text {...style}>{index === selected ? "> " : "  "}{row.kind === "skills" ? (marked.has(row.id) ? "[x] " : "[ ] ") : "    "}</Text></Box>
             {row.kind === "skills" ? (
               <>
-                {/* The URL gives up its width before the rest, and its beginning before the repository name. */}
-                <Box flexShrink={URL_SHRINK}><Text {...rowStyle(index === selected)} color={theme.value} wrap="truncate-start">{row.source.url}</Text></Box>
+                <Text {...style} wrap="truncate-end">
+                  <Text color={theme.value}>{row.source.id}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text>
+                </Text>
+                {/* A long URL loses its beginning, which every repository of a site shares. */}
+                <Box flexShrink={YIELDS_FIRST}><Text {...style} color={theme.value} wrap="truncate-start">{row.source.url}</Text></Box>
                 {refreshSession === undefined ? null : (
-                  <Text {...rowStyle(index === selected)} wrap="truncate-end"><Text color={theme.legend}>  </Text><RefreshMark state={refreshStates.get(row.source.id)} now={now} /></Text>
+                  <Text {...style} wrap="truncate-end"><Text color={theme.legend}>  </Text><RefreshMark state={refreshStates.get(row.source.id)} now={now} /></Text>
                 )}
               </>
-            ) : null}
+            ) : (
+              <>
+                <Box flexShrink={YIELDS_FIRST}><Text {...style} color={theme.value} wrap="truncate-end">{recipeName(row.group)}</Text></Box>
+                <Text {...style} wrap="truncate-end">
+                  <Text color={theme.legend}>  </Text><Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text><RecipeStatus group={row.group} />
+                </Text>
+              </>
+            )}
           </Box>
         );
       })}
@@ -566,6 +573,10 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
       ) : null}
     </Box>
   );
+}
+
+function recipeName({ primary: { entry } }: RecipeGroup): string {
+  return entry.recipe?.name ?? path.basename(entry.file);
 }
 
 /** Status of the recipe that applies here, led by its platform when it names one; other platforms follow, muted. */

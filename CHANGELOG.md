@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - On Windows, a change to the Sources, Agent definitions or Packages could end with an `EPERM` error although it was already saved, and leave its lock behind, so later changes said the state was busy. Releasing the lock is now retried for a moment.
-- In the Sources view, a repository takes one terminal row. At 80 columns its row wrapped onto a second one that the list did not count, so some rows lost their URL. A URL that does not fit now loses its beginning.
+- In the Sources view, a repository takes one terminal row. At 80 columns its row wrapped onto a second one that the list did not count, so some rows lost their URL. A URL that does not fit now loses its beginning, and a long App name its end.
 
 ## [0.8.2] - 2026-12-24
 
