@@ -4,10 +4,11 @@ import { test } from "node:test";
 import { render } from "ink-testing-library";
 
 import type { GitSource } from "../src/git-source.js";
-import { SourceCategoryStateError, type SourceCategories } from "../src/source-categories.js";
+import { assignCategory, clearCategories, SourceCategoryStateError, type SourceCategories } from "../src/source-categories.js";
 import { BUILT_IN_SOURCE, type Source, type SourceOperations } from "../src/sources.js";
 import { sourceListLayout } from "../src/tui/sources-lines.js";
 import { SourcesView } from "../src/tui/sources-view.js";
+import { resizeTerminal } from "./preview-footer.js";
 import { squash, waitForFrame } from "./wait-for-frame.js";
 
 const source = (digit: string, name: string): GitSource =>
@@ -108,4 +109,188 @@ test("the list layout adds no header without an assigned listed Source, and head
     { kind: "header", text: "Uncategorized (1)" }, { kind: "row", index: 1 },
     { kind: "header", text: "App recipes (1)" }, { kind: "row", index: 2 },
   ]);
+});
+
+const ESC = "\u001B";
+
+/** In-memory operations whose category changes follow the real rules. */
+function harness(sources: readonly GitSource[], initial = state(), overrides: Partial<SourceOperations> = {}) {
+  const held = { categories: initial, refreshed: [] as string[] };
+  const listedSources: GitSource[] = [...sources];
+  const operations: SourceOperations = {
+    async addGitSource() { listedSources.push(four); return four; },
+    async listSources() { return [BUILT_IN_SOURCE, ...listedSources]; },
+    async refreshSource(id) { held.refreshed.push(id); throw new Error("unused"); },
+    async selectSources() { return []; },
+    async discoverSkills([id]) {
+      return ["alpha", "beta"].map((name) => ({ sourceId: id!, path: name, name, description: name }));
+    },
+    async readSourceCategories() { return held.categories; },
+    async assignSourceCategory(category, ids) {
+      const change = assignCategory(held.categories, category, ids);
+      held.categories = change.state;
+      return change.result;
+    },
+    async clearSourceCategories(ids) { held.categories = clearCategories(held.categories, ids).state; },
+    ...overrides,
+  };
+  const assigned = () => Object.fromEntries(held.categories.assignments);
+  return { operations, held, assigned };
+}
+
+async function open(operations: SourceOperations, listHeight?: number) {
+  const view = render(<SourcesView operations={operations} listHeight={listHeight} />);
+  await waitForFrame(view.lastFrame, /builtin:agent-depot/);
+  return view;
+}
+
+type View = Awaited<ReturnType<typeof open>>;
+
+/** Writes the key and waits until the highlighted line matches. */
+async function press(view: View, key: string, expected: RegExp) {
+  view.stdin.write(key);
+  return waitForFrame(view.lastFrame, (frame) => expected.test(highlighted(frame)[0] ?? ""));
+}
+
+test("c gives one Source a listed category, a new one and none, keeping the highlight on it", async () => {
+  const h = harness([one, two], state([[one, "Research"]]));
+  const view = await open(h.operations);
+  await press(view, DOWN, /two\.git/);
+  view.stdin.write("c");
+  let frame = await waitForFrame(view.lastFrame, /alpha, beta/);
+  assert.match(frame, /example\/two\b/);
+  assert.match(frame, /https:\/\/github\.com\/example\/two\.git/);
+  assert.match(frame, /New category…/);
+  assert.match(frame, /No category/);
+  assert.match(frame, /Code generation/);
+  assert.match(highlighted(frame)[0] ?? "", /Development/);
+  view.stdin.write("\r");
+  frame = await waitForFrame(view.lastFrame, /Development \(1\)/);
+  assert.deepEqual(listed(frame), ["Development (1)", "two", "Research (1)", "one"]);
+  assert.match(highlighted(frame)[0] ?? "", /two\.git/);
+
+  await press(view, "c", /Development/);
+  await press(view, "j", /Research/);
+  await press(view, "j", /New category/);
+  view.stdin.write("\r");
+  await waitForFrame(view.lastFrame, /New category:/);
+  view.stdin.write("Tools q1");
+  await waitForFrame(view.lastFrame, /New category: Tools q1/);
+  view.stdin.write("\r");
+  frame = await waitForFrame(view.lastFrame, /Tools q1 \(1\)/);
+  assert.match(highlighted(frame)[0] ?? "", /two\.git/);
+
+  await press(view, "c", /Tools q1/);
+  await press(view, "j", /New category/);
+  await press(view, "j", /No category/);
+  view.stdin.write("\r");
+  frame = await waitForFrame(view.lastFrame, /Uncategorized \(1\)/);
+  assert.match(highlighted(frame)[0] ?? "", /two\.git/);
+  assert.deepEqual(h.assigned(), { [one.id]: "Research" });
+  view.unmount();
+});
+
+test("c acts on the marked Sources and clears the marks only after a change", async () => {
+  const h = harness([one, two, three]);
+  const view = await open(h.operations);
+  view.stdin.write(" ");
+  await press(view, "j", /two\.git/);
+  await press(view, "j", /three\.git/);
+  view.stdin.write(" ");
+  await waitForFrame(view.lastFrame, /2 selected/);
+  view.stdin.write("c");
+  await waitForFrame(view.lastFrame, /2 Sources: example\/one, example\/three/);
+  view.stdin.write(ESC);
+  await waitForFrame(view.lastFrame, /2 selected/);
+  assert.deepEqual(h.assigned(), {});
+  await press(view, "c", /Development/);
+  view.stdin.write("\r");
+  const frame = await waitForFrame(view.lastFrame, /Development \(2\)/);
+  assert.doesNotMatch(frame, /selected|\[x\]/);
+  assert.match(highlighted(frame)[0] ?? "", /three\.git/);
+  assert.deepEqual(h.assigned(), { [one.id]: "Development", [three.id]: "Development" });
+  view.unmount();
+});
+
+test("a refused name keeps the text and shows why, and a failed change changes nothing", async () => {
+  const h = harness([one], state(), { async clearSourceCategories() { throw new Error("state is busy"); } });
+  const view = await open(h.operations);
+  await press(view, "c", /Development/);
+  await press(view, "k", /Development/);
+  await press(view, "j", /Research/);
+  await press(view, "j", /New category/);
+  view.stdin.write("\r");
+  await waitForFrame(view.lastFrame, /New category:/);
+  view.stdin.write("Uncategorized");
+  await waitForFrame(view.lastFrame, /New category: Uncategorized/);
+  view.stdin.write("\r");
+  const refused = await waitForFrame(view.lastFrame, /reserved/);
+  assert.match(refused, /New category: Uncategorized/);
+  view.stdin.write(ESC);
+  await press(view, "j", /No category/);
+  view.stdin.write("\r");
+  const frame = await waitForFrame(view.lastFrame, /state is busy/);
+  assert.deepEqual(listed(frame), ["one"]);
+  assert.deepEqual(h.assigned(), {});
+  view.unmount();
+});
+
+test("a choice does not wait for the Skill names, and opening the picker refreshes nothing", async () => {
+  const slow = harness([one], state(), { discoverSkills: () => new Promise(() => undefined) });
+  const view = await open(slow.operations);
+  await press(view, "c", /Development/);
+  view.stdin.write("\r");
+  await waitForFrame(view.lastFrame, /Development \(1\)/);
+  assert.deepEqual(slow.held.refreshed, []);
+  view.unmount();
+
+  const missing = harness([one], state(), { async discoverSkills() { throw new Error("Git Source mirror is not available"); } });
+  const failing = await open(missing.operations);
+  failing.stdin.write("c");
+  await waitForFrame(failing.lastFrame, /r in Sources downloads the repository/);
+  assert.deepEqual(missing.held.refreshed, []);
+  failing.unmount();
+});
+
+test("c says so when categories are not available", async () => {
+  const h = harness([one], state(), { assignSourceCategory: undefined });
+  const view = await open(h.operations);
+  view.stdin.write("c");
+  await waitForFrame(view.lastFrame, /categories are not available/i);
+  view.unmount();
+});
+
+for (const rows of [24, 14]) {
+  test(`the picker fits ${rows} rows and keeps the highlighted choice visible`, async () => {
+    const categories: SourceCategories = { categories: Array.from({ length: 20 }, (_, index) => `Category ${index}`), assignments: new Map() };
+    const h = harness([one], categories);
+    const view = await open(h.operations);
+    resizeTerminal(view, { columns: 80, rows });
+    view.stdin.write("c");
+    await waitForFrame(view.lastFrame, /alpha, beta/);
+    for (let index = 0; index < 22; index += 1) {
+      const name = index < 20 ? `Category ${index}` : index === 20 ? "New category…" : "No category";
+      const frame = await waitForFrame(view.lastFrame, (candidate) => highlighted(candidate)[0]?.trim() === `> ${name}`);
+      // The shell takes five rows around the view.
+      assert.ok(frame.split("\n").length <= rows - 5, frame);
+      view.stdin.write("j");
+    }
+    view.unmount();
+  });
+}
+
+test("category and Skill names with control characters and line breaks stay on one escaped row", async () => {
+  const hostile = "Bad\u001B[2J\nname";
+  const h = harness([one], { categories: [hostile], assignments: new Map([[one.id, hostile]]) }, {
+    async discoverSkills([id]) { return [{ sourceId: id!, path: "a", name: hostile, description: "a" }]; },
+  });
+  const view = await open(h.operations);
+  const grouped = await waitForFrame(view.lastFrame, /\(1\)/);
+  assert.match(grouped, /Bad\\x1b\[2J name \(1\)/);
+  view.stdin.write("c");
+  const picker = await waitForFrame(view.lastFrame, /Skills/);
+  assert.match(picker, /Skills \(1\): Bad\\x1b\[2J name/);
+  assert.match(highlighted(picker)[0] ?? "", /> Bad\\x1b\[2J name/);
+  assert.ok(!picker.includes("\u001B[2J"), JSON.stringify(picker));
+  view.unmount();
 });
