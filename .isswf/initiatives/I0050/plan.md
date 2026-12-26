@@ -56,7 +56,7 @@ None.
 - Depends on: J002
 - Brief: [brief-r2.md](jobs/J003/brief-r2.md)
 - Blocker: None.
-- Next step: Correction A002 of review V001, then its delta review.
+- Next step: Merged into `initiative/I0050`. Closed by hand after J004 and the initiative pull request.
 
 ### Acceptance
 
@@ -64,6 +64,28 @@ None.
 - Marks, batch install, filter and single install work as before inside a category.
 - A category changed in Sources shows in the Catalog on the next visit.
 - With no category assigned the Catalog looks as before.
+
+### Evidence
+
+None.
+
+## J004
+
+- Status: in-progress
+- Size: S (the rows of one screen, one shared component and three journeys)
+- Objective: The Catalog fits the terminal in every step, and the E2E journeys expect the current screens.
+- Depends on: J003
+- Brief: [brief-r1.md](jobs/J004/brief-r1.md)
+- Blocker: None.
+- Next step: Coordinator implements brief r1 (A001).
+
+### Acceptance
+
+- At 80x24 with a full list, the Catalog shows its header, scope, highlighted row, whole panel and footer while browsing, with marks, with a result, with a filter and with Source warnings.
+- Every step of a Skill install shows all its options.
+- At 40 columns each row of Sources takes one terminal row.
+- Rendering the views logs no React key warning.
+- The E2E suite passes.
 
 ### Evidence
 
@@ -85,3 +107,5 @@ None.
 - 2026-12-26: Coordinator: the built-in Source takes no category; with categories in use, the Catalog lists it under Uncategorized.
 - 2026-12-26: Coordinator: every row of the Sources list takes one terminal row, also without categories. At 80 columns a row wrapped onto two lines that the list did not count, so rows lost their URL; the same happens in 0.8.2. A long URL loses its beginning.
 - 2026-12-26: Coordinator: a Catalog filter also hides the Packages whose name does not match, with or without categories. They stayed listed, which kept categories without a match on screen.
+- 2026-12-26: Coordinator: J002 and J003 are sizing misses, with two correction rounds each. The rounds of J002 came from one defect class, rows that the height does not count. The second round of J003 added one test. No resize follows.
+- 2026-12-26: Question to the operator: the retrospective proposes U1 (the Catalog fits its height at 80x24) and U2 (React key warning) as one small job before 0.9.0, and U3 as an issue in isSWF. Do them before the release? CI run 52016189681 also failed on three E2E journeys that expect the earlier screens; that correction is needed in any case. Evidence: `.isswf/retrospectives/I0050.md`. Answer: "Ok y saca release minor". U1 and U2 are done before the release in J004, together with the E2E correction; U3 becomes an issue in isSWF; then 0.9.0 is published, a minor release.
