@@ -469,6 +469,6 @@ test("an App whose recipe is invalid over several lines takes one row", async t 
   const view = f.mount();
   const frame = await waitForFrame(view.lastFrame, /invalid recipe/);
   const at = frame.split("\n").findIndex(line => line.includes("demo.json"));
-  assert.match(frame.split("\n")[at] ?? "", /invalid recipe: .*JSON/u);
+  assert.match(frame.split("\n")[at] ?? "", /demo\.json {2}app {2}invalid recipe: Unexpected token/u);
   assert.equal((frame.split("\n")[at + 1] ?? "").trim(), "", frame);
 });

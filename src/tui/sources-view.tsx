@@ -550,17 +550,22 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
               </>
             ) : (
               <>
-                <Box flexShrink={YIELDS_FIRST}><Text {...style} color={theme.value} wrap="truncate-end">{recipeName(row.group)}</Text></Box>
-                <Text {...style} wrap="truncate-end">
-                  <Text color={theme.legend}>  </Text><Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text><RecipeStatus group={row.group} />
-                </Text>
+                <Box flexShrink={row.group.primary.entry.error === undefined ? YIELDS_FIRST : 1}>
+                  <Text {...style} color={theme.value} wrap="truncate-end">{recipeName(row.group)}</Text>
+                </Box>
+                {/* The reason of an invalid recipe can be long, and the file to correct is in the name. */}
+                <Box flexShrink={row.group.primary.entry.error === undefined ? 1 : YIELDS_FIRST}>
+                  <Text {...style} wrap="truncate-end">
+                    <Text color={theme.legend}>  </Text><Text color={theme.field}>{row.kind}</Text><Text color={theme.legend}>  </Text><RecipeStatus group={row.group} />
+                  </Text>
+                </Box>
               </>
             )}
           </Box>
         );
       })}
       {window.indicator ? <Text color={theme.muted}>{window.indicator}</Text> : null}
-      {selectedRefresh?.status === "failed" && (terminalRows || 24) >= 24 ? <Text color={theme.error} wrap="truncate-end">Refresh failed: {selectedRefresh.error}</Text> : null}
+      {selectedRefresh?.status === "failed" && (terminalRows || 24) >= 24 ? <Text color={theme.error} wrap="truncate-end">Refresh failed: {singleLine(selectedRefresh.error ?? "")}</Text> : null}
       {selectedCount > 0 ? <Text>{selectedCount} selected</Text> : null}
       {recipes.loadingSince !== undefined && mode.kind !== "busy" && !recipes.capturing
         ? <Working label="Loading App recipes…" since={recipes.loadingSince} /> : null}
@@ -576,7 +581,7 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
 }
 
 function recipeName({ primary: { entry } }: RecipeGroup): string {
-  return entry.recipe?.name ?? path.basename(entry.file);
+  return singleLine(entry.recipe?.name ?? path.basename(entry.file));
 }
 
 /** Status of the recipe that applies here, led by its platform when it names one; other platforms follow, muted. */
@@ -587,7 +592,7 @@ function RecipeStatus({ group }: { readonly group: RecipeGroup }) {
     <>
       {platform === undefined ? null : <><Text color={theme.value}>{platform}</Text><Text color={theme.legend}> · </Text></>}
       {primary.entry.error === undefined || primary.entry.recipe === undefined ? null : <><Text color={theme.value}>{path.basename(primary.entry.file)}</Text><Text color={theme.legend}> · </Text></>}
-      <Text color={primary.status === "approved" ? theme.success : theme.warning}>{primary.status === "approved" ? "✓ approved" : primary.status}</Text>
+      <Text color={primary.status === "approved" ? theme.success : theme.warning}>{primary.status === "approved" ? "✓ approved" : singleLine(primary.status)}</Text>
       {members.slice(1).map(other => (
         <Text key={other.entry.file} color={theme.muted}>{"    "}{other.entry.recipe?.platform ?? "all platforms"} (other platform)</Text>
       ))}
