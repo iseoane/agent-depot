@@ -6,6 +6,8 @@ import { render } from "ink-testing-library";
 import type { GitSource } from "../src/git-source.js";
 import { assignCategory, clearCategories, SourceCategoryStateError, type SourceCategories } from "../src/source-categories.js";
 import { BUILT_IN_SOURCE, type Source, type SourceOperations } from "../src/sources.js";
+import { createSourceRefreshSession, withRefreshSession } from "../src/source-refresh-session.js";
+import { App } from "../src/tui/app.js";
 import { sourceListLayout } from "../src/tui/sources-lines.js";
 import { SourcesView } from "../src/tui/sources-view.js";
 import { resizeTerminal } from "./preview-footer.js";
@@ -109,6 +111,53 @@ test("the list layout adds no header without an assigned listed Source, and head
     { kind: "header", text: "Uncategorized (1)" }, { kind: "row", index: 1 },
     { kind: "header", text: "App recipes (1)" }, { kind: "row", index: 2 },
   ]);
+});
+
+const numbered = (count: number) => Array.from({ length: count }, (_, index): GitSource => {
+  const name = `repository-${String(index + 1).padStart(2, "0")}`;
+  return { id: `git:${String(index + 1).padStart(24, "0")}`, kind: "git", url: `https://github.com/an-organization/${name}.git` };
+});
+const repositoriesIn = (frame: string) => frame.match(/repository-\d\d/gu) ?? [];
+
+for (const grouped of [true, false]) {
+  test(`at 80x24 every ${grouped ? "grouped" : "ungrouped"} Source takes one row that keeps its repository name and refresh mark`, async () => {
+    const sources = numbered(10);
+    const operations = operationsFor(sources, async () => state(grouped ? sources.slice(0, 6).map((item) => [item, "Research"] as const) : []));
+    const session = createSourceRefreshSession(operations);
+    const view = render(<App operations={withRefreshSession(operations, session)} refreshSession={session} />);
+    resizeTerminal(view, { columns: 80, rows: 24 });
+    const frame = await waitForFrame(view.lastFrame, (candidate) => /repository-04/u.test(candidate) && /q quit/u.test(candidate));
+    const lines = frame.split("\n");
+    assert.equal(lines.length, 24, frame);
+    const rows = lines.filter((line) => line.includes("[ ] git:"));
+    assert.ok(rows.length >= 7, frame);
+    for (const row of rows) assert.match(row, /repository-\d\d\.git {2}· not refreshed/u, frame);
+    assert.equal(repositoriesIn(frame).length, rows.length, frame);
+    if (grouped) assert.match(frame, /^Research \(6\)/mu);
+    assert.match(frame, /1–9 of 1\d/u);
+    view.unmount();
+  });
+}
+
+test("paging down and up through grouped Sources shows every one of them", async () => {
+  const sources = numbered(30);
+  const categories: SourceCategories = {
+    categories: ["A", "B", "C", "D", "E"],
+    assignments: new Map(sources.slice(0, 25).map((item, index) => [item.id, "ABCDE"[Math.floor(index / 5)]!])),
+  };
+  const view = render(<SourcesView operations={operationsFor(sources, async () => categories)} listHeight={9} />);
+  await waitForFrame(view.lastFrame, /repository-01/u);
+  for (const [key, last] of [["\u001B[6~", "repository-30"], ["\u001B[5~", "repository-01"]] as const) {
+    const seen = new Set(repositoriesIn(view.lastFrame() ?? ""));
+    for (let page = 0; page < 10 && !(highlighted(view.lastFrame() ?? "")[0] ?? "").includes(last); page += 1) {
+      const before = view.lastFrame();
+      view.stdin.write(key);
+      const frame = await waitForFrame(view.lastFrame, (candidate) => candidate !== before);
+      for (const name of repositoriesIn(frame)) seen.add(name);
+    }
+    assert.equal(seen.size, 30, `${last}: ${[...seen].sort().join(" ")}`);
+  }
+  view.unmount();
 });
 
 const ESC = "\u001B";
