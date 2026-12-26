@@ -28,13 +28,13 @@ None.
 
 ## J002
 
-- Status: pending
+- Status: in-progress
 - Size: M (one screen with two related flows: grouping and picker)
 - Objective: The Sources view groups the repositories by category and assigns one with a key, also right after adding a repository.
 - Depends on: J001
 - Brief: [brief-r1.md](jobs/J002/brief-r1.md)
 - Blocker: None.
-- Next step: Complete the brief on the integrated J001.
+- Next step: Worker run A001 from brief r1.
 
 ### Acceptance
 
