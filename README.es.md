@@ -1591,6 +1591,14 @@ ese directorio de proyecto.
 
 **Comportamiento del Catalog.**
 
+- Cuando alguna Source listada tiene [categoría](#categorías-de-sources), el Catalog de
+  todas las Sources empieza por las categorías, con `Uncategorized` al final, cada una
+  con su número de Sources; abre una para ver sus repositorios. La Source integrada queda
+  en `Uncategorized` y las Apps siguen al final. El Catalog de una sola Source no muestra
+  categorías hasta que `s` lo amplía. En la fila de una categoría, `space`, `a` e `i` (sin
+  nada marcado) dicen dónde pulsarlas. La categoría se elige en Sources o con
+  `source category`, no aquí. Si el archivo de categorías no se puede leer, el Catalog
+  avisa y lista las Sources sin categorías.
 - Bajo cada repositorio, el Catalog agrupa sus Packages, Skills, agentes y
   servidores MCP. Los agentes y servidores MCP son los que ofrecen los comandos
   `agent discover` y `mcp discover`, más los que trae un Package instalable; los
