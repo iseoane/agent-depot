@@ -106,18 +106,20 @@ export function App({ operations: plainOperations, environment: plainEnvironment
   useEffect(() => refreshSession === undefined ? undefined : watchSourceRefreshes(retention, refreshSession), [retention, refreshSession]);
   // Sources, Updates and Profile may change what the retained data describes. Any mode they capture
   // keys for (add, refresh, approve, confirm, import) can, so leaving after one drops the retention.
+  // The category picker of Sources changes only how the Catalog groups it.
   const viewRef = useRef<ViewName>(view);
-  const touched = useRef(false);
-  const onCapturingChange = useCallback((value: boolean) => {
+  const touched = useRef<"categories" | "all" | undefined>(undefined);
+  const onCapturingChange = useCallback((value: boolean, changes: "categories" | "all" = "all") => {
     capturingRef.current = value;
-    if (value && viewRef.current !== "catalog" && viewRef.current !== "installations") touched.current = true;
+    if (value && viewRef.current !== "catalog" && viewRef.current !== "installations") touched.current = touched.current === "all" ? "all" : changes;
     setCapturing(value);
   }, []);
   const [catalogSourceId, setCatalogSourceId] = useState<string | undefined>();
   const [sourcesHints, setSourcesHints] = useState(sourceRowHints(undefined));
   const showView = (next: ViewName) => {
-    if (touched.current) invalidateRetention(retention);
-    touched.current = false;
+    if (touched.current === "all") invalidateRetention(retention);
+    else if (touched.current === "categories") retention.catalogCategories = undefined;
+    touched.current = undefined;
     viewRef.current = next;
     setView(next);
   };

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Sources view of the TUI groups Git Sources under their categories and `c` picks the category of the highlighted or marked Sources, creating one if needed. The picker also opens after adding a repository.
 - The Catalog lists the categories as its first level once a Source has one, `Uncategorized` last.
 
+### Changed
+
+- A Catalog filter also applies to Packages, by name. They stayed listed whatever the filter was.
+
 ### Fixed
 
 - On Windows, a change to the Sources, Agent definitions or Packages could end with an `EPERM` error although it was already saved, and leave its lock behind, so later changes said the state was busy. Releasing the lock is now retried for a moment.

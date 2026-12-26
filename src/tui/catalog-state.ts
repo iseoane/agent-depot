@@ -236,16 +236,20 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
 const NO_CATEGORIES: CategoriesRead = {};
 
 /**
- * The Source categories, read on each visit and never retained, so a change made in Sources shows on the next one.
- * Undefined while reading; operations without categories have nothing to wait for.
+ * The Source categories, read again on each visit. A revisit starts with the ones kept, so its kept list shows at once.
+ * Undefined while there are none yet; operations without categories have nothing to wait for.
  */
-export function useCatalogCategories(operations: SourceOperations): CategoriesRead | undefined {
-  const [read, setRead] = useState<CategoriesRead>();
+export function useCatalogCategories(operations: SourceOperations, retention?: ViewRetention): CategoriesRead | undefined {
+  const [read, setRead] = useState<CategoriesRead | undefined>(retention?.catalogCategories);
   useEffect(() => {
     let cancelled = false;
-    void readCategories(operations).then((loaded) => { if (!cancelled) setRead(loaded); });
+    void readCategories(operations).then((loaded) => {
+      if (cancelled) return;
+      if (retention) retention.catalogCategories = loaded;
+      setRead(loaded);
+    });
     return () => { cancelled = true; };
-  }, [operations]);
+  }, [operations, retention]);
   return operations.readSourceCategories === undefined ? NO_CATEGORIES : read;
 }
 

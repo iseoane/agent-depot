@@ -1591,7 +1591,7 @@ ese directorio de proyecto.
 
 **Comportamiento del Catalog.**
 
-- Cuando alguna Source listada tiene [categoría](#categorías-de-sources), el Catalog de
+- Cuando alguna Source de Git tiene [categoría](#categorías-de-sources), el Catalog de
   todas las Sources empieza por las categorías, con `Uncategorized` al final, cada una
   con su número de Sources; abre una para ver sus repositorios. La Source integrada queda
   en `Uncategorized` y las Apps siguen al final. El Catalog de una sola Source no muestra
@@ -1615,7 +1615,7 @@ ese directorio de proyecto.
 - Los grupos del Catalog muestran nombres de repositorio en lugar de ID de Git opacos.
   Catalog e Installations empiezan con todos los grupos contraídos. Usa Enter o la
   flecha derecha para abrir un grupo. Un filtro del Catalog expande automáticamente las
-  Sources que coinciden.
+  Sources que coinciden y solo lista los Packages cuyo nombre coincide.
 - El Catalog informa de las Sources no disponibles una por una y mantiene navegables las
   demás Sources. Para crear una copia ausente, ve a Sources (`1`) y refresca con `r`.
   Abrir el Catalog nunca refresca una Source. Solo usa la red cuando una copia existe

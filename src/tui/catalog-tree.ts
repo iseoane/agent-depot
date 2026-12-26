@@ -1,5 +1,6 @@
 import type { SkillCandidate } from "../skill-discovery.js";
 import type { CatalogAppRow } from "./catalog-state.js";
+import { matchesPackage } from "./catalog-filter.js";
 import { NO_MEMBERS, type AgentRow, type CatalogMembers, type McpRow } from "./catalog-members.js";
 import { packageOwnerBadge } from "./catalog-ownership.js";
 import { BUILT_IN_SOURCE, type Source } from "../sources.js";
@@ -70,7 +71,7 @@ export interface CatalogTreeOptions {
 
 /**
  * Each Source's Packages, Skills, agents and MCP servers, Sources in first-seen order; a Source with none never appears.
- * The Sources are grouped under their categories once one of them has one.
+ * The Sources are grouped under their categories once one of `sources` has one, also when it has no row left.
  */
 export function buildTree(
   skills: readonly SkillCandidate[],
@@ -79,7 +80,7 @@ export function buildTree(
   activeDescriptors: readonly BundleDescriptor[] = [],
   apps: readonly CatalogAppRow[] = [],
   { agents, mcpServers }: CatalogMembers = NO_MEMBERS,
-  { categories }: CatalogTreeOptions = {},
+  { categories, packageQuery = "" }: CatalogTreeOptions = {},
 ): readonly CatalogNode[] {
   const labels = new Map(sources.map((source) => [source.id, sourceLabel(source)]));
   const active = new Set(activeDescriptors);
@@ -106,14 +107,16 @@ export function buildTree(
     const variants = new Map<string, SkillCandidate[]>();
     for (const skill of members) variants.set(skill.name, [...(variants.get(skill.name) ?? []), skill]);
     const owned = packageOwnedSkillMatcher(sourceBundles.map((entry) => entry.descriptor).filter((descriptor) => active.has(descriptor)));
-    const node: CatalogNode = {
+    // A Package the filter leaves out still owns its Skills.
+    const shownBundles = sourceBundles.filter((entry) => matchesPackage(entry.descriptor.name, packageQuery));
+    const node: CatalogNode & { readonly children: readonly CatalogNode[] } = {
       id: `source:${sourceId}`,
       data: { kind: "source", sourceId, label: labels.get(sourceId) ?? sourceId, count: members.length + agentNodes.length + serverNodes.length },
       children: [
-        ...(sourceBundles.length === 0 ? [] : [{
+        ...(shownBundles.length === 0 ? [] : [{
           id: `packages:${sourceId}`,
-          data: { kind: "group" as const, label: `Packages (${sourceBundles.length})` },
-          children: sourceBundles.map((entry): CatalogNode => ({ id: bundleKey(entry), data: { kind: "bundle", entry } })),
+          data: { kind: "group" as const, label: `Packages (${shownBundles.length})` },
+          children: shownBundles.map((entry): CatalogNode => ({ id: bundleKey(entry), data: { kind: "bundle", entry } })),
         }]),
         ...(members.length === 0 ? [] : [{
           id: `skills:${sourceId}`,
@@ -135,8 +138,8 @@ export function buildTree(
       ],
     };
     return { id: sourceId, node };
-  });
-  const sourcesTree = categoryLevel(sourceNodes, categories);
+  }).filter(({ node }) => node.children.length > 0);
+  const sourcesTree = categoryLevel(sourceNodes, sources, categories);
   return apps.length === 0 ? sourcesTree : [...sourcesTree, {
     id: "apps:user-global",
     data: { kind: "group", label: `Apps (user-global) (${apps.length})` },
@@ -144,15 +147,17 @@ export function buildTree(
   }];
 }
 
-/** The Source nodes under their category nodes, or as they are when none of them has a category. */
-function categoryLevel(sources: readonly { readonly id: string; readonly node: CatalogNode }[], categories: SourceCategories | undefined): readonly CatalogNode[] {
-  const plain = sources.map((source) => source.node);
-  if (categories === undefined) return plain;
-  const assignments = new Map(categories.assignments);
+/** The Source nodes under their category nodes, or as they are when no Source of the Catalog has a category. */
+function categoryLevel(
+  nodes: readonly { readonly id: string; readonly node: CatalogNode }[],
+  sources: readonly Source[],
+  categories: SourceCategories | undefined,
+): readonly CatalogNode[] {
+  const assignments = new Map(categories?.assignments);
   // The built-in Source takes no category, whatever the file says.
   assignments.delete(BUILT_IN_SOURCE.id);
-  const groups = groupSourcesByCategory(sources, { categories: categories.categories, assignments });
-  if (!groups.some((group) => group.category !== undefined)) return plain;
+  if (categories === undefined || !sources.some((source) => assignments.has(source.id))) return nodes.map(({ node }) => node);
+  const groups = groupSourcesByCategory(nodes, { categories: categories.categories, assignments });
   return groups.map((group) => {
     const label = group.category ?? UNCATEGORIZED;
     return { id: `category:${label}`, data: { kind: "category", label, count: group.sources.length }, children: group.sources.map((source) => source.node) };

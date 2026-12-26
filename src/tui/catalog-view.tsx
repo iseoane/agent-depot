@@ -97,7 +97,7 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     setActionState(next);
   };
 
-  const categories = useCatalogCategories(operations);
+  const categories = useCatalogCategories(operations, retention);
   // A Catalog of one Source has no category level; `s` widens it to one that does.
   const grouping = all ? categories?.state : undefined;
 
@@ -118,8 +118,8 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     state.status === "ready" ? state.activeBundles : [],
     visibleApps,
     visibleMembers,
-    { categories: grouping },
-  ), [visible, state, visibleApps, visibleMembers, grouping]);
+    { categories: grouping, packageQuery: filter.filter.query },
+  ), [visible, state, visibleApps, visibleMembers, grouping, filter.filter.query]);
   const navigation = useTreeNavigation<NodeData>(roots, (nodes) => openByDefault(nodes, filter.queryRef.current));
   // Discovering again starts the list over.
   const { restart } = navigation;

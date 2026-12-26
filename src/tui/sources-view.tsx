@@ -25,8 +25,11 @@ import { animationEnabled, formatElapsed } from "./working-model.js";
 export interface SourcesViewProps {
   readonly operations: SourceOperations;
   readonly environment?: TuiEnvironment;
-  /** Reports whether the view is capturing keys (input, confirmation or busy), so the shell can suspend global keys. */
-  readonly onCapturingChange?: (capturing: boolean) => void;
+  /**
+   * Reports whether the view is capturing keys (input, confirmation or busy), so the shell can suspend global keys,
+   * and what the mode can change.
+   */
+  readonly onCapturingChange?: (capturing: boolean, changes?: "categories" | "all") => void;
   /** Invoked when the user presses Enter on the highlighted source. */
   readonly onOpenCatalog?: (source: Source) => void;
   /** Rows the list may use; defaults to what the terminal leaves. Injectable for tests. */
@@ -210,8 +213,12 @@ export function SourcesView({ operations, onCapturingChange, onOpenCatalog, list
   }, []);
 
   const dispatch = (event: ModeEvent) => {
-    modeRef.current = modeReducer(modeRef.current, event);
-    onCapturingChange?.(modeRef.current.kind !== "browse");
+    const previous = modeRef.current.kind;
+    const next = modeReducer(modeRef.current, event);
+    modeRef.current = next;
+    // The picker, and the saving step that follows it.
+    const picking = next.kind === "category" || (previous === "category" && next.kind === "busy");
+    onCapturingChange?.(next.kind !== "browse", picking ? "categories" : "all");
     dispatchMode(event);
   };
 
