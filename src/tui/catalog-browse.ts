@@ -39,8 +39,17 @@ export interface CatalogBrowseContext {
 
 type Row = VisibleRow<NodeData>;
 
+/** What a key that needs a row below says on a category row. */
+function categoryKeyHint(context: CatalogBrowseContext, key: string, target: string): void {
+  context.setMessage({ kind: "error", text: `Open this category and press ${key} on ${target}` });
+}
+
 /** Space: marks the highlighted Skill for a batch install. */
 function markRow(context: CatalogBrowseContext, row: Row): void {
+  if (row.node.data.kind === "category") {
+    categoryKeyHint(context, "space", "a Skill");
+    return;
+  }
   if (row.node.data.kind !== "skill") {
     const member = row.node.data.kind === "agent" || row.node.data.kind === "mcp";
     context.setMessage({ kind: "error", text: member ? "Only Skills can be marked, not agents or MCP servers" : "Mark skills, not source rows" });
@@ -56,6 +65,10 @@ function markRow(context: CatalogBrowseContext, row: Row): void {
 
 /** `a`: marks the visible loose Skills in the highlighted Source, or clears those marks. */
 function markRepository(context: CatalogBrowseContext, row: Row | undefined, visible: readonly Row[]): void {
+  if (row?.node.data.kind === "category") {
+    categoryKeyHint(context, "a", "one of its Sources");
+    return;
+  }
   const byId = new Map(visible.map((candidate) => [candidate.node.id, candidate]));
   let ancestor = row;
   while (ancestor !== undefined && ancestor.node.data.kind !== "source") {
@@ -124,6 +137,10 @@ function chooseHosts(context: CatalogBrowseContext, row: Row): void {
   const highlighted: readonly SkillCandidate[] = data.kind === "skill" ? [data.skill] : [];
   const chosen = marked.length > 0 ? marked : highlighted;
   if (chosen.length === 0) {
+    if (data.kind === "category") {
+      categoryKeyHint(context, "i", "a Skill or a Package");
+      return;
+    }
     context.setMessage({ kind: "error", text: "Install is not available for source rows; highlight a skill or a Package bundle, or mark some skills with space" });
     return;
   }
