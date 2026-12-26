@@ -28,13 +28,13 @@ None.
 
 ## J002
 
-- Status: in-progress
+- Status: completed
 - Size: M (one screen with two related flows: grouping and picker)
 - Objective: The Sources view groups the repositories by category and assigns one with a key, also right after adding a repository.
 - Depends on: J001
 - Brief: [brief-r2.md](jobs/J002/brief-r2.md)
 - Blocker: None.
-- Next step: Correction A002 of review V001, then its delta review.
+- Next step: None.
 
 ### Acceptance
 
@@ -45,16 +45,18 @@ None.
 ### Evidence
 
 None.
+- Merged into initiative/I0050; review V003 passed after V001 and V002 were corrected; job-tier stamp on f944ef5b69c1e77444d757616b7822a34cd3a994
+- merge risk: low (V003)
 
 ## J003
 
-- Status: pending
+- Status: in-progress
 - Size: S (one more tree level on one screen)
 - Objective: The Catalog shows the categories as its first level when a Source has one.
 - Depends on: J002
 - Brief: [brief-r1.md](jobs/J003/brief-r1.md)
 - Blocker: None.
-- Next step: Complete the brief on the integrated J002.
+- Next step: Worker run A001 from brief r1.
 
 ### Acceptance
 
