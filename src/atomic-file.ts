@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { open, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -96,4 +96,27 @@ export async function writeFileAtomically(
 export function isLockContention(error: unknown, platform: NodeJS.Platform = process.platform): boolean {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   return code === "EEXIST" || (platform === "win32" && (code === "EPERM" || code === "EACCES"));
+}
+
+const LOCK_TIMEOUT_MS = 5_000;
+const LOCK_RETRY_MS = 10;
+
+/**
+ * Takes the lock directory `<file>.lock`, creating the parent directory when needed, and returns its release.
+ * Throws the error `busy` builds when another holder keeps it for the whole timeout.
+ */
+export async function acquireFileLock(file: string, busy: () => Error): Promise<() => Promise<void>> {
+  const lockPath = `${file}.lock`;
+  await mkdir(path.dirname(file), { recursive: true });
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      await mkdir(lockPath);
+      return () => rmdir(lockPath);
+    } catch (error) {
+      if (!isLockContention(error)) throw error;
+      if (Date.now() >= deadline) throw busy();
+      await delay(LOCK_RETRY_MS);
+    }
+  }
 }
