@@ -3,7 +3,7 @@ import { PreEscapedText, Text } from "./safe-text.js";
 
 import { escapeControlText } from "../control-text.js";
 import { rowStyle, theme } from "./theme.js";
-import { BorderPanel, PagedPreview, MINIMUM_RESULT_ROWS, PANEL_CHROME_COLUMNS, RESULT_CHROME_ROWS } from "./panel-parts.js";
+import { BorderPanel, PagedPreview, MINIMUM_RESULT_ROWS, PANEL_CHROME_COLUMNS, RESULT_CHROME_ROWS, YIELDS_FIRST } from "./panel-parts.js";
 import { usePreviewGeometry } from "./preview-window.js";
 import { describeRefresh, describeUnknownReasons, type Entry, type UpdatesListView, type UpdatesMessage } from "./updates-model.js";
 import type { UpdatesMode } from "./updates-mode.js";
@@ -57,7 +57,7 @@ function resultLines(message: UpdatesMessage): readonly PanelLine[] {
   });
 }
 
-/** A line as the rows to draw: `prefix` is what the first one starts with, a tag and a field name. */
+/** A line as the rows to draw; the first one starts with its tag and field name. */
 export interface PanelRows {
   readonly tag?: PanelLine["tag"];
   readonly label?: string;
@@ -229,10 +229,16 @@ export function EntryLine({ entry, selected, checked, view, showUnknown }: {
       </Box>
     );
   }
+  const style = rowStyle(selected);
   return (
-    <Text {...rowStyle(selected)} wrap="truncate-end">
-      {cursor}{"  ".repeat(entry.line.depth)}{BOX[checked.includes(row.key) ? "all" : "none"]} <Text color={theme.field}>{packageLeafLabel(row)}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.scope}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.policy}</Text><Text color={theme.legend}>  </Text><Text color={theme.value}>{row.installed}</Text><Text color={theme.legend}> -&gt; </Text><Text color={theme.value}>{row.available}</Text>
-    </Text>
+    <Box>
+      <Box flexShrink={0}><Text {...style}>{cursor}{"  ".repeat(entry.line.depth)}{BOX[checked.includes(row.key) ? "all" : "none"]} </Text></Box>
+      {/* A long path loses its beginning, never the versions that say what the update does. */}
+      <Box flexShrink={YIELDS_FIRST}><Text {...style} color={theme.field} wrap="truncate-start">{packageLeafLabel(row)}</Text></Box>
+      <Text {...style} wrap="truncate-end">
+        <Text color={theme.legend}>  </Text><Text color={theme.field}>{row.scope}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.policy}</Text><Text color={theme.legend}>  </Text><Text color={theme.value}>{row.installed}</Text><Text color={theme.legend}> -&gt; </Text><Text color={theme.value}>{row.available}</Text>
+      </Text>
+    </Box>
   );
 }
 
