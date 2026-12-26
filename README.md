@@ -1481,6 +1481,9 @@ directory.
 - Lists scroll when they are taller than the terminal. In Sources, Catalog,
   Installations and Updates, `j`/`k` or the arrows move one row, and `PageUp` and
   `PageDown` move by one visible page.
+- In Catalog and Installations, the steps of an action are drawn without the list, which
+  returns when you finish or press `Esc`. A result that does not fit says how many rows
+  are left out.
 - The Xeo palette distinguishes resource roles and status; `y` confirmations are bold
   green.
 - Use a terminal at least 40 columns wide to review Profile export notes. At 24 columns,

@@ -11,7 +11,7 @@ test("Updates and shared confirmation panels use semantic Xeo colors", () => {
     import { DecisionPrompt, PagedPreview } from "./dist/src/tui/panel-parts.js";
     import { previewViewport } from "./dist/src/tui/preview-window.js";
     import { Header } from "./dist/src/tui/app.js";
-    import { CheckStatus, EntryLine, UpdatesFooter } from "./dist/src/tui/updates-panel.js";
+    import { CheckStatus, EntryLine, UpdatesFooter, updatesLayout } from "./dist/src/tui/updates-panel.js";
     import { TreeRowLine } from "./dist/src/tui/installations-rows.js";
     const frame = element => { const view = render(element); const result = view.lastFrame() ?? ""; view.unmount(); return result; };
     const paged = (lines, chrome) => frame(React.createElement(PagedPreview, { chrome, lines, viewport: previewViewport(lines, 0, 40, 200, chrome) }));
@@ -22,15 +22,15 @@ test("Updates and shared confirmation panels use semantic Xeo colors", () => {
     }));
     const result = frame(React.createElement(UpdatesFooter, {
       indicator: undefined, upToDate: 0, updatableCount: 0, checkedCount: 0,
-      message: { kind: "ok", lines: ["Update summary: 1 updated, 0 failed", "Updated App: demo: installed 1.0.0 -> 2.0.0 (latest 2.0.0)"] },
+      result: updatesLayout(undefined, { kind: "ok", lines: ["Update summary: 1 updated, 0 failed", "Updated App: demo: installed 1.0.0 -> 2.0.0 (latest 2.0.0)"] }, 0, 40, 200).result,
     }));
     const failure = frame(React.createElement(UpdatesFooter, {
       indicator: undefined, upToDate: 0, updatableCount: 0, checkedCount: 0,
-      message: { kind: "error", lines: ["Updated App: demo: installed 1.0.0 -> 2.0.0", "Failed App: demo: network unreachable", "Update summary: 1 updated, 1 failed"] },
+      result: updatesLayout(undefined, { kind: "error", lines: ["Updated App: demo: installed 1.0.0 -> 2.0.0", "Failed App: demo: network unreachable", "Update summary: 1 updated, 1 failed"] }, 0, 40, 200).result,
     }));
+    const checkData = { results: [{ scope: "project", error: "manifest exploded" }], rows: [], refresh: { attempted: false, refreshed: [], failed: [], unreadable: [] }, checkedAt: 1000 };
     const check = frame(React.createElement(CheckStatus, {
-      data: { results: [{ scope: "project", error: "manifest exploded" }], rows: [], refresh: { attempted: false, refreshed: [], failed: [], unreadable: [] }, checkedAt: 1000 },
-      now: 1000,
+      layout: updatesLayout(checkData, undefined, 1000, 40, 200),
     }));
     const preview = paged(["  target: skills/demo", "  proposed changes: replace 2 managed files"],
       { title: "Confirmation", action: "Apply 1 update", consequence: "Apply 1 update? y/n" });

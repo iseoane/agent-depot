@@ -17,6 +17,7 @@ import { createAppOperations } from "../../src/app-flow.js";
 import { AGENT_DEPOT_PACKAGE_VERSION } from "../../src/project-manifest.js";
 import { sourceIdForUrl } from "../../src/git-source.js";
 import { createSourceOperations } from "../../src/sources.js";
+import { assertScreenFits } from "../screen-fit.js";
 
 // Compiled location: dist/tests/e2e -> the built CLI is dist/src/cli.js.
 const CLI = fileURLToPath(new URL("../../src/cli.js", import.meta.url));
@@ -346,7 +347,8 @@ test("the Xeo semantic palette reaches colored text in a real terminal", { timeo
   execFileSync(process.execPath, [CLI, "source", "add", url], { cwd: projectRoot, env: { ...process.env, ...environment }, stdio: "pipe" });
   const session = new TuiSession({ ...environment, FORCE_COLOR: "3" }, 80, 24);
   try {
-    await session.waitFor(/xeo-palette/u);
+    // A long URL loses its beginning.
+    await session.waitFor(/…\S*palette\/skills\.git/u);
     await session.send("r", /Refresh these Sources\? y\/n/u);
     assert.match(session.screen, /Refresh Git Sources/u);
     assert.match(session.screen, /Source: refresh Git Source/u);
@@ -707,9 +709,10 @@ test("the Catalog keeps numbered destinations and Packages readable in a narrow 
     }
     await session.send("2", /example.test\/packages\/pstack \(3\)/u);
     await session.send("/", /Enter submit · Esc cancel/u);
-    const narrowCatalog = await session.send("pstack", /Package agent-depot-package/u);
+    const narrowCatalog = await session.send("package-owner", /Package agent-depot-package/u);
     assert.ok(narrowCatalog.split("\n").length <= 17, `40-column PTY frame exceeded 17 rows:\n${narrowCatalog}`);
     const destinations = ["[1] Sources", "[2] Catalog", "[3] Installations", "[4] Updates", "[5] Profile"];
+    assertScreenFits(narrowCatalog, { footer: /Enter submit · Esc cancel/u, shows: destinations });
     const outputBeforeResize = session.terminalOutput.length;
     session.resize(80, 24);
     const resized = await session.waitFor(/Package agent-depot-package/u, () => {
@@ -1024,7 +1027,8 @@ test("narrow recipe approval keeps all execution terms reachable before consent"
     assert.ok(continuous.includes(fixture.bin.replace(/\s/gu, "")), `full executable path was not reachable:\n${reviewed}`);
     assert.ok(continuous.includes("onlinux"), `approval omitted the environment:\n${reviewed}`);
     await assert.rejects(readFile(fixture.log), { code: "ENOENT" });
-    await session.send("y", /review-all-terms[\s\S]*approved/u);
+    // A long App name loses its end before its status does.
+    await session.send("y", /aaa-review-all-\S*… +app +✓ approved/u);
   } finally {
     session.kill();
   }

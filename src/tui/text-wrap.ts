@@ -1,6 +1,6 @@
 import stringWidth from "string-width";
 
-import { ESCAPE_TEXT, namesEscapedCharacter } from "../control-text.js";
+import { ESCAPE_TEXT, escapeControlText, namesEscapedCharacter } from "../control-text.js";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -57,6 +57,29 @@ export function wrapText(value: string, width: number): readonly string[] {
     lineWidth += segmentWidth;
   }
   return [...lines, line];
+}
+
+/** One line wrapped between words; a word wider than `width` is cut. */
+function wrapWords(line: string, width: number): readonly string[] {
+  const rows: string[] = [];
+  let row: string | undefined;
+  for (const word of line.split(" ")) {
+    const joined: string = row === undefined ? word : `${row} ${word}`;
+    if (stringWidth(joined) <= width) {
+      row = joined;
+      continue;
+    }
+    if (row !== undefined) rows.push(row);
+    const parts = wrapText(word, width);
+    rows.push(...parts.slice(0, -1));
+    row = parts.at(-1);
+  }
+  return [...rows, row ?? ""];
+}
+
+/** The terminal rows a text takes at `width` columns, escaped for `PreEscapedText`: drawing these rows makes a count of them true. */
+export function textRows(value: string, width: number): readonly string[] {
+  return value.split(/\r?\n/u).flatMap((line) => wrapWords(escapeControlText(line), Math.max(width, 1)));
 }
 
 /** `lines` capped to `maxRows`, with the last visible row shortened to `width` plus an ellipsis. */

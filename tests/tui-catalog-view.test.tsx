@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Box, Text } from "ink";
+import { Box } from "ink";
 import { render } from "ink-testing-library";
 import { Children, isValidElement, type ReactNode } from "react";
 import { renderExpanded } from "./render-expanded.js";
@@ -13,13 +13,15 @@ import { packageSelectionFor, type BundleDescriptor } from "../src/package-model
 import type { SkillCandidate } from "../src/skill-discovery.js";
 import { BUILT_IN_SOURCE, type SourceOperations } from "../src/sources.js";
 import { NO_INSTALLED } from "../src/tui/catalog-installs.js";
-import { CatalogRowLine, CatalogSelectionHelp } from "../src/tui/catalog-panel.js";
+import { catalogLayout } from "../src/tui/catalog-layout.js";
+import { CatalogRowLine, selectionHelpText } from "../src/tui/catalog-panel.js";
 import type { NodeData } from "../src/tui/catalog-tree.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
 import type { TuiEnvironment } from "../src/tui/environment.js";
 import { theme } from "../src/tui/theme.js";
 import type { VisibleRow } from "../src/tui/tree.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
+import { resizeTerminal } from "./preview-footer.js";
 import { waitForFrame } from "./wait-for-frame.js";
 
 const DOWN = "\u001B[B";
@@ -239,43 +241,21 @@ test("CatalogRowLine remains one line after a narrow resize with unicode and unm
   }
 });
 
-test("Catalog ownership details keep a fixed Ink panel height across loose and long Unicode owners", async () => {
-  const pi = packageDescriptor("pi", "pstack-界🚀", "plugins/pi/skills");
-  const claude = packageDescriptor("claude", "claude-owner-with-a-long-name", "plugins/claude/skills");
+test("the Catalog list keeps its height across loose and long Unicode owners, and their notice fits its rows", () => {
   const rows = [
-    ownedSkillRow({}, pi),
-    ownedSkillRow({}, claude),
+    ownedSkillRow({}, packageDescriptor("pi", "pstack-界🚀", "plugins/pi/skills")),
+    ownedSkillRow({}, packageDescriptor("claude", "claude-owner-with-a-long-name", "plugins/claude/skills")),
     { ...ownedSkillRow(), node: { id: "skill:loose", data: { kind: "skill" as const, skill: { sourceId: "s", path: "loose", name: "loose", description: "Loose Skill" } } } },
   ];
-  const renderPanel = (index: number) => render(
-    <Box flexDirection="column" width={40}>
-      <Text>1–5 of 30</Text>
-      {Array.from({ length: 5 }, (_, row) => <Text key={row}>{row === 2 ? "> selected" : `  row ${row}`}</Text>)}
-      <CatalogSelectionHelp row={rows[index]} height={6} />
-      <Text>footer</Text>
-    </Box>,
-  );
-  const view = renderPanel(0);
-  try {
-    const baseline = await waitForFrame(view.lastFrame, /footer/);
-    for (const index of [1, 2]) {
-      view.rerender(
-        <Box flexDirection="column" width={40}>
-          <Text>1–5 of 30</Text>
-          {Array.from({ length: 5 }, (_, row) => <Text key={row}>{row === 2 ? "> selected" : `  row ${row}`}</Text>)}
-          <CatalogSelectionHelp row={rows[index]} height={6} />
-          <Text>footer</Text>
-        </Box>,
-      );
-      const frame = await waitForFrame(view.lastFrame, /footer/);
-      assert.equal(frame.split("\n").length, baseline.split("\n").length);
-      assert.equal(frame.split("\n").indexOf("1–5 of 30"), baseline.split("\n").indexOf("1–5 of 30"));
-      assert.equal(frame.split("\n").indexOf("footer"), baseline.split("\n").indexOf("footer"));
-    }
-    assert.match(baseline, /Package-owned Skill: provided by the pi[\s\S]*pstack-界🚀/);
-  } finally {
-    view.unmount();
-  }
+  const texts = rows.map((row) => selectionHelpText(row.node.data));
+  const layouts = texts.map((help) => catalogLayout({
+    refreshing: undefined, warnings: [], error: undefined, header: ["Scope"], selectedCount: 0, result: undefined,
+    helps: texts.flatMap((text) => text ?? []), help,
+  }, 24, 40));
+  assert.equal(new Set(layouts.map(({ list, helpHeight }) => `${list}:${helpHeight}`)).size, 1);
+  for (const { help, helpHeight } of layouts) assert.ok(help.length <= helpHeight);
+  assert.match(layouts[0]!.help.join(" "), /Package-owned Skill: provided by the pi[\s\S]*pstack-界🚀/);
+  assert.deepEqual(layouts[2]!.help, []);
 });
 
 test("Package-owned Catalog row text keeps readable contrast", () => {
@@ -776,10 +756,8 @@ test("CatalogView keeps Package rows reachable and explains owned Skills without
   });
   const tree = <CatalogView environment={{ ...NO_MANIFEST, packages }} operations={operations} />;
   const view = await renderExpanded(tree);
-  const { lastFrame, stdin, stdout, unmount } = view;
-  Object.defineProperty(stdout, "columns", { configurable: true, value: 40 });
-  Object.defineProperty(stdout, "rows", { configurable: true, value: 17 });
-  view.rerender(tree);
+  const { lastFrame, stdin, unmount } = view;
+  resizeTerminal(view, { columns: 40, rows: 17 });
   try {
     await moveToSelected(lastFrame, stdin, /Packages \(2\)/);
     stdin.write(ENTER);
