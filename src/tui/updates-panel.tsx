@@ -3,7 +3,7 @@ import { PreEscapedText, Text } from "./safe-text.js";
 
 import { escapeControlText } from "../control-text.js";
 import { rowStyle, theme } from "./theme.js";
-import { BorderPanel, PagedPreview, MINIMUM_RESULT_ROWS, PANEL_CHROME_COLUMNS, RESULT_CHROME_ROWS, YIELDS_FIRST } from "./panel-parts.js";
+import { BorderPanel, PagedPreview, MINIMUM_RESULT_ROWS, PANEL_CHROME_COLUMNS, RESULT_CHROME_ROWS } from "./panel-parts.js";
 import { usePreviewGeometry } from "./preview-window.js";
 import { describeRefresh, describeUnknownReasons, type Entry, type UpdatesListView, type UpdatesMessage } from "./updates-model.js";
 import type { UpdatesMode } from "./updates-mode.js";
@@ -110,6 +110,8 @@ function fitPanelLines(lines: readonly PanelLine[], maxRows: number, width: numb
 
 /** The rows of the panels while browsing, and what they leave to the list. */
 export interface UpdatesLayout {
+  /** Whether the check has its own panel. A very short terminal has no rows for its borders and title. */
+  readonly framed: boolean;
   /** When the check ran and how the sources were refreshed. */
   readonly status: readonly string[];
   readonly check: readonly PanelRows[];
@@ -117,17 +119,21 @@ export interface UpdatesLayout {
   readonly list: number;
 }
 
-/** The title, the borders and title of the check, the window indicator, the up-to-date count and the selected count. */
-const FIXED_ROWS = 7;
+/** The title, the window indicator, the up-to-date count and the selected count. */
+const FIXED_ROWS = 4;
+/** The borders and the title of the check. */
+const CHECK_CHROME_ROWS = 3;
 /** The reasons why Sources could not be refreshed can be long. */
 const MAX_STATUS_ROWS = 3;
 
 export function updatesLayout(data: UpdatesData | undefined, message: UpdatesMessage | undefined, now: number, rows: number, columns: number): UpdatesLayout {
   const width = columns - PANEL_CHROME_COLUMNS;
-  const status = data === undefined ? []
+  const fullStatus = data === undefined ? []
     : elideMiddle(textRows(`${CHECKED}${formatAgo(now - data.checkedAt)} · ${describeRefresh(data)}`, width), MAX_STATUS_ROWS, width);
+  const framed = rows - FIXED_ROWS - CHECK_CHROME_ROWS - fullStatus.length >= DEFAULT_MINIMUM_ROWS;
+  const status = framed ? fullStatus : elideMiddle(fullStatus, 1, width);
   // While a check runs its own panel takes the row of the status.
-  const free = rows - FIXED_ROWS - Math.max(status.length, 1);
+  const free = rows - FIXED_ROWS - (framed ? CHECK_CHROME_ROWS : 0) - Math.max(status.length, 1);
   const spare = Math.max(free - DEFAULT_MINIMUM_ROWS, 0);
   const checks = data === undefined ? [] : checkLines(data);
   // The result of what the user just did goes before the check, which keeps one row.
@@ -135,7 +141,7 @@ export function updatesLayout(data: UpdatesData | undefined, message: UpdatesMes
     : fitPanelLines(resultLines(message), Math.max(spare - RESULT_CHROME_ROWS - (checks.length > 0 ? 1 : 0), MINIMUM_RESULT_ROWS), width);
   const resultRows = message === undefined ? 0 : RESULT_CHROME_ROWS + rowCount(result);
   const check = fitPanelLines(checks, Math.max(spare - resultRows, 1), width);
-  return { status, check, result, list: Math.max(free - resultRows - rowCount(check), DEFAULT_MINIMUM_ROWS) };
+  return { framed, status, check, result, list: Math.max(free - resultRows - rowCount(check), DEFAULT_MINIMUM_ROWS) };
 }
 
 const CHECKED = "checked ";
@@ -159,15 +165,16 @@ function PanelLines({ lines }: { readonly lines: readonly PanelRows[] }) {
 }
 
 /** What the last check found out: its age, how the sources were refreshed, and what failed. */
-export function CheckStatus({ status, lines }: { readonly status: UpdatesLayout["status"]; readonly lines: UpdatesLayout["check"] }) {
-  return (
-    <BorderPanel title="Update check">
+export function CheckStatus({ layout: { framed, status, check } }: { readonly layout: Pick<UpdatesLayout, "framed" | "status" | "check"> }) {
+  const content = (
+    <>
       {status.map((row, position) => position === 0 && row.startsWith(CHECKED)
         ? <PreEscapedText key={position} color={theme.field}>{CHECKED}<PreEscapedText color={theme.value}>{row.slice(CHECKED.length)}</PreEscapedText></PreEscapedText>
         : <PreEscapedText key={position} color={theme.value}>{row}</PreEscapedText>)}
-      <PanelLines lines={lines} />
-    </BorderPanel>
+      <PanelLines lines={check} />
+    </>
   );
+  return framed ? <BorderPanel title="Update check">{content}</BorderPanel> : <Box flexDirection="column">{content}</Box>;
 }
 
 const BOX: Record<CheckState, string> = { all: "[x]", some: "[-]", none: "[ ]" };
@@ -186,10 +193,15 @@ function unknownReasonRows({ row }: Extract<Entry, { readonly kind: "unknown" }>
 const summaryRows = (unknown: UpdatesListView["unknown"], unfolded: boolean, columns: number) =>
   textRows(`${unknown.length} cannot be checked ${unfolded ? "▾" : "▸"}${describeUnknownReasons(unknown)}`, columns - 2);
 
+/** An update beside its box. One too long for the terminal takes several rows: its name and its versions say what it does. */
+const updateRows = ({ row, line }: Extract<Entry, { readonly kind: "update" }>, columns: number) =>
+  textRows(`${packageLeafLabel(row)}  ${row.scope}  ${row.policy}  ${row.installed} -> ${row.available}`, columns - 2 - 2 * line.depth - BOX.all.length - 1);
+
 /** Terminal rows `EntryLine` takes. */
 export function entryRows(entry: Entry, unknown: UpdatesListView["unknown"], unfolded: boolean, columns: number): number {
   if (entry.kind === "summary") return summaryRows(unknown, unfolded, columns).length;
-  return entry.kind === "unknown" ? 1 + unknownReasonRows(entry, columns).length : 1;
+  if (entry.kind === "unknown") return 1 + unknownReasonRows(entry, columns).length;
+  return entry.kind === "update" ? updateRows(entry, columns).length : 1;
 }
 
 /** One line of the list: an update, the fold of unassessable items, or one of those when unfolded. */
@@ -230,15 +242,22 @@ export function EntryLine({ entry, selected, checked, view, showUnknown }: {
     );
   }
   const style = rowStyle(selected);
+  const indent = "  ".repeat(entry.line.depth);
+  const box = BOX[checked.includes(row.key) ? "all" : "none"];
+  const wrapped = updateRows(entry, columns);
+  if (wrapped.length > 1) {
+    return (
+      <Box flexDirection="column">
+        {wrapped.map((text, position) => (
+          <PreEscapedText key={position} {...style} color={theme.field}>{position === 0 ? `${cursor}${indent}${box} ` : `  ${indent}    `}{text}</PreEscapedText>
+        ))}
+      </Box>
+    );
+  }
   return (
-    <Box>
-      <Box flexShrink={0}><Text {...style}>{cursor}{"  ".repeat(entry.line.depth)}{BOX[checked.includes(row.key) ? "all" : "none"]} </Text></Box>
-      {/* A long path loses its beginning, never the versions that say what the update does. */}
-      <Box flexShrink={YIELDS_FIRST}><Text {...style} color={theme.field} wrap="truncate-start">{packageLeafLabel(row)}</Text></Box>
-      <Text {...style} wrap="truncate-end">
-        <Text color={theme.legend}>  </Text><Text color={theme.field}>{row.scope}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.policy}</Text><Text color={theme.legend}>  </Text><Text color={theme.value}>{row.installed}</Text><Text color={theme.legend}> -&gt; </Text><Text color={theme.value}>{row.available}</Text>
-      </Text>
-    </Box>
+    <Text {...style}>
+      {cursor}{indent}{box} <Text color={theme.field}>{packageLeafLabel(row)}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.scope}</Text><Text color={theme.legend}>  </Text><Text color={theme.field}>{row.policy}</Text><Text color={theme.legend}>  </Text><Text color={theme.value}>{row.installed}</Text><Text color={theme.legend}> -&gt; </Text><Text color={theme.value}>{row.available}</Text>
+    </Text>
   );
 }
 

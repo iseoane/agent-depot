@@ -18,7 +18,7 @@ import { singleLine } from "./catalog-tree.js";
 import { textRows } from "./text-wrap.js";
 import { categoriesWarning, readCategories, type CategoriesRead } from "./source-categories-read.js";
 import { groupRecipeRows, useSourcesRecipes, type RecipeGroup } from "./sources-recipes.js";
-import { BorderPanel, PagedPreview, RESULT_CHROME_ROWS, ResultPanel, useResultFit, Working, YIELDS_FIRST } from "./panel-parts.js";
+import { BorderPanel, PagedPreview, RESULT_CHROME_ROWS, ResultPanel, useResultFit, Working } from "./panel-parts.js";
 import { usePreviewGeometry, type PreviewChrome, type PreviewGeometry } from "./preview-window.js";
 import { movePreviewCursor } from "./mode-keys.js";
 import { animationEnabled, formatElapsed } from "./working-model.js";
@@ -96,6 +96,12 @@ async function loadSources(operations: SourceOperations): Promise<Loaded> {
   const [sources, categories] = await Promise.all([operations.listSources(), readCategories(operations)]);
   return { sources, categories };
 }
+
+/**
+ * Flex shrink of the URL or App name of a row, so that its status shrinks only once that is gone. The other parts keep
+ * the default of 1, and a smaller difference rounds a column away from them.
+ */
+const YIELDS_FIRST = 1_000_000;
 
 const NO_REFRESHES: ReadonlyMap<string, SourceRefreshState> = new Map();
 const NO_SUBSCRIPTION = () => () => undefined;

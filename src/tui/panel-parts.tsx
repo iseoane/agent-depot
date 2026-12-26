@@ -204,12 +204,6 @@ export function PreviewLines({ lines }: { readonly lines: readonly string[] }) {
     <PreviewLine key={position} line={escapeControlText(line)} position={position} />)}</>;
 }
 
-/**
- * Flex shrink of the part of a row that can be cut, such as a URL or a name, so that its status shrinks only once that is gone. The other parts keep
- * the default of 1, and a smaller difference rounds a column away from them.
- */
-export const YIELDS_FIRST = 1_000_000;
-
 /** Columns a panel leaves to its text: two borders and their padding. */
 export const PANEL_CHROME_COLUMNS = 4;
 /** Rows of a result besides its text: two borders and the title. */

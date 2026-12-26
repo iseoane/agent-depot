@@ -160,7 +160,7 @@ export function UpdatesView({ operations, environment, onCapturingChange, listHe
     <Box flexDirection="column">
       {showingBrowse ? <Text color={theme.title} bold wrap="truncate-end">Updates (scope: {scope})  t all · p project · g user-global · u update</Text> : null}
       {working ? <BorderPanel title={state.status === "loading" ? "Update check" : "Updates"}><Working label={working.label} since={working.startedAt} now={clock} /></BorderPanel> : null}
-      {showingBrowse && data ? <CheckStatus status={layout.status} lines={layout.check} /> : null}
+      {showingBrowse && data ? <CheckStatus layout={layout} /> : null}
       {showingBrowse && data && !hasErrors && shown.length === 0 ? <Text>No installations</Text> : null}
       {showingBrowse ? entries.slice(window.start, window.end).map((entry, offset) => (
         <EntryLine
