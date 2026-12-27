@@ -22,7 +22,7 @@ import { createViewRetention } from "../src/tui/view-retention.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
 import { resizeTerminal } from "./preview-footer.js";
 import { deferCleanup } from "./test-cleanup.js";
-import { waitForFrame } from "./wait-for-frame.js";
+import { squash, waitForFrame } from "./wait-for-frame.js";
 
 const DOWN = "\u001B[B";
 const RIGHT = "\u001B[C";
@@ -287,7 +287,8 @@ test("an invalid category file warns, lists the Sources without categories and f
   const lines = frame.split("\n");
   assert.equal(lines.length, 24, frame);
   assert.equal(lines.filter((line) => line.includes("Categories unavailable:")).length, 1, frame);
-  assert.match(frame.replace(/\n/gu, ""), /inspect or repair it before retrying\./u);
+  // The warning names a temporary file, so where its rows break depends on the system.
+  assert.match(squash(frame), /inspectorrepairitbeforeretrying\./u);
   assert.doesNotMatch(frame, /Uncategorized/u);
   const shown = lines.filter((line) => line.includes("▸ example/repository-"));
   const indicator = /1–(\d+) of 30/u.exec(frame);
