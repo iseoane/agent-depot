@@ -16,4 +16,4 @@
 - Missed defect (path:line, class, origin): tests/tui-catalog-categories.test.tsx:290 joins the rows of a wrapped warning without a space, so it depends on the length of the temporary path; introduced by J003, and exposed when J004 wrapped the warning as one line
 - Why not caught: the temporary path is short on Linux, and the Windows job ran on the initiative branch only before J004
 - Attribution: none
-- Fix and regression, with status: in J005, with the test run under 26 lengths of the temporary path
+- Fix and regression, with status: fixed in J005, with the test run under 26 lengths of the temporary path
