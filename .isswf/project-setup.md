@@ -94,6 +94,29 @@ Before dispatching a writer, the planner (or the coordinator when there is no pl
 - Initiative-tier runs that include `e2e`/`pack` should use `--jobs 1` (they reuse the `dist/` built by `test`).
 - Initiative close suite: manual `workflow_dispatch` CI run, recorded by the coordinator with `source: "ci"` (E2E is Linux-only).
 
+## Start recipe
+
+The TUI, on Linux with `tmux`. Not available on Windows. macOS not tested. Run from the root of the checkout
+under test, with `node_modules` present. It uses an empty temporary home and project, so it never reads or writes
+the operator's Sources, Skills or Apps.
+
+Start:
+
+```sh
+AD_RUN="$(mktemp -d /tmp/agent-depot-run-XXXXXX)" && mkdir "$AD_RUN/home" "$AD_RUN/project" && echo "$AD_RUN"
+AD_NODE="$(node -p process.execPath)"
+node node_modules/typescript/bin/tsc
+tmux -L agent-depot-run new-session -d -x 110 -y 40 -c "$AD_RUN/project" "env -i HOME=$AD_RUN/home PATH=$(dirname "$AD_NODE"):/usr/bin:/bin TERM=xterm-256color LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 AGENT_DEPOT_NO_ANIMATION=1 AGENT_DEPOT_NO_BACKGROUND_REFRESH=1 $AD_NODE $PWD/dist/src/cli.js tui"
+```
+
+- Ready sign, within 15 seconds: `tmux -L agent-depot-run capture-pane -p` shows `AGENT DEPOT` and `[1] Sources`.
+- Basic check: `tmux -L agent-depot-run send-keys 2`, then the capture shows `▶ [2] Catalog` and `builtin:agent-depot`.
+- Stop: `tmux -L agent-depot-run send-keys q`; `tmux -L agent-depot-run ls` then reports no server. If it is still
+  there, `tmux -L agent-depot-run kill-server`. Remove the temporary directory by the literal path printed at start.
+- Services and test data: none. For Sources, use a local fixture Git repository.
+- Effects outside the machine: none as written. Adding or refreshing a remote Source, or installing an App or a
+  Package, uses the network and needs separate permission.
+
 ## Pending
 
 - AGENTS.md check rule from `isswf-verify --table`: to be compared with the existing Commands section after the manifest is committed.
