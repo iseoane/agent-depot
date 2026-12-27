@@ -95,13 +95,13 @@ None.
 
 ## J005
 
-- Status: in-progress
+- Status: completed
 - Size: XS (one assertion of one test)
 - Objective: The test of the invalid category file passes with any temporary path.
 - Depends on: J004
 - Brief: [brief-r1.md](jobs/J005/brief-r1.md)
 - Blocker: None.
-- Next step: Coordinator implements brief r1 (A001).
+- Next step: None.
 
 ### Acceptance
 
@@ -111,6 +111,8 @@ None.
 ### Evidence
 
 None.
+- V001 pass at 138806646b0cb9ac7efb9f9e67fd51cebee1696f; job tier passed at 129dd92
+- merge risk: low (V001)
 
 ## Decisions
 
