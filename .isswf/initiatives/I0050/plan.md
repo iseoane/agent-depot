@@ -50,13 +50,13 @@ None.
 
 ## J003
 
-- Status: in-progress
+- Status: completed
 - Size: S (one more tree level on one screen)
 - Objective: The Catalog shows the categories as its first level when a Source has one.
 - Depends on: J002
 - Brief: [brief-r2.md](jobs/J003/brief-r2.md)
 - Blocker: None.
-- Next step: Merged into `initiative/I0050`. Closed by hand after J004 and the initiative pull request.
+- Next step: None.
 
 ### Acceptance
 
@@ -67,7 +67,10 @@ None.
 
 ### Evidence
 
-None.
+- V003 pass at c890461b8913dabbe28bc1d7b36a0e85fd84614f; merged into `initiative/I0050` as 671c1d7d8c9cfdd588ca2238347d9773899b1dc2.
+- Pull request https://github.com/iseoane/agent-depot/pull/27 merged as 6e2d8e338c954091a56dbfbc0714c0ec9d8aa109, with CI run 52030079565 green at its head.
+- Close verification: CI run 52032066733 on `main` at c722bee262992bbd9c3189a4119061bdb0f0fa52 (0.9.0). The skill tests, which CI does not run, passed locally at the same commit.
+- merge risk: medium (V003)
 
 ## J004
 
@@ -132,3 +135,5 @@ None.
 - 2026-12-26: Coordinator: a Catalog filter also hides the Packages whose name does not match, with or without categories. They stayed listed, which kept categories without a match on screen.
 - 2026-12-26: Coordinator: J002 and J003 are sizing misses, with two correction rounds each. The rounds of J002 came from one defect class, rows that the height does not count. The second round of J003 added one test. No resize follows.
 - 2026-12-26: Question to the operator: the retrospective proposes U1 (the Catalog fits its height at 80x24) and U2 (React key warning) as one small job before 0.9.0, and U3 as an issue in isSWF. Do them before the release? CI run 52016189681 also failed on three E2E journeys that expect the earlier screens; that correction is needed in any case. Evidence: `.isswf/retrospectives/I0050.md`. Answer: "Ok y saca release minor". U1 and U2 are done before the release in J004, together with the E2E correction; U3 becomes an issue in isSWF; then 0.9.0 is published, a minor release.
+- 2026-12-27: Coordinator: J004 corrected Sources, Installations, Agents and Updates besides the Catalog, and gave Updates a new layout, because each was the same uncounted result. The operator was told when the pull request opened.
+- Operator 2026-12-26: retrospective accepted. Record: `.isswf/retrospectives/I0050.md`; U1 and U2 done in J004, U3 is https://github.com/iseoane/isSWF/issues/129.
