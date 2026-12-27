@@ -1,5 +1,5 @@
 import { Text as InkText } from "ink";
-import { cloneElement, Fragment, isValidElement, type ComponentProps, type ReactNode } from "react";
+import { cloneElement, createElement, Fragment, isValidElement, type ComponentProps, type ReactNode } from "react";
 
 import { escapeControlText } from "../control-text.js";
 
@@ -13,9 +13,14 @@ function escapeNode(node: ReactNode): ReactNode {
   if (typeof node === "string") return node.split(LINE_BREAK).map(escapeControlText).join("\n");
   if (Array.isArray(node)) return node.map(escapeNode);
   if (isValidElement<{ readonly children?: ReactNode }>(node) && node.type === Fragment) {
-    return cloneElement(node, undefined, escapeNode(node.props.children));
+    return cloneElement(node, undefined, ...escapeChildren(node.props.children));
   }
   return node;
+}
+
+/** The children as separate arguments, as JSX passes them; in one array React would ask each for a key. */
+function escapeChildren(children: ReactNode): readonly ReactNode[] {
+  return Array.isArray(children) ? children.map(escapeNode) : [escapeNode(children)];
 }
 
 /**
@@ -23,5 +28,5 @@ function escapeNode(node: ReactNode): ReactNode {
  * sequence in it can retitle the window, write the clipboard or redraw the screen. Nested `Text` escapes its own children.
  */
 export function Text({ children, ...props }: ComponentProps<typeof InkText>) {
-  return <InkText {...props}>{escapeNode(children)}</InkText>;
+  return createElement(InkText, props, ...escapeChildren(children));
 }

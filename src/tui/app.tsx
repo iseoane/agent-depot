@@ -1,5 +1,5 @@
 import { Box, useApp, useWindowSize } from "ink";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AGENT_DEPOT_PACKAGE_VERSION } from "../project-manifest.js";
@@ -13,9 +13,11 @@ import { headerTabRows, TABS, type ViewName } from "./header-layout.js";
 import { useKeys } from "./keys.js";
 import { ProfileView } from "./profile-view.js";
 import { SourcesView, sourceRowHints } from "./sources-view.js";
+import { textRows } from "./text-wrap.js";
 import { theme } from "./theme.js";
 import { UpdatesView } from "./updates-view.js";
 import { createViewRetention, invalidateRetention, watchSourceRefreshes } from "./view-retention.js";
+import { FooterRows } from "./window.js";
 
 export interface AppProps {
   /** Source operations the views call directly; injectable for tests. */
@@ -106,18 +108,20 @@ export function App({ operations: plainOperations, environment: plainEnvironment
   useEffect(() => refreshSession === undefined ? undefined : watchSourceRefreshes(retention, refreshSession), [retention, refreshSession]);
   // Sources, Updates and Profile may change what the retained data describes. Any mode they capture
   // keys for (add, refresh, approve, confirm, import) can, so leaving after one drops the retention.
+  // The category picker of Sources changes only how the Catalog groups it.
   const viewRef = useRef<ViewName>(view);
-  const touched = useRef(false);
-  const onCapturingChange = useCallback((value: boolean) => {
+  const touched = useRef<"categories" | "all" | undefined>(undefined);
+  const onCapturingChange = useCallback((value: boolean, changes: "categories" | "all" = "all") => {
     capturingRef.current = value;
-    if (value && viewRef.current !== "catalog" && viewRef.current !== "installations") touched.current = true;
+    if (value && viewRef.current !== "catalog" && viewRef.current !== "installations") touched.current = touched.current === "all" ? "all" : changes;
     setCapturing(value);
   }, []);
   const [catalogSourceId, setCatalogSourceId] = useState<string | undefined>();
   const [sourcesHints, setSourcesHints] = useState(sourceRowHints(undefined));
   const showView = (next: ViewName) => {
-    if (touched.current) invalidateRetention(retention);
-    touched.current = false;
+    if (touched.current === "all") invalidateRetention(retention);
+    else if (touched.current === "categories") retention.catalogCategories = undefined;
+    touched.current = undefined;
     viewRef.current = next;
     setView(next);
   };
@@ -139,48 +143,53 @@ export function App({ operations: plainOperations, environment: plainEnvironment
     else if (input === "6") showView("agents");
   });
 
+  const hints = capturing
+    ? columns < 64 ? "Enter submit · Esc cancel" : "Enter submit · Esc cancel · y/n confirm · space toggle"
+    : view === "sources" ? sourcesHints : hintsOf(view, catalogSourceId !== undefined);
+  const hintRows = textRows(hints, columns || 80);
+
   return (
     <Box flexDirection="column" height={rows}>
       <Header view={view} columns={columns} />
-      <Box flexDirection="column" flexGrow={1}>
-        {view === "sources" ? (
-          <SourcesView
-            operations={operations}
-            environment={environment}
-            onCapturingChange={onCapturingChange}
-            onHintsChange={setSourcesHints}
-            refreshSession={refreshSession}
-            onOpenCatalog={(source) => {
-              setCatalogSourceId(source.id);
-              showView("catalog");
-            }}
-          />
-        ) : view === "installations" ? (
-          <InstallationsView
-            operations={operations}
-            environment={environment}
-            onCapturingChange={onCapturingChange}
-            retention={retention}
-          />
-        ) : view === "profile" ? (
-          <ProfileView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
-        ) : view === "agents" ? (
-          <AgentsView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
-        ) : view === "updates" ? (
-          <UpdatesView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
-        ) : (
-          <CatalogView
-            operations={operations}
-            sourceId={catalogSourceId}
-            environment={environment}
-            onCapturingChange={onCapturingChange}
-            retention={retention}
-          />
-        )}
-      </Box>
-      <Text color={theme.muted}>{capturing
-        ? columns < 64 ? "Enter submit · Esc cancel" : "Enter submit · Esc cancel · y/n confirm · space toggle"
-        : view === "sources" ? sourcesHints : hintsOf(view, catalogSourceId !== undefined)}</Text>
+      <FooterRows.Provider value={hintRows.length}>
+        <Box flexDirection="column" flexGrow={1}>
+          {view === "sources" ? (
+            <SourcesView
+              operations={operations}
+              environment={environment}
+              onCapturingChange={onCapturingChange}
+              onHintsChange={setSourcesHints}
+              refreshSession={refreshSession}
+              onOpenCatalog={(source) => {
+                setCatalogSourceId(source.id);
+                showView("catalog");
+              }}
+            />
+          ) : view === "installations" ? (
+            <InstallationsView
+              operations={operations}
+              environment={environment}
+              onCapturingChange={onCapturingChange}
+              retention={retention}
+            />
+          ) : view === "profile" ? (
+            <ProfileView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
+          ) : view === "agents" ? (
+            <AgentsView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
+          ) : view === "updates" ? (
+            <UpdatesView operations={operations} environment={environment} onCapturingChange={onCapturingChange} />
+          ) : (
+            <CatalogView
+              operations={operations}
+              sourceId={catalogSourceId}
+              environment={environment}
+              onCapturingChange={onCapturingChange}
+              retention={retention}
+            />
+          )}
+        </Box>
+      </FooterRows.Provider>
+      {hintRows.map((row, position) => <PreEscapedText key={position} color={theme.muted}>{row}</PreEscapedText>)}
     </Box>
   );
 }

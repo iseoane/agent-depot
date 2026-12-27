@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `source category` groups your Git Sources by purpose: `list`, `set`, `clear`, `rename` and `remove`, starting from ten categories. Categories are kept in `source-categories.json` next to `sources.json`, which does not change. Removing a Source drops its category, `uninstall --data` deletes the file and `doctor` reports an invalid one.
+- The Sources view of the TUI groups Git Sources under their categories and `c` picks the category of the highlighted or marked Sources, creating one if needed. The picker also opens after adding a repository.
+- The Catalog lists the categories as its first level once a Source has one, `Uncategorized` last.
+
+### Changed
+
+- A Catalog filter also applies to Packages, by name. They stayed listed whatever the filter was.
+
+### Fixed
+
+- On Windows, a change to the Sources, Agent definitions or Packages could end with an `EPERM` error although it was already saved, and leave its lock behind, so later changes said the state was busy. Releasing the lock is now retried for a moment.
+- In the Sources view, a repository or App takes one terminal row. At 80 columns a repository wrapped onto a second one that the list did not count, so some rows lost their URL. A URL that does not fit now loses its beginning, and a long App name or reason of an invalid recipe its end.
+- The views of the TUI fit the terminal rows. In a short or narrow terminal, a step of the Catalog or Installations, a long result or several warnings pushed the list, the key hints or part of a panel off the screen. A step is now drawn alone, without the list behind it, and a result that does not fit says how many rows are left out.
+- The TUI no longer prints React's "unique key" warning over its screen.
+
 ## [0.8.2] - 2026-12-24
 
 ### Fixed

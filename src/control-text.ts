@@ -10,6 +10,11 @@ export const ESCAPE_TEXT = "x[0-9a-f]{2}|u[0-9a-f]{4}|u\\{[0-9a-f]{1,6}\\}";
 // A backslash run before text shaped like an escape we print (`\x1b`, `\u202e`, `\u{1f600}`), or before a character we escape.
 const ESCAPABLE = new RegExp(`(\\\\+)(?:(${ESCAPE_TEXT})|(?=${UNSAFE_PATTERN}))|${UNSAFE_PATTERN}`, "giu");
 
+/** Whether `text` holds a character that is printed as an escape. */
+export function hasUnsafeCharacter(text: string): boolean {
+  return UNSAFE_CHARACTER.test(text);
+}
+
 /** Whether `escape` (`x1b`, `u202e`, `u{1f600}`) names a character that is printed as an escape. */
 export function namesEscapedCharacter(escape: string): boolean {
   const code = Number.parseInt(escape.replace(/^[xu]\{?|\}$/giu, ""), 16);

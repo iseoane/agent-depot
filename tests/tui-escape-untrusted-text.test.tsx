@@ -20,7 +20,9 @@ import { BUILT_IN_SOURCE, type SourceOperations } from "../src/sources.js";
 import type { PreviewDocument } from "../src/preview-model.js";
 import { CatalogView } from "../src/tui/catalog-view.js";
 import type { TuiEnvironment } from "../src/tui/environment.js";
-import { BorderPanel, DecisionPrompt, FieldLine, ListFooter, Working } from "../src/tui/panel-parts.js";
+import { BorderPanel, DecisionPrompt, ListFooter, Working } from "../src/tui/panel-parts.js";
+import { Text } from "../src/tui/safe-text.js";
+import { UpdatesFooter, updatesLayout } from "../src/tui/updates-panel.js";
 import { escapeControlText } from "../src/control-text.js";
 import { deferCleanup } from "./test-cleanup.js";
 import { fakePackageOperations } from "./fake-package-operations.js";
@@ -65,13 +67,14 @@ test("the Catalog shows a remote Skill's name and description escaped and never 
   assert.ok(!CONTROL.test(everything(view.frames)), JSON.stringify(view.frames.at(-1)));
 });
 
-test("a decision prompt, a working label, a field, a result and a panel title with hostile text write no control bytes", () => {
+test("a decision prompt, a working label, an update result, a result and a panel title with hostile text write no control bytes", () => {
   const view = render(
     <Box flexDirection="column">
       <BorderPanel title={`Title ${HOSTILE}`}>
         <DecisionPrompt>{`Uninstall ${HOSTILE}?`}</DecisionPrompt>
         <Working label={`Reading ${HOSTILE}`} since={0} animate={false} />
-        <FieldLine label="Name:" value={HOSTILE} />
+        <UpdatesFooter indicator={undefined} upToDate={0} updatableCount={0} checkedCount={0}
+          result={updatesLayout(undefined, { kind: "error", lines: [`Failed App: ${HOSTILE}`] }, 0, 40, 90).result} />
         <ListFooter indicator={`1 of 2 ${HOSTILE}`} selectedCount={0} message={{ kind: "error", text: `failed ${HOSTILE}` }} />
       </BorderPanel>
     </Box>,
@@ -79,14 +82,14 @@ test("a decision prompt, a working label, a field, a result and a panel title wi
   const frame = view.lastFrame() ?? "";
   view.unmount();
   assert.ok(!CONTROL.test(everything(view.frames)), JSON.stringify(frame));
-  for (const shown of [`Title ${ESCAPED}`, `Uninstall ${ESCAPED}?`, `Reading ${ESCAPED}`, `Name: ${ESCAPED}`, `1 of 2 ${ESCAPED}`, `failed ${ESCAPED}`]) {
+  for (const shown of [`Title ${ESCAPED}`, `Uninstall ${ESCAPED}?`, `Reading ${ESCAPED}`, `[FAIL] Failed App: ${ESCAPED}`, `1 of 2 ${ESCAPED}`, `failed ${ESCAPED}`]) {
     assert.ok(frame.replace(/[│\s]+/gu, "").includes(shown.replace(/\s+/gu, "")), `${shown}\n${frame}`);
   }
 });
 
 test("text without control characters is shown unchanged, including Windows paths and emoji", () => {
   const text = "C:\\Users\\me\\x-files café 日本語 👩\u200d💻";
-  const view = render(<FieldLine label="Path:" value={text} />);
+  const view = render(<Text>{text}</Text>);
   const frame = view.lastFrame() ?? "";
   view.unmount();
   assert.ok(frame.includes(text), frame);

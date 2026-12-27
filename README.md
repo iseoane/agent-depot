@@ -177,6 +177,11 @@ agent-depot source remove git:<source-id> --yes
 agent-depot source remove git:<source-id> --skill <id|path> --yes
 agent-depot source prune --yes
 agent-depot source migrate git:<old-source-id> git:<new-source-id> --skill <path> --yes
+agent-depot source category list
+agent-depot source category set <category> <source-id>...
+agent-depot source category clear <source-id>...
+agent-depot source category rename <category> <new-name>
+agent-depot source category remove <category> --yes
 agent-depot discover builtin:agent-depot git:<source-id>
 
 # Skills: install
@@ -244,6 +249,7 @@ Agent Depot uses these terms throughout.
 | Term | Meaning |
 | --- | --- |
 | Source | An origin of Skills (and Packages): a registered Git repository, or the built-in `builtin:agent-depot` Source that ships with Agent Depot. |
+| Category | A name you give to Git Sources to group them by purpose. A Source has at most one; the built-in Source, Apps and Packages have none. |
 | Catalog | Your collection of available Sources and selected or installed managed resources. |
 | Host | A coding-agent environment that uses the resources: Pi, Claude Code, Codex or OpenCode. |
 | Skill | A reusable, mostly instruction-based capability, distributed as a directory with a `SKILL.md` file (required `name` and `description` metadata) and optional references, scripts and assets. |
@@ -324,6 +330,33 @@ Candidate: <source-id>\t<skill-path>\t<name>\t<description>
 
 Discovery only lists candidates. It does not save a Source selection, select a
 candidate or install anything.
+
+#### Source categories
+
+Group your Git Sources by purpose. You choose the category; nothing guesses it.
+
+```sh
+agent-depot source category list
+agent-depot source category set research git:<source-id> git:<other-source-id>
+agent-depot source category clear git:<source-id>
+agent-depot source category rename research "Deep research"
+agent-depot source category remove "Deep research" --yes
+```
+
+- You start with ten categories, each with a description in `list`: Development, Testing
+  and quality, DevOps and infrastructure, Data and analytics, Research, Writing and
+  content, UI/UX design, Productivity and automation, Business and marketing, and
+  Security and compliance. A renamed category, or one of your own, has no description.
+- `set` creates the category when no name matches, ignoring case. A name has 1 to 40
+  characters, without control or invisible format characters; `Uncategorized` is reserved.
+  It changes nothing when an id is not a registered Git Source, and so does `clear`.
+- `remove` lists the Sources that lose their category and needs `--yes`. The other
+  commands apply at once; they touch no managed file.
+- Removing a Source drops its category. `source list`, Profiles and `source migrate` do
+  not carry categories.
+- They are kept in `source-categories.json`, next to `sources.json`. When that file is
+  invalid, the category commands refuse it and leave it as it is; repair or delete it.
+  [`doctor`](#recovery-and-doctor) reports it.
 
 #### Remove a Source
 
@@ -742,7 +775,7 @@ independent:
 | --- | --- |
 | `--skills` | Removes all managed user-global Skills and reconciles their installation records. |
 | `--unmanaged-skill <exact-global-path>` | Removes only the unmanaged real directories you list, below `~/.agents/skills` or `~/.claude/skills`. |
-| `--data` | Removes the catalog and configuration state file. If you keep the Skills, they become untracked. |
+| `--data` | Removes the catalog and configuration state file and the Source categories file. If you keep the Skills, they become untracked. |
 | `--cli` | Prints a package-manager handoff for removing the persistent CLI. |
 
 When you omit a flag, Agent Depot keeps what it covers: Skills and catalog data are
@@ -1448,6 +1481,9 @@ directory.
 - Lists scroll when they are taller than the terminal. In Sources, Catalog,
   Installations and Updates, `j`/`k` or the arrows move one row, and `PageUp` and
   `PageDown` move by one visible page.
+- In Catalog and Installations, the steps of an action are drawn without the list, which
+  returns when you finish or press `Esc`. A result that does not fit says how many rows
+  are left out.
 - The Xeo palette distinguishes resource roles and status; `y` confirmations are bold
   green.
 - Use a terminal at least 40 columns wide to review Profile export notes. At 24 columns,
@@ -1455,6 +1491,13 @@ directory.
 
 **Catalog behavior.**
 
+- Once a Git Source has a [category](#source-categories), the Catalog of all Sources
+  starts with the categories, `Uncategorized` last, each with its number of Sources;
+  open one to see its repositories. The built-in Source is under `Uncategorized` and Apps
+  stay at the end. A Catalog of one Source shows no categories until `s` widens it. On a
+  category row, `space`, `a` and `i` (with nothing marked) say where to press them. The
+  category is chosen in Sources or with `source category`, not here. When the category
+  file cannot be read, the Catalog warns and lists the Sources without categories.
 - Under each repository the Catalog groups its Packages, Skills, agents and MCP
   servers. Agents and MCP servers are those the `agent discover` and `mcp discover`
   commands offer, plus those an installable Package brings; files in other folders
@@ -1469,7 +1512,8 @@ directory.
   Host command.
 - Catalog groups show repository names instead of opaque Git IDs. Catalog and
   Installations start with all groups collapsed. Use Enter or the right arrow to open a
-  group. A Catalog filter automatically expands matching Sources.
+  group. A Catalog filter automatically expands matching Sources and
+  lists only the Packages whose name matches.
 - The Catalog reports unavailable Sources individually and keeps the other Sources
   browsable. To create a missing copy, go to Sources (`1`) and refresh with `r`.
   Opening the Catalog never refreshes a Source. It uses the network only when a copy
@@ -1490,7 +1534,7 @@ Keys per view (prompts also accept `Esc` to cancel and `y`/`n` to confirm):
 
 | View | Keys |
 | --- | --- |
-| Sources | `j`/`k` move through Git Sources and App recipes. `Enter` opens the Catalog for a Git Source or previews/approves an App recipe. Approval does not install the App. `n` adds a Git Source or guides recipe authoring; `r` refreshes Sources or reloads recipe status; `d` removes. `space`/`a` mark Git Sources only. Refresh previews show every selected Source; review every physical row before `y`. `n` cancels. |
+| Sources | `j`/`k` move through Git Sources and App recipes. `Enter` opens the Catalog for a Git Source or previews/approves an App recipe. Approval does not install the App. `n` adds a Git Source or guides recipe authoring; `r` refreshes Sources or reloads recipe status; `d` removes. `space`/`a` mark Git Sources only. Once a listed Source has a [category](#source-categories), Git Sources appear under category headers, `Uncategorized` last. `c` opens a picker for the marked Git Sources, or the highlighted one: it shows the repository and its Skill names (or their names, for several), then the categories, `New category…` and `No category`; `j`/`k`, arrows and PageUp/PageDown move, `Enter` applies at once and `Esc` leaves without a change. The picker also opens after `n` adds a new Git Source; `Esc` skips it. Renaming and removing categories stay in the CLI. Refresh previews show every selected Source; review every physical row before `y`. `n` cancels. |
 | Catalog | `Enter`/arrows expand and collapse, `space` marks the highlighted loose Skill, `a` marks or clears the visible loose Skills in its Source, and `i` starts installation for marked Skills or the highlighted Skill, Package, or verified-absent approved App. A Package opens the same paged panel as in Installations; confirm an App install separately with `y`. A colliding install asks for `s` skip, `o` overwrite or `r` install under a new name before writing anything; `r` checks the name and previews the alias install, and applies only to that Skill. On a loose agent or MCP server row, `i` installs only that row, never the marked Skills: it refreshes the Source, shows the preview that `agent install` or `mcp install` shows, and writes the agent file or runs the `claude mcp` command only on `y`; `n` or `Esc` cancels. A different agent file already there is replaced only through the overwrite question. On a row that only Packages bring, `i` names the Package to install it with; `space` and `a` mark Skills only. `/` filters by name (and by description for Skills and loose agents) and `s` widens a Source view to all Sources. Marks in other Sources remain unchanged; Skills hidden by the filter are not installed. |
 | Installations | `Enter`/arrows expand and collapse. On user-global rows, `u` starts an App or managed Skill uninstall, or removes an unmanaged Skill; project Skills cannot be removed. `h` or `i` adds Hosts to a user-global Skill installation, and `A` or `Enter` adopts an unmanaged Skill. `space` marks a leaf and `a` marks all visible leaves; bulk actions skip project installations with a reason. On an App row, `u` previews uninstall and `h` selects setup/teardown; changed recipes must be approved again before commands run. On a Package row, `i` previews the frozen install plan and runs it, approving the receipt first when it is missing; `Enter` approves the install declaration only, `U` updates, `u` uninstalls, and `f` forgets the selection record. Each of these opens its own panel, which pages when it is taller than the terminal: arrows or PageUp/PageDown move by a visible page, `j`/`k` by one row, and `Review N of M` with the row window shows where you are. `y` and `n` answer from any page. Package rows are not markable for bulk actions. |
 | Updates | Updates are grouped by Source, with Packages and Skills below each Source and Apps last; every group starts collapsed. `→`/`←` and `Enter` expand and collapse a group, and `←` on a row selects its group. `space` marks an update, or every available update in the highlighted group, even when it is collapsed. `a` marks all available updates, and `t`/`p`/`g` selects all, project, or user-global scope. `u` previews the marked rows from anywhere, and `Enter` on an update row does too; neither applies updates. `r` checks again, and `Enter` or `→`/`←` on the "cannot be checked" line fold or unfold it. In a preview, arrows or PageUp/PageDown move by a visible page and `j`/`k` move one row. Review every row before `y`; `n` cancels. Unknown rows are informational. Packages and Apps are user-global only; Packages need action approval before update execution. |
@@ -1620,6 +1664,7 @@ Git copies are cached separately from the catalog:
 App recipes live in an `apps/` directory next to `sources.json`, with their approvals and
 records in sibling directories; see [Apps](#apps). Package selections (`packages.json`)
 and managed Agent definitions (`agents.json`) are recorded in the same directory.
+Source categories are kept in `source-categories.json`, also next to it.
 
 ## Recovery and doctor
 
@@ -1636,7 +1681,7 @@ agent-depot doctor --fix
 
 - The npm global installation: a missing `agent-depot` shim, staging directories left
   by an interrupted install, and several copies on PATH.
-- Source and Package state files, and Source caches.
+- Source and Package state files, the Source category file, and Source caches.
 - Dangling Skill links in `~/.agents/skills` and `~/.claude/skills`.
 - Invalid App recipes.
 - Missing Pi or Claude CLIs.
@@ -1656,7 +1701,7 @@ you rerun it with `--yes`.
 
 Each repair removes one path:
 
-- a stale Source or Package state lock;
+- a stale Source, Source category or Package state lock;
 - an interrupted clone left in the Source cache;
 - a corrupt Source copy (the next `source refresh` downloads it again);
 - a dangling Skill link in `~/.agents/skills` or `~/.claude/skills`;

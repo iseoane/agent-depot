@@ -1,4 +1,3 @@
-import { Box } from "ink";
 import { Text } from "./safe-text.js";
 
 import { describeSkills, collisionNotice, HOST_CHOICES, installPreview, nextCollision, SCOPE_CHOICES, type ActionMode, type BatchItem } from "./catalog-actions.js";
@@ -15,7 +14,7 @@ import type { VisibleRow } from "./tree.js";
 import { theme } from "./theme.js";
 
 /** Scope and counts, the filter line, and why the list may be empty. */
-export function CatalogHeader({ scope, listed, installable, total, membersListed, appCount, filter }: {
+export function catalogHeaderTexts({ scope, listed, installable, total, membersListed, appCount, filter }: {
   readonly scope: string;
   readonly listed: number;
   readonly installable: number;
@@ -24,20 +23,14 @@ export function CatalogHeader({ scope, listed, installable, total, membersListed
   readonly membersListed: number;
   readonly appCount: number;
   readonly filter: FilterState;
-}) {
-  return (
-    <>
-      <Text color={theme.muted}>
-        Scope: {scope}  {listed} of {installable} Skills  ·  {appCount} Apps
-      </Text>
-      {filter.editing || filter.query !== "" ? (
-        <Text>Filter: {filter.query}{filter.editing ? "_" : ""}</Text>
-      ) : null}
-      {total === 0 && membersListed === 0 ? <Text>No skills</Text> : null}
-      {total > 0 && installable === 0 ? <Text>All skills are installed</Text> : null}
-      {installable > 0 && listed === 0 && membersListed === 0 ? <Text>No matching skills</Text> : null}
-    </>
-  );
+}): readonly string[] {
+  return [
+    `Scope: ${scope}  ${listed} of ${installable} Skills  ·  ${appCount} Apps`,
+    ...(filter.editing || filter.query !== "" ? [`Filter: ${filter.query}${filter.editing ? "_" : ""}`] : []),
+    ...(total === 0 && membersListed === 0 ? ["No skills"] : []),
+    ...(total > 0 && installable === 0 ? ["All skills are installed"] : []),
+    ...(installable > 0 && listed === 0 && membersListed === 0 ? ["No matching skills"] : []),
+  ];
 }
 
 /** One line of the Catalog tree: cursor, indent, mark box, label and the ownership markers. */
@@ -48,7 +41,7 @@ export function CatalogRowLine({ row, selected, marked, installed }: {
   readonly installed: InstalledSkills;
 }) {
   const { data } = row.node;
-  const isGroup = data.kind === "source" || data.kind === "group";
+  const isGroup = data.kind === "category" || data.kind === "source" || data.kind === "group";
   const ownedBy = data.kind === "skill" ? data.ownedBy : undefined;
   return (
     <Text {...rowStyle(selected)} color={isGroup ? theme.group : undefined} wrap="truncate-end">
@@ -79,19 +72,6 @@ export function selectionHelpText(data: NodeData): string | undefined {
   if ((data.kind !== "agent" && data.kind !== "mcp") || data.row.packages.length === 0) return undefined;
   const loose = data.kind === "agent" ? data.row.loose !== undefined : data.row.transport !== undefined;
   return singleLine(packageMemberNotice(data.row.packages.map((entry) => entry.descriptor), loose));
-}
-
-/** Full Package reason for the highlighted row, outside the one-line row. */
-export function CatalogSelectionHelp({ row, height }: {
-  readonly row: VisibleRow<NodeData> | undefined;
-  readonly height: number;
-}) {
-  const help = row === undefined ? undefined : selectionHelpText(row.node.data);
-  return (
-    <Box flexDirection="column" minHeight={height}>
-      {help === undefined ? null : <Text color={theme.marker}>{help}</Text>}
-    </Box>
-  );
 }
 
 /** The install confirmation with the shared footer; the view shows it alone so no tree rows count against its height. */

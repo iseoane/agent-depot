@@ -13,6 +13,7 @@ import { mergeMembers, type CatalogMembers } from "./catalog-members.js";
 import { loadInstalledSkills, NO_INSTALLED, type InstalledSkills } from "./catalog-installs.js";
 import { sourceLabel, type BundleEntry } from "./catalog-tree.js";
 import { packageOperationsOf, type TuiEnvironment } from "./environment.js";
+import { readCategories, type CategoriesRead } from "./source-categories-read.js";
 import type { ViewRetention } from "./view-retention.js";
 
 export type LoadState =
@@ -230,6 +231,26 @@ export function useCatalogSkills(operations: SourceOperations, sourceId: string 
     return true;
   }, [retention]);
   return { state, reloadOwnership, rediscoverIfMoved };
+}
+
+const NO_CATEGORIES: CategoriesRead = {};
+
+/**
+ * The Source categories, read again on each visit. A revisit starts with the ones kept, so its kept list shows at once.
+ * Undefined while there are none yet; operations without categories have nothing to wait for.
+ */
+export function useCatalogCategories(operations: SourceOperations, retention?: ViewRetention): CategoriesRead | undefined {
+  const [read, setRead] = useState<CategoriesRead | undefined>(retention?.catalogCategories);
+  useEffect(() => {
+    let cancelled = false;
+    void readCategories(operations).then((loaded) => {
+      if (cancelled) return;
+      if (retention) retention.catalogCategories = loaded;
+      setRead(loaded);
+    });
+    return () => { cancelled = true; };
+  }, [operations, retention]);
+  return operations.readSourceCategories === undefined ? NO_CATEGORIES : read;
 }
 
 export function useCatalogApps(apps: AppOperations, retention?: ViewRetention): { readonly state: CatalogAppsState; readonly reload: () => Promise<void> } {

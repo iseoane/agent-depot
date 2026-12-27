@@ -1,9 +1,8 @@
-import { mkdir, readFile, rmdir } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { AgentHost } from "./agent-discovery.js";
-import { isLockContention, writeFileAtomically } from "./atomic-file.js";
+import { acquireFileLock, writeFileAtomically } from "./atomic-file.js";
 
 /** One Agent definition file that Agent Depot wrote and may remove. */
 export interface ManagedAgent {
@@ -27,8 +26,6 @@ export class AgentStateError extends Error {
   }
 }
 
-const LOCK_TIMEOUT_MS = 5_000;
-const LOCK_RETRY_MS = 10;
 const HOSTS: readonly string[] = ["claude", "codex", "opencode"];
 const DIGEST = /^[0-9a-f]{64}$/u;
 
@@ -67,25 +64,12 @@ export class AgentStateStore {
   }
 
   private async locked<T>(action: () => Promise<T>): Promise<T> {
-    const lockPath = `${this.path}.lock`;
-    await mkdir(path.dirname(this.path), { recursive: true });
-    const deadline = Date.now() + LOCK_TIMEOUT_MS;
-    for (;;) {
-      try {
-        await mkdir(lockPath);
-        break;
-      } catch (error) {
-        if (!isLockContention(error)) throw error;
-        if (Date.now() >= deadline) {
-          throw new Error(`Agent state at ${JSON.stringify(this.path)} is busy; no changes were made. Retry after the other process finishes.`);
-        }
-        await delay(LOCK_RETRY_MS);
-      }
-    }
+    const release = await acquireFileLock(this.path, () =>
+      new Error(`Agent state at ${JSON.stringify(this.path)} is busy; no changes were made. Retry after the other process finishes.`));
     try {
       return await action();
     } finally {
-      await rmdir(lockPath);
+      await release();
     }
   }
 }

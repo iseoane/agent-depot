@@ -1,9 +1,8 @@
-import { chmod, mkdir, readFile, rmdir } from "node:fs/promises";
+import { chmod, mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 
-import { isLockContention, writeFileAtomically } from "./atomic-file.js";
+import { acquireFileLock, writeFileAtomically } from "./atomic-file.js";
 import {
   PACKAGE_HOSTS,
   selectionKey,
@@ -50,8 +49,6 @@ export class PackageApprovalDigestError extends Error {
 }
 
 const EMPTY_STATE: PersistedPackageState = Object.freeze({ version: 1, packages: Object.freeze([]) });
-const LOCK_TIMEOUT_MS = 5_000;
-const LOCK_RETRY_MS = 10;
 const APPROVAL_DIGEST = /^[0-9a-fA-F]{64}$/u;
 const SELECTION_KEYS: Readonly<Record<PackageCoordinates["host"], readonly string[]>> = {
   pi: ["host", "root", "source", "version"],
@@ -447,27 +444,8 @@ export class PackageStateStore {
     await writeFileAtomically(this.path, `${JSON.stringify(normalized, null, 2)}\n`, { allowLockedReplaceFallback: true });
   }
 
-  private async acquireLock(): Promise<() => Promise<void>> {
-    const lockPath = `${this.path}.lock`;
-    await mkdir(path.dirname(this.path), { recursive: true });
-    const deadline = Date.now() + LOCK_TIMEOUT_MS;
-
-    while (true) {
-      try {
-        await mkdir(lockPath);
-        return async () => {
-          await rmdir(lockPath);
-        };
-      } catch (error) {
-        if (!isLockContention(error)) {
-          throw error;
-        }
-        if (Date.now() >= deadline) {
-          throw new PackageStateLockError(this.path);
-        }
-        await delay(LOCK_RETRY_MS);
-      }
-    }
+  private acquireLock(): Promise<() => Promise<void>> {
+    return acquireFileLock(this.path, () => new PackageStateLockError(this.path));
   }
 }
 

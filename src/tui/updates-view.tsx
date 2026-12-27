@@ -1,4 +1,4 @@
-import { Box } from "ink";
+import { Box, useWindowSize } from "ink";
 import { Text } from "./safe-text.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -6,14 +6,14 @@ import type { SourceOperations } from "../sources.js";
 import type { TuiEnvironment } from "./environment.js";
 import { theme } from "./theme.js";
 import { usePreviewGeometry } from "./preview-window.js";
-import { computeWindow, useListHeight } from "./window.js";
+import { computeSizedWindow, useListHeight } from "./window.js";
 import { BROWSE, type UpdatesMode } from "./updates-mode.js";
 import { defaultExpanded, type Expanded } from "./tree.js";
 import { useMirrored } from "./view-state.js";
 import { useUpdatesFlow } from "./updates-flow.js";
 import { handleUpdatesKey, type UpdatesKeyContext } from "./updates-keys.js";
 import { entryId, viewOf, type LoadState, type UpdatesMessage } from "./updates-model.js";
-import { CheckStatus, EntryLine, ModePanel, UpdatesFooter } from "./updates-panel.js";
+import { CheckStatus, EntryLine, entryRows, ModePanel, UpdatesFooter, updatesLayout } from "./updates-panel.js";
 import { type UpdateScopeFilter, type UpdatesData } from "./updates.js";
 import { lineText } from "./preview-render.js";
 import { updateModePreviewChrome, updateModePreviewLines } from "./updates-preview.js";
@@ -42,7 +42,8 @@ const NO_ENVIRONMENT: TuiEnvironment = {};
 const CLOCK_TICK_MS = 10_000;
 
 export function UpdatesView({ operations, environment, onCapturingChange, listHeight, now }: UpdatesViewProps) {
-  const height = useListHeight(listHeight, 9);
+  const { columns } = useWindowSize();
+  const rows = useListHeight(undefined, 0);
   const env = environment ?? NO_ENVIRONMENT;
   const clock = now ?? Date.now;
   // Scope, cursor, fold and selection are mirrored in refs updated first, so keys delivered in one burst act on the latest state.
@@ -108,6 +109,8 @@ export function UpdatesView({ operations, environment, onCapturingChange, listHe
 
   const data = state.status === "ready" ? state.data : undefined;
   dataRef.current = data;
+  const layout = updatesLayout(data, message, clock(), rows, columns || 80);
+  const height = listHeight ?? layout.list;
   const { shown, updatable, unknown, upToDate, entries } = viewOf(data, scope, showUnknown, expanded);
   const index = Math.min(cursor, Math.max(entries.length - 1, 0));
 
@@ -115,8 +118,10 @@ export function UpdatesView({ operations, environment, onCapturingChange, listHe
   const previewGeometry = (current: UpdatesMode) =>
     geometry(updateModePreviewLines(current).map(lineText), "cursor" in current ? current.cursor : 0, updateModePreviewChrome(current));
 
+  const window = computeSizedWindow(entries.map((entry) => entryRows(entry, unknown, showUnknown, columns || 80)), index, height);
   const keyContext: UpdatesKeyContext = {
-    height,
+    // A page is what the window shows, which is less than its rows when an entry takes several.
+    height: window.indicator === undefined ? height : window.end - window.start,
     now: clock,
     previewMetrics: current => {
       const geometry = previewGeometry(current);
@@ -145,7 +150,6 @@ export function UpdatesView({ operations, environment, onCapturingChange, listHe
 
   useKeys((input, key) => handleUpdatesKey(keyContext, modeRef.current, input, key));
 
-  const window = computeWindow(entries.length, index, height);
   const view = { shown, updatable, unknown, upToDate, entries };
   const hasErrors = data?.appError !== undefined || (data?.results ?? []).some((result) => result.error !== undefined);
   const showingBrowse = mode.kind === "browse";
@@ -154,9 +158,9 @@ export function UpdatesView({ operations, environment, onCapturingChange, listHe
 
   return (
     <Box flexDirection="column">
-      {showingBrowse ? <Text color={theme.title} bold>Updates (scope: {scope})  t all · p project · g user-global · u update</Text> : null}
+      {showingBrowse ? <Text color={theme.title} bold wrap="truncate-end">Updates (scope: {scope})  t all · p project · g user-global · u update</Text> : null}
       {working ? <BorderPanel title={state.status === "loading" ? "Update check" : "Updates"}><Working label={working.label} since={working.startedAt} now={clock} /></BorderPanel> : null}
-      {showingBrowse && data ? <CheckStatus data={data} now={clock()} /> : null}
+      {showingBrowse && data ? <CheckStatus layout={layout} /> : null}
       {showingBrowse && data && !hasErrors && shown.length === 0 ? <Text>No installations</Text> : null}
       {showingBrowse ? entries.slice(window.start, window.end).map((entry, offset) => (
         <EntryLine
@@ -168,7 +172,7 @@ export function UpdatesView({ operations, environment, onCapturingChange, listHe
           showUnknown={showUnknown}
         />
       )) : null}
-      {showingBrowse ? <UpdatesFooter indicator={window.indicator} upToDate={upToDate} updatableCount={updatable.length} checkedCount={checked.length} message={message} /> : null}
+      {showingBrowse ? <UpdatesFooter indicator={window.indicator} upToDate={upToDate} updatableCount={updatable.length} checkedCount={checked.length} result={layout.result} /> : null}
       <ModePanel mode={mode} />
     </Box>
   );

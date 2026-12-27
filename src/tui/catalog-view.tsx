@@ -1,5 +1,5 @@
 import { Box, useWindowSize } from "ink";
-import { Text } from "./safe-text.js";
+import { PreEscapedText, Text } from "./safe-text.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { SourceOperations } from "../sources.js";
@@ -11,44 +11,30 @@ import { NO_MEMBERS, withoutInstalledAgents } from "./catalog-members.js";
 import { handleCatalogActionKey, type CatalogFlowContext } from "./catalog-flow.js";
 import { isInstalled } from "./catalog-installs.js";
 import { AppPanel, handleAppKey, startAppAction, type AppActionHost, type AppMode } from "./app-actions.js";
-import { ActionPanel, CatalogHeader, InstallConfirmPanel, CatalogRowLine, CatalogSelectionHelp, selectionHelpText } from "./catalog-panel.js";
-import { escapeControlText } from "../control-text.js";
+import { catalogLayout } from "./catalog-layout.js";
+import { ActionPanel, catalogHeaderTexts, CatalogRowLine, selectionHelpText } from "./catalog-panel.js";
 import { packageOwnedSkillNotice } from "./catalog-ownership.js";
 import { agentOperationsOf, mcpOperationsOf, packageOperationsOf, type TuiEnvironment } from "./environment.js";
-import { handleMemberPreviewKey, MemberPreviewPanel, startAgentInstall, startMcpInstall, type MemberInstallHost } from "./member-install.js";
-import { handlePackageKey, isPackageMode, PackagePanel, startPackageAction, type PackageActionHost, type PackageContext } from "./package-actions.js";
-import { ListFooter, Working } from "./panel-parts.js";
-import { useCatalogApps, useCatalogFilter, useCatalogSkills, useInstalledSkills } from "./catalog-state.js";
+import { handleMemberPreviewKey, startAgentInstall, startMcpInstall, type MemberInstallHost } from "./member-install.js";
+import { handlePackageKey, isPackageMode, startPackageAction, type PackageActionHost, type PackageContext } from "./package-actions.js";
+import { ListFooter, StepPanel, Working } from "./panel-parts.js";
+import { useCatalogApps, useCatalogCategories, useCatalogFilter, useCatalogSkills, useInstalledSkills } from "./catalog-state.js";
 import { buildTree, leavesOf, openByDefault, singleLine, skillKey, type NodeData } from "./catalog-tree.js";
 import { theme } from "./theme.js";
 import { useTreeNavigation } from "./tree-navigation.js";
+import { categoriesWarning } from "./source-categories-read.js";
 import { installedChangedBy, type ActionKind } from "./reload-scope.js";
 import { invalidateRetention, type ViewRetention } from "./view-retention.js";
 import { useLoadingSince, useMarks, useMounted, type ViewMessage } from "./view-state.js";
-import { computeWindow, useListHeight } from "./window.js";
+import { computeWindow, useViewRows } from "./window.js";
 import { useKeys } from "./keys.js";
 import { usePreviewGeometry } from "./preview-window.js";
 
 const NO_ENVIRONMENT: TuiEnvironment = {};
 
-function wrappedLineCount(text: string, columns: number): number {
-  let lines = 1;
-  let used = 0;
-  for (const word of text.split(" ")) {
-    const width = [...word].reduce((total, character) => total + ((character.codePointAt(0) ?? 0) > 0xff ? 2 : 1), 0);
-    if (used > 0 && used + 1 + width <= columns) {
-      used += 1 + width;
-      continue;
-    }
-    if (used > 0) {
-      lines += 1;
-      used = 0;
-    }
-    lines += Math.floor((width - 1) / columns);
-    used = ((width - 1) % columns) + 1;
-  }
-  return lines;
-}
+const REFRESHING = "Refreshing catalog (last data shown)…";
+/** Room for the clock of the refresh line. */
+const LONGEST_CLOCK = " 99m 59s";
 
 export interface CatalogViewProps {
   readonly operations: SourceOperations;
@@ -92,9 +78,15 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
 
   const setAction = (next: ActionMode) => {
     actionRef.current = next;
+    // A message is about the step it was given in: the next one can be a paged preview, which takes every row.
+    if (next.kind !== "browse") setMessage(undefined);
     onCapturingChange?.(filter.filterRef.current.editing || next.kind !== "browse");
     setActionState(next);
   };
+
+  const categories = useCatalogCategories(operations, retention);
+  // A Catalog of one Source has no category level; `s` widens it to one that does.
+  const grouping = all ? categories?.state : undefined;
 
   const skills = state.status === "ready" ? state.skills : [];
   const installable = useMemo(() => skills.filter((skill) => !isInstalled(skill, installed)), [state, installed]);
@@ -113,27 +105,45 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     state.status === "ready" ? state.activeBundles : [],
     visibleApps,
     visibleMembers,
-  ), [visible, state, visibleApps, visibleMembers]);
+    { categories: grouping, packageQuery: filter.filter.query },
+  ), [visible, state, visibleApps, visibleMembers, grouping, filter.filter.query]);
   const navigation = useTreeNavigation<NodeData>(roots, (nodes) => openByDefault(nodes, filter.queryRef.current));
   // Discovering again starts the list over.
   const { restart } = navigation;
   useEffect(restart, [operations, sourceId, all, restart]);
   const { rows, index } = navigation;
-  // Every help text a row can show, so the list keeps its height as the selection moves.
-  const helpTexts = state.status === "ready" ? [
-    ...state.activeBundles.map((owner) => singleLine(packageOwnedSkillNotice(owner))),
-    ...members.agents.map((row) => selectionHelpText({ kind: "agent", row }) ?? ""),
-    ...members.mcpServers.map((row) => selectionHelpText({ kind: "mcp", row }) ?? ""),
-  ] : [];
-  const helpLines = Math.max(1, ...helpTexts.map((text) => wrappedLineCount(escapeControlText(text), Math.max(columns, 1))));
-  const height = useListHeight(listHeight, 6 + helpLines);
-
   // A reload that ends an action continues that action's clock.
   const runningSince = appMode?.kind === "app-busy" ? appMode.startedAt : action.kind === "busy" ? action.startedAt : undefined;
-  const loading = state.status === "loading" || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
+  const loading = state.status === "loading" || categories === undefined || appCatalog.status === "loading" || (state.status === "ready" && !installedReady);
   const loadingSince = useLoadingSince(loading, runningSince);
   const refreshing = !loading && state.status === "ready" && state.stale === true;
   const refreshingSince = useLoadingSince(refreshing);
+  const viewRows = useViewRows();
+  const selectedCount = leavesOf(roots).filter((skill) => marks.marked.has(skillKey(skill))).length;
+  const highlighted = rows[index];
+  const layout = catalogLayout({
+    refreshing: refreshing ? `· ${REFRESHING}${LONGEST_CLOCK}` : undefined,
+    warnings: [...state.status === "ready" ? state.warnings : [], ...categoriesWarning(all ? categories?.error : undefined)],
+    error: appCatalog.status === "ready" && appCatalog.error ? `Apps unavailable: ${appCatalog.error}` : undefined,
+    header: catalogHeaderTexts({
+      scope: all || sourceId === undefined ? "all sources" : sourceId,
+      listed: visible.length,
+      installable: installable.length,
+      total: skills.length,
+      membersListed: visibleMembers.agents.length + visibleMembers.mcpServers.length,
+      appCount: visibleApps.length,
+      filter: filter.filter,
+    }),
+    helps: state.status === "ready" ? [
+      ...state.activeBundles.map((owner) => singleLine(packageOwnedSkillNotice(owner))),
+      ...members.agents.map((row) => selectionHelpText({ kind: "agent", row }) ?? ""),
+      ...members.mcpServers.map((row) => selectionHelpText({ kind: "mcp", row }) ?? ""),
+    ] : [],
+    help: highlighted === undefined ? undefined : selectionHelpText(highlighted.node.data),
+    selectedCount,
+    result: message?.text,
+  }, viewRows, columns || 80);
+  const height = listHeight ?? layout.list;
 
   /**
    * Reloads what an action of this kind can have changed, all together. Source content is read
@@ -242,30 +252,31 @@ export function CatalogView({ operations, sourceId, onCapturingChange, environme
     }
   });
 
-  const scope = all || sourceId === undefined ? "all sources" : sourceId;
   if (loading) return <Working label="Loading catalog…" since={loadingSince} />;
   if (state.status === "error") return <Text color={theme.error}>Error: {state.message}</Text>;
   const window = computeWindow(rows.length, index, height);
-  const selectedCount = leavesOf(roots).filter((skill) => marks.marked.has(skillKey(skill))).length;
 
+  // The panel of an action owns the view: rows of the tree above it would push its choices off a short terminal.
   if (appMode !== undefined) return <AppPanel mode={appMode} />;
-  // A paged declaration owns the view: rows of the tree above it would not be counted in its height.
-  if (isPackageMode(action)) return <PackagePanel mode={action} />;
-  if (action.kind === "member-preview") return <MemberPreviewPanel mode={action} />;
-  if (action.kind === "confirm-install" || action.kind === "alias-preview") return <InstallConfirmPanel mode={action} />;
+  if (action.kind !== "browse") return <StepPanel message={message}><ActionPanel mode={action} /></StepPanel>;
 
   return (
     <Box flexDirection="column">
-      {refreshing ? <Working label="Refreshing catalog (last data shown)…" since={refreshingSince} /> : null}
-      {state.warnings.map((warning) => <Text key={warning} color={theme.warning}>{warning}</Text>)}
-      {appCatalog.status === "ready" && appCatalog.error ? <Text color={theme.error}>Apps unavailable: {appCatalog.error}</Text> : null}
-      <CatalogHeader scope={scope} listed={visible.length} installable={installable.length} total={skills.length} membersListed={visibleMembers.agents.length + visibleMembers.mcpServers.length} appCount={visibleApps.length} filter={filter.filter} />
+      {refreshing ? <Box height={layout.refreshing}><Working label={REFRESHING} since={refreshingSince} /></Box> : null}
+      <Rows rows={layout.warnings} color={theme.warning} />
+      <Rows rows={layout.error} color={theme.error} />
+      {layout.header.map((part, position) => <Rows key={position} rows={part} color={position === 0 ? theme.muted : undefined} />)}
       {rows.slice(window.start, window.end).map((row, offset) => (
         <CatalogRowLine key={row.node.id} row={row} selected={window.start + offset === index} marked={marks.marked.has(row.node.id)} installed={installed} />
       ))}
-      <CatalogSelectionHelp row={rows[index]} height={helpLines} />
-      <ListFooter indicator={window.indicator} selectedCount={selectedCount} message={message} />
-      {appMode ? <AppPanel mode={appMode} /> : <ActionPanel mode={action} />}
+      {/* The full Package reason of the highlighted row, outside the one-line row. */}
+      <Box flexDirection="column" minHeight={layout.helpHeight}><Rows rows={layout.help} color={theme.marker} /></Box>
+      <ListFooter indicator={window.indicator} selectedCount={selectedCount} message={message} maxMessageRows={layout.maxResultRows} />
     </Box>
   );
+}
+
+/** Rows that `textRows` gave, each drawn on exactly one. */
+function Rows({ rows, color }: { readonly rows: readonly string[]; readonly color: string | undefined }) {
+  return <>{rows.map((row, position) => <PreEscapedText key={position} color={color}>{row}</PreEscapedText>)}</>;
 }

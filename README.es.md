@@ -189,6 +189,11 @@ agent-depot source remove git:<source-id> --yes
 agent-depot source remove git:<source-id> --skill <id|path> --yes
 agent-depot source prune --yes
 agent-depot source migrate git:<old-source-id> git:<new-source-id> --skill <path> --yes
+agent-depot source category list
+agent-depot source category set <category> <source-id>...
+agent-depot source category clear <source-id>...
+agent-depot source category rename <category> <new-name>
+agent-depot source category remove <category> --yes
 agent-depot discover builtin:agent-depot git:<source-id>
 
 # Skills: instalar
@@ -256,6 +261,7 @@ Agent Depot usa estos términos en todo el documento.
 | Término | Significado |
 | --- | --- |
 | Source | Un origen de Skills (y Packages): un repositorio Git registrado, o la Source integrada `builtin:agent-depot` que se distribuye con Agent Depot. |
+| Category | Un nombre que das a Sources de Git para agruparlas por propósito. Una Source tiene como máximo una; la Source integrada, las Apps y los Packages no tienen. |
 | Catálogo | Tu colección de Sources disponibles y de recursos gestionados seleccionados o instalados. |
 | Host | Un entorno de agente de programación que usa los recursos: Pi, Claude Code, Codex u OpenCode. |
 | Skill | Una capacidad reutilizable, basada sobre todo en instrucciones, que se distribuye como un directorio con un archivo `SKILL.md` (metadatos `name` y `description` obligatorios) y, opcionalmente, referencias, scripts y recursos. |
@@ -340,6 +346,34 @@ Candidate: <source-id>\t<skill-path>\t<name>\t<description>
 
 El descubrimiento solo lista candidatos. No guarda una selección de Source, no
 selecciona candidatos ni instala nada.
+
+#### Categorías de Sources
+
+Agrupa tus Sources de Git por propósito. Tú eliges la categoría; nada la adivina.
+
+```sh
+agent-depot source category list
+agent-depot source category set research git:<source-id> git:<other-source-id>
+agent-depot source category clear git:<source-id>
+agent-depot source category rename research "Deep research"
+agent-depot source category remove "Deep research" --yes
+```
+
+- Empiezas con diez categorías, cada una con una descripción en `list`: Development, Testing
+  and quality, DevOps and infrastructure, Data and analytics, Research, Writing and
+  content, UI/UX design, Productivity and automation, Business and marketing, y Security
+  and compliance. Una categoría renombrada, o una tuya, no tiene descripción.
+- `set` crea la categoría cuando ningún nombre coincide, sin distinguir mayúsculas. Un
+  nombre tiene de 1 a 40 caracteres, sin caracteres de control ni de formato invisibles;
+  `Uncategorized` está reservado. No cambia nada cuando un id no es una Source de Git
+  registrada, y `clear` tampoco.
+- `remove` lista las Sources que pierden su categoría y necesita `--yes`. Los demás
+  comandos se aplican al momento; no tocan ningún archivo gestionado.
+- Eliminar una Source borra su categoría. `source list`, los Profiles y `source migrate`
+  no llevan categorías.
+- Se guardan en `source-categories.json`, junto a `sources.json`. Cuando ese archivo no es
+  válido, los comandos de categorías lo rechazan y lo dejan como está; repáralo o bórralo.
+  [`doctor`](#recuperación-y-doctor) lo señala.
 
 #### Eliminar una Source
 
@@ -788,7 +822,7 @@ completa. Las opciones son independientes:
 | --- | --- |
 | `--skills` | Elimina todos los Skills gestionados globales de usuario y concilia sus registros de instalación. |
 | `--unmanaged-skill <exact-global-path>` | Elimina solo los directorios reales no gestionados que indiques, bajo `~/.agents/skills` o `~/.claude/skills`. |
-| `--data` | Elimina el archivo de estado del catálogo y la configuración. Si conservas los Skills, quedan sin seguimiento. |
+| `--data` | Elimina el archivo de estado del catálogo y la configuración y el archivo de categorías de Sources. Si conservas los Skills, quedan sin seguimiento. |
 | `--cli` | Imprime el traspaso al gestor de paquetes para eliminar la CLI persistente. |
 
 Cuando omites un indicador, Agent Depot conserva lo que cubre: los Skills y los datos del
@@ -1550,6 +1584,9 @@ ese directorio de proyecto.
 - Las listas se desplazan cuando superan la altura del terminal. En Sources, Catalog,
   Installations y Updates, `j`/`k` o las flechas mueven una fila, y `PageUp` y
   `PageDown` avanzan una página visible.
+- En Catalog e Installations, los pasos de una acción se muestran sin la lista, que
+  vuelve al terminar o al pulsar `Esc`. Un resultado que no cabe indica cuántas filas se
+  omiten.
 - La paleta Xeo distingue roles y estados; las confirmaciones con `y` se muestran en
   negrita y verde.
 - Usa un terminal de al menos 40 columnas para revisar las notas de exportación de
@@ -1557,6 +1594,14 @@ ese directorio de proyecto.
 
 **Comportamiento del Catalog.**
 
+- Cuando alguna Source de Git tiene [categoría](#categorías-de-sources), el Catalog de
+  todas las Sources empieza por las categorías, con `Uncategorized` al final, cada una
+  con su número de Sources; abre una para ver sus repositorios. La Source integrada queda
+  en `Uncategorized` y las Apps siguen al final. El Catalog de una sola Source no muestra
+  categorías hasta que `s` lo amplía. En la fila de una categoría, `space`, `a` e `i` (sin
+  nada marcado) dicen dónde pulsarlas. La categoría se elige en Sources o con
+  `source category`, no aquí. Si el archivo de categorías no se puede leer, el Catalog
+  avisa y lista las Sources sin categorías.
 - Bajo cada repositorio, el Catalog agrupa sus Packages, Skills, agentes y
   servidores MCP. Los agentes y servidores MCP son los que ofrecen los comandos
   `agent discover` y `mcp discover`, más los que trae un Package instalable; los
@@ -1573,7 +1618,7 @@ ese directorio de proyecto.
 - Los grupos del Catalog muestran nombres de repositorio en lugar de ID de Git opacos.
   Catalog e Installations empiezan con todos los grupos contraídos. Usa Enter o la
   flecha derecha para abrir un grupo. Un filtro del Catalog expande automáticamente las
-  Sources que coinciden.
+  Sources que coinciden y solo lista los Packages cuyo nombre coincide.
 - El Catalog informa de las Sources no disponibles una por una y mantiene navegables las
   demás Sources. Para crear una copia ausente, ve a Sources (`1`) y refresca con `r`.
   Abrir el Catalog nunca refresca una Source. Solo usa la red cuando una copia existe
@@ -1595,7 +1640,7 @@ confirmar):
 
 | Vista | Teclas |
 | --- | --- |
-| Sources | `j`/`k` recorren Sources de Git y App recipes. `Enter` abre el Catalog para una Source de Git o previsualiza/aprueba una App recipe. Aprobarla no instala la App. `n` añade una Source de Git o guía la creación de recipes; `r` refresca Sources o recarga el estado de las recipes; `d` elimina. `space`/`a` solo marcan Sources de Git. Las previsualizaciones de refresco muestran todas las Sources seleccionadas; revisa cada fila física antes de `y`. `n` cancela. |
+| Sources | `j`/`k` recorren Sources de Git y App recipes. `Enter` abre el Catalog para una Source de Git o previsualiza/aprueba una App recipe. Aprobarla no instala la App. `n` añade una Source de Git o guía la creación de recipes; `r` refresca Sources o recarga el estado de las recipes; `d` elimina. `space`/`a` solo marcan Sources de Git. Cuando alguna Source listada tiene [categoría](#categorías-de-sources), las Sources de Git aparecen bajo encabezados de categoría, con `Uncategorized` al final. `c` abre un selector para las Sources de Git marcadas, o la resaltada: muestra el repositorio y los nombres de sus Skills (o los nombres de las Sources, si son varias), y después las categorías, `New category…` y `No category`; `j`/`k`, las flechas y `PageUp`/`PageDown` se mueven, `Enter` aplica al momento y `Esc` sale sin cambios. El selector también se abre cuando `n` añade una Source de Git nueva; `Esc` lo omite. Renombrar y eliminar categorías sigue en la CLI. Las previsualizaciones de refresco muestran todas las Sources seleccionadas; revisa cada fila física antes de `y`. `n` cancela. |
 | Catalog | `Enter`/flechas expanden y contraen, `space` marca el Skill suelto resaltado, `a` marca o desmarca los Skills sueltos visibles de su Source, e `i` inicia la instalación de los Skills marcados o del Skill, Package o App aprobada con ausencia verificada que esté resaltado. Un Package abre el mismo panel paginado que en Installations; confirma la instalación de una App por separado con `y`. Una instalación en colisión pide `s` omitir, `o` sobrescribir o `r` instalar con otro nombre antes de escribir nada; `r` comprueba el nombre y previsualiza la instalación con alias, y solo se aplica a ese Skill. En la fila de un agente o servidor MCP suelto, `i` instala solo esa fila, nunca los Skills marcados: refresca la Source, muestra la previsualización de `agent install` o `mcp install` y solo con `y` escribe el archivo del agente o ejecuta el comando `claude mcp`; `n` o `Esc` cancelan. Un archivo de agente distinto que ya exista solo se reemplaza tras la pregunta de sobrescritura. En una fila que solo traen Packages, `i` nombra el Package con el que se instala; `space` y `a` solo marcan Skills. `/` filtra por nombre (y por descripción en Skills y agentes sueltos) y `s` amplía la vista de una Source a todas las Sources. Las marcas de otras Sources se conservan; los Skills ocultos por el filtro no se instalan. |
 | Installations | `Enter`/flechas expanden y contraen. En filas globales de usuario, `u` inicia la desinstalación de una App o de un Skill gestionado, o elimina un Skill no gestionado; los Skills de proyecto no se pueden eliminar. `h` o `i` añade Hosts a una instalación de Skill global de usuario, y `A` o `Enter` adopta un Skill no gestionado. `space` marca una hoja y `a` marca todas las hojas visibles; las acciones por lotes omiten las instalaciones de proyecto con un motivo. En una fila de App, `u` previsualiza la desinstalación y `h` selecciona setup/teardown; las recipes modificadas deben aprobarse de nuevo antes de ejecutar comandos. En una fila de Package, `i` previsualiza el plan de instalación congelado y lo ejecuta, aprobando antes el recibo si falta; `Enter` solo aprueba la declaración de instalación, `U` actualiza, `u` desinstala y `f` olvida el registro de selección. Cada una abre su propio panel, que se pagina cuando es más alto que el terminal: las flechas o PageUp/PageDown avanzan una página visible, `j`/`k` una fila, y `Review N of M` con la ventana de filas indica dónde estás. `y` y `n` responden desde cualquier página. Las filas de Package no se pueden marcar para acciones por lotes. |
 | Updates | Las actualizaciones se agrupan por Source, con Packages y Skills bajo cada Source y las Apps al final; cada grupo empieza contraído. `→`/`←` y `Enter` expanden y contraen un grupo, y `←` sobre una fila selecciona su grupo. `space` marca una actualización, o todas las actualizaciones disponibles del grupo resaltado, aunque esté contraído. `a` marca todas las actualizaciones disponibles, y `t`/`p`/`g` selecciona todo, el ámbito de proyecto o el global de usuario. `u` previsualiza las filas marcadas desde cualquier lugar, y `Enter` sobre una fila de actualización también; ninguna aplica actualizaciones. `r` vuelve a comprobar, y `Enter` o `→`/`←` sobre la línea "cannot be checked" la pliegan o despliegan. En una previsualización, las flechas o PageUp/PageDown avanzan una página visible y `j`/`k` una fila. Revisa todas las filas antes de `y`; `n` cancela. Las filas desconocidas son informativas. Packages y Apps son solo globales de usuario; los Packages necesitan aprobación de acción antes de ejecutar una actualización. |
@@ -1735,6 +1780,7 @@ Las App recipes viven en un directorio `apps/` junto a `sources.json`, con sus
 aprobaciones y registros en directorios hermanos; consulta [Apps](#apps). Las
 selecciones de Packages (`packages.json`) y las Agent definitions gestionadas
 (`agents.json`) se registran en el mismo directorio.
+Las categorías de Sources se guardan en `source-categories.json`, también a su lado.
 
 ## Recuperación y doctor
 
@@ -1751,7 +1797,8 @@ agent-depot doctor --fix
 
 - La instalación global de npm: falta del acceso `agent-depot`, directorios temporales
   que deja una instalación interrumpida y varias copias en el PATH.
-- Los archivos de estado de Sources y Packages, y las cachés de Sources.
+- Los archivos de estado de Sources y Packages, el de categorías de Sources y las cachés
+  de Sources.
 - Los enlaces de Skills rotos en `~/.agents/skills` y `~/.claude/skills`.
 - Las recipes de Apps inválidas.
 - La ausencia de los CLI de Pi o Claude.
@@ -1771,7 +1818,7 @@ hasta que lo repitas con `--yes`.
 
 Cada reparación elimina una ruta:
 
-- un bloqueo obsoleto del estado de Sources o Packages;
+- un bloqueo obsoleto del estado de Sources, de sus categorías o de Packages;
 - un clon interrumpido en la caché de Sources;
 - una copia de Source corrupta (el siguiente `source refresh` la descarga de nuevo);
 - un enlace de Skill roto en `~/.agents/skills` o `~/.claude/skills`;
