@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-27
+
 ### Added
 
 - `source category` groups your Git Sources by purpose: `list`, `set`, `clear`, `rename` and `remove`, starting from ten categories. Categories are kept in `source-categories.json` next to `sources.json`, which does not change. Removing a Source drops its category, `uninstall --data` deletes the file and `doctor` reports an invalid one.
