@@ -57,7 +57,8 @@ interface Options {
 
 async function openApp(t: TestContext, { size = STANDARD, failing = [], detail = "the local copy is missing", unmanaged = 0, projectManifest, agents = 0 }: Options = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "ad-screen-fit-"));
-  deferCleanup(t, () => rm(directory, { recursive: true, force: true }));
+  // Background reads that show no Working line may still hold a state lock, which Windows refuses to remove.
+  deferCleanup(t, () => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const homeDirectory = path.join(directory, "home");
   const projectRoot = path.join(directory, "project");
   await mkdir(projectRoot);

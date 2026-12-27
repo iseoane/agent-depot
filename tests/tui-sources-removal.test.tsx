@@ -322,7 +322,10 @@ async function copyFixture(t: TestContext) {
   await writeFile(path.join(copy, "data"), "x".repeat(2048));
   const view = render(<SourcesView operations={operations} environment={{ homeDirectory: root, projectRoot: root,
     appEnvironment: { homeDirectory: root, recipesDirectory: path.join(root, "apps"), platform: "linux", isWsl: false } }} />);
-  deferCleanup(t, async () => { view.unmount(); await rm(root, { recursive: true, force: true }); });
+  deferCleanup(t, async () => {
+    // The view reloads after an action and locks the state file; let it finish before the directory goes.
+    try { await waitForSettled(view.lastFrame); } finally { view.unmount(); await rm(root, { recursive: true, force: true }); }
+  });
   await waitForFrame(view.lastFrame, /> \[ \] git:/u);
   return { view, root, operations, source, copy, exists: () => lstat(copy).then(() => true, () => false) };
 }

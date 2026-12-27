@@ -635,19 +635,15 @@ test("a bulk uninstall names each item with its position and counts the finished
   const f = await fixture(t);
   await install(f, "alpha", ["pi"]);
   await install(f, "beta", ["pi"]);
-  let holding = false;
-  let release = () => {};
-  let opened = Promise.resolve();
-  const hold = () => {
-    holding = true;
-    opened = new Promise<void>((resolve) => { release = () => { holding = false; resolve(); }; });
-  };
-  // Each item rechecks the records before it runs, so holding that read holds the item.
+  // Each item removes its record once, so a gate per removal holds each item until the test has read its label.
+  const releases: (() => void)[] = [];
+  const gates = [0, 1].map((item) => new Promise<void>((resolve) => { releases[item] = resolve; }));
+  let removals = 0;
   const operations: SourceOperations = {
     ...f.operations,
-    listUserGlobalInstallations: async () => {
-      if (holding) await opened;
-      return f.operations.listUserGlobalInstallations!();
+    removeUserGlobalInstallations: async (...args) => {
+      await gates[removals++];
+      return f.operations.removeUserGlobalInstallations!(...args);
     },
   };
   const view = await mount({ ...f, operations });
@@ -656,16 +652,13 @@ test("a bulk uninstall names each item with its position and counts the finished
   await mark(view, /portable\/beta/);
   view.stdin.write("u");
   await readPreview(view, /Uninstall 2 items\? y\/n/);
-  hold();
   view.stdin.write("y");
   const first = await waitForFrame(view.lastFrame, /Removing portable\/alpha \(1\/2\)…/);
   assert.doesNotMatch(first, /finished/);
-  const releaseFirst = release;
-  hold();
-  releaseFirst();
+  releases[0]!();
   const second = await waitForFrame(view.lastFrame, /Removing portable\/beta \(2\/2\)…/);
   assert.match(second, /1 finished/);
-  release();
+  releases[1]!();
   await waitForFrame(view.lastFrame, /Removed portable\/beta/);
   view.unmount();
 });
