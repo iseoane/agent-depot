@@ -55,7 +55,8 @@ async function fixture(t: TestContext, discover: SkillCandidate[] = [demo]): Pro
   const project = await mkdtemp(path.join(tmpdir(), "agent-depot-tui-inst-project-"));
   const state = await mkdtemp(path.join(tmpdir(), "agent-depot-tui-inst-state-"));
   deferCleanup(t, async () => {
-    await Promise.all([home, project, state].map((directory) => rm(directory, { recursive: true, force: true })));
+    // Background reads that show no Working line may still hold a state lock, which Windows refuses to remove.
+    await Promise.all([home, project, state].map((directory) => rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })));
   });
   const real = createSourceOperations({ statePath: path.join(state, "sources.json"), homeDirectory: home });
   const operations: SourceOperations = { ...real, discoverSkills: async () => discover };
