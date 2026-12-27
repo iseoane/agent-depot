@@ -113,9 +113,28 @@ tmux -L agent-depot-run new-session -d -x 110 -y 40 -c "$AD_RUN/project" "env -i
 - Basic check: `tmux -L agent-depot-run send-keys 2`, then the capture shows `▶ [2] Catalog` and `builtin:agent-depot`.
 - Stop: `tmux -L agent-depot-run send-keys q`; `tmux -L agent-depot-run ls` then reports no server. If it is still
   there, `tmux -L agent-depot-run kill-server`. Remove the temporary directory by the literal path printed at start.
-- Services and test data: none. For Sources, use a local fixture Git repository.
+- Services and test data: none. When the check needs a Source, run the block below in the same shell after Start.
 - Effects outside the machine: none as written. Adding or refreshing a remote Source, or installing an App or a
   Package, uses the network and needs separate permission.
+
+Local Source, optional. The address is an example that Git redirects to a local repository, so nothing uses the
+network. Then, waiting for each sign in the capture: `send-keys 1 r` shows `Refresh these Sources? y/n`,
+`send-keys y` shows `✓ refreshed`, and `send-keys 2` shows `example.test/fixture/skills (1)`:
+
+```sh
+mkdir -p "$AD_RUN/fixture/skills/demo"
+printf -- '---\nname: demo\ndescription: Demo skill\n---\nDemo.\n' > "$AD_RUN/fixture/skills/demo/SKILL.md"
+printf '[url "file://%s/fixture"]\n\tinsteadOf = https://example.test/fixture/skills.git\n[protocol "file"]\n\tallow = always\n[user]\n\tname = fixture\n\temail = fixture@example.test\n' "$AD_RUN" > "$AD_RUN/home/.gitconfig"
+ad_env() { env -i HOME="$AD_RUN/home" PATH="$(dirname "$AD_NODE"):/usr/bin:/bin" LANG=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 "$@"; }
+ad_env git -C "$AD_RUN/fixture" init -q -b main
+ad_env git -C "$AD_RUN/fixture" add .
+ad_env git -C "$AD_RUN/fixture" commit -qm fixture
+ad_env "$AD_NODE" dist/src/cli.js source add https://example.test/fixture/skills.git
+```
+
+Both blocks were run in bash and zsh, in a separate worktree, on 2026-12-27.
+
+Approved: operator 2026-12-27
 
 ## Pending
 
