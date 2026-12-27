@@ -93,6 +93,25 @@ None.
 - V003 pass at b61c18536defbe7152a6d1a54395dc9841f68255; job tier passed at f425b98669e726e8d1db194ac6250552494bf103; E2E 17 passed on Linux
 - merge risk: medium (V003)
 
+## J005
+
+- Status: in-progress
+- Size: XS (one assertion of one test)
+- Objective: The test of the invalid category file passes with any temporary path.
+- Depends on: J004
+- Brief: [brief-r1.md](jobs/J005/brief-r1.md)
+- Blocker: None.
+- Next step: Coordinator implements brief r1 (A001).
+
+### Acceptance
+
+- `tests/tui-catalog-categories.test.tsx` passes with a short and with a long temporary directory.
+- The Windows job of CI passes on the initiative pull request.
+
+### Evidence
+
+None.
+
 ## Decisions
 
 - 2026-12-26: Operator asked for a level above the repositories to categorize them, and said that the hard part is knowing the category. Coordinator, observed on the operator's 10 Sources: 4 have no GitHub topics and keywords mislead (`codebase-design` is architecture). Proposal shown: the user picks the category; Agent Depot never guesses it. One category per Source; Apps, Updates and Profile left out; no category level while none is assigned.
